@@ -181,7 +181,7 @@ const RULE_META = {
   },
   'data.git.restore': {
     effect: 'Counts what this Git restore would remove before dispatch.',
-    next: 'Restore explicit paths only and verify with git status first.',
+    next: 'Restore explicit paths (a directory is fine) and verify with git status first.',
   },
   'data.git.worktree': {
     effect: 'Checks the worktree state and what its removal would delete.',
@@ -277,6 +277,10 @@ const STAGE_META = {
   GUARD_CONFIRM_UNSCOPED: {
     effect: 'An internal guard invariant failed (a confirmation arrived without a concrete scope), so the call was not dispatched.',
     next: 'Nothing was executed. This is an internal guard failure with no action available to you; report it to the user with this rule id.',
+  },
+  'git-evidence': {
+    effect: 'Git evidence could not be read or parsed, so the affected set is unknown and the call was not dispatched.',
+    next: 'Nothing was executed. Retry with explicit pathspecs (a directory is fine); if the repository state still cannot be read, run the Git operation manually.',
   },
 }
 
@@ -1290,6 +1294,13 @@ export function renderDecision(decision) {
       for (const code of codesMatch[1].split(',').map((value) => value.trim())) {
         if (STAGE_META[code]) { stage = code; break }
       }
+    }
+  }
+  // A check-failed decision also carries issue kinds; a known stage keyed by the
+  // issue kind (for example `git-evidence`) still selects its specific copy.
+  if (!stage && Array.isArray(decision.issues)) {
+    for (const issue of decision.issues) {
+      if (issue && typeof issue.kind === 'string' && STAGE_META[issue.kind]) { stage = issue.kind; break }
     }
   }
   const meta = stage ? STAGE_META[stage] : (RULE_META[ruleId] ?? GENERIC_META)

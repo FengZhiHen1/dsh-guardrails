@@ -765,6 +765,28 @@ test('renderDecision: deny block drops an empty scope line instead of "not captu
   assert.doesNotMatch(text, /^Scope:/m)
 })
 
+test('git-evidence check failure offers explicit-pathspec recovery, not an internal error', () => {
+  const decision = decide({ ...CLEAN, issues: [{ kind: 'git-evidence', reason: 'unreadable' }] }, {})
+  assert.equal(decision.kind, 'deny')
+  assert.equal(decision.ruleId, CHECK_FAILED_RULE)
+  const text = renderDecision(decision)
+  assert.match(text, /explicit pathspecs/)
+  assert.match(text, /run the Git operation manually/)
+  assert.doesNotMatch(text, /internal guard failure/)
+})
+
+test('data.git.restore next accepts a directory and says a directory is fine', () => {
+  const files = Array.from({ length: 25 }, (_, index) => `E:/f${index}`)
+  const decision = decide({
+    ...CLEAN,
+    operations: files.map((path) => ({ action: 'git-restore', target: { kind: 'exact', paths: [path] }, recursive: false, preview: false })),
+    inventory: { kind: 'exact', count: 25, files, links: [], directories: [], roots: ['E:/'], unknown: [] },
+  }, {})
+  assert.equal(decision.kind, 'confirm')
+  assert.equal(decision.ruleId, 'data.git.restore')
+  assert.match(renderDecision(decision), /Restore explicit paths \(a directory is fine\) and verify with git status first\./)
+})
+
 test('an unknown internal fault points only at reporting it to the user', () => {
   const fallback = decide({ ...CLEAN, analysisStatus: 'fault', gaps: [{ kind: 'no-analyzer' }] }, {})
   assert.match(renderDecision(fallback),

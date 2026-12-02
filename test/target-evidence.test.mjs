@@ -472,9 +472,10 @@ test('a dirty worktree removal is reported as git risk, not a count', async (t) 
   assert.equal(evidence.inventory.count, 0)
 })
 
-test('restore without an explicit -- separator stays ambiguous', async (t) => {
+test('restore positional operands are pathspecs and are probed without --', async (t) => {
   const root = await makeFixture(t, {})
-  const gitRun = async () => { throw new Error('no probe expected without --') }
+  const seen = []
+  const gitRun = async (argv) => { seen.push(argv); return { stdout: ' M main\n' } }
   const evidence = await collectEvidence(analysisWith([
     {
       action: 'git-restore', target: { kind: 'unknown', reason: 'git-evidence' },
@@ -482,8 +483,103 @@ test('restore without an explicit -- separator stays ambiguous', async (t) => {
       details: { command: 'restore', args: ['main'], global: [] },
     },
   ]), { isProtectedPath: () => false, gitRun })
-  assert.ok(evidence.inventory.unknown.includes('restore-scope-ambiguous'))
-  assert.equal(evidence.inventory.count, 0)
+  // `git restore main`: `main` is a pathspec, so it is counted, never ambiguous.
+  assert.deepEqual(seen, [['-C', root, 'status', '--porcelain', '-uno', '--', 'main']])
+  assert.equal(evidence.inventory.kind, 'exact')
+  assert.equal(evidence.inventory.count, 1)
+  assert.ok(evidence.inventory.files.includes(path.join(root, 'main')))
+  assert.deepEqual(evidence.issues, [])
+})
+
+test('restore --source/-s consume the tree-ish and probe the pathspec', async (t) => {
+  const root = await makeFixture(t, {})
+  for (const args of [['--source=HEAD~1', 'apps'], ['--source', 'HEAD~1', 'apps'], ['-s', 'HEAD~1', 'apps']]) {
+    const seen = []
+    const gitRun = async (argv) => { seen.push(argv); return { stdout: ' M apps\n' } }
+    const evidence = await collectEvidence(analysisWith([
+      {
+        action: 'git-restore', target: { kind: 'unknown', reason: 'git-evidence' },
+        context: hostContext(root), condition: 'certain', recursive: false, preview: false,
+        details: { command: 'restore', args, global: [] },
+      },
+    ]), { isProtectedPath: () => false, gitRun })
+    assert.deepEqual(seen, [['-C', root, 'status', '--porcelain', '-uno', '--', 'apps']], JSON.stringify(args))
+    assert.equal(evidence.inventory.count, 1, JSON.stringify(args))
+    assert.deepEqual(evidence.issues, [], JSON.stringify(args))
+  }
+})
+
+test('restore --pathspec-from-file stays ambiguous (cannot enumerate)', async (t) => {
+  const root = await makeFixture(t, {})
+  for (const args of [['--pathspec-from-file=list.txt'], ['--pathspec-from-file', 'list.txt']]) {
+    const gitRun = async () => { throw new Error('no probe expected for --pathspec-from-file') }
+    const evidence = await collectEvidence(analysisWith([
+      {
+        action: 'git-restore', target: { kind: 'unknown', reason: 'git-evidence' },
+        context: hostContext(root), condition: 'certain', recursive: false, preview: false,
+        details: { command: 'restore', args, global: [] },
+      },
+    ]), { isProtectedPath: () => false, gitRun })
+    assert.ok(evidence.inventory.unknown.includes('restore-scope-ambiguous'), JSON.stringify(args))
+    assert.equal(evidence.inventory.count, 0)
+  }
+})
+
+test('restore above the allow threshold confirms data.git.restore, never denies', async (t) => {
+  const root = await makeFixture(t, {})
+  const paths = Array.from({ length: 30 }, (_, i) => `file${i}.txt`)
+  const gitRun = async () => ({ stdout: paths.map((value) => ` M ${value}`).join('\n') })
+  const evidence = await collectEvidence(analysisWith([
+    {
+      action: 'git-restore', target: { kind: 'unknown', reason: 'git-evidence' },
+      context: hostContext(root), condition: 'certain', recursive: false, preview: false,
+      details: { command: 'restore', args: ['apps'], global: [] },
+    },
+  ]), { isProtectedPath: () => false, gitRun, limits: { threshold: 31 } })
+  assert.equal(evidence.inventory.kind, 'exact')
+  assert.equal(evidence.inventory.count, 30)
+  assert.deepEqual(evidence.issues, [])
+  const decision = decide(evidence, {})
+  assert.equal(decision.kind, 'confirm')
+  assert.equal(decision.ruleId, 'data.git.restore')
+})
+
+test('restore with the default envelope stops at a lower-bound but still confirms', async (t) => {
+  const root = await makeFixture(t, {})
+  const paths = Array.from({ length: 30 }, (_, i) => `file${i}.txt`)
+  const gitRun = async () => ({ stdout: paths.map((value) => ` M ${value}`).join('\n') })
+  const evidence = await collectEvidence(analysisWith([
+    {
+      action: 'git-restore', target: { kind: 'unknown', reason: 'git-evidence' },
+      context: hostContext(root), condition: 'certain', recursive: false, preview: false,
+      details: { command: 'restore', args: ['apps'], global: [] },
+    },
+  ]), { isProtectedPath: () => false, gitRun })
+  // Default threshold 21 early-stops: the honest inventory is a lower-bound, not a fabricated exact 30.
+  assert.equal(evidence.inventory.kind, 'lower-bound')
+  assert.equal(evidence.inventory.count, 21)
+  const decision = decide(evidence, {})
+  assert.equal(decision.kind, 'confirm')
+  assert.equal(decision.ruleId, 'data.git.restore')
+})
+
+test('restore at the allow threshold allows data.git.restore', async (t) => {
+  const root = await makeFixture(t, {})
+  const paths = Array.from({ length: 20 }, (_, i) => `file${i}.txt`)
+  const gitRun = async () => ({ stdout: paths.map((value) => ` M ${value}`).join('\n') })
+  const evidence = await collectEvidence(analysisWith([
+    {
+      action: 'git-restore', target: { kind: 'unknown', reason: 'git-evidence' },
+      context: hostContext(root), condition: 'certain', recursive: false, preview: false,
+      details: { command: 'restore', args: ['apps'], global: [] },
+    },
+  ]), { isProtectedPath: () => false, gitRun })
+  assert.equal(evidence.inventory.kind, 'exact')
+  assert.equal(evidence.inventory.count, 20)
+  assert.deepEqual(evidence.issues, [])
+  const decision = decide(evidence, {})
+  assert.equal(decision.kind, 'allow')
+  assert.equal(decision.ruleId, 'data.git.restore')
 })
 
 test('restore after -- counts the porcelain paths it would overwrite', async (t) => {
@@ -754,6 +850,94 @@ test('checkout pathspec restores still count through proveRestore', async (t) =>
   ]), { isProtectedPath: () => false, gitRun })
   assert.equal(evidence.inventory.count, 1)
   assert.deepEqual(evidence.issues, [])
+})
+
+// --- checkout without `--` is ambiguous: ref vs pathspec ---------------------------
+
+const checkoutAmbiguousOp = (root, args) => ({
+  action: 'git-restore', target: { kind: 'unknown', reason: 'git-checkout-ambiguous' },
+  context: hostContext(root), condition: 'certain', recursive: false, preview: false,
+  details: { command: 'checkout', args, global: [] },
+})
+
+test('git checkout <path> counts the modified files it would overwrite', async (t) => {
+  const root = await makeFixture(t, {})
+  const probe = []
+  const gitRun = async (argv) => {
+    probe.push(argv)
+    if (argv.includes('rev-parse')) throw Object.assign(new Error('not a ref'), { code: 1 })
+    if (argv.includes('status')) return { stdout: ' M apps\nM  other.txt\n' }
+    throw new Error(`unexpected probe: ${argv.join(' ')}`)
+  }
+  const evidence = await collectEvidence(analysisWith([checkoutAmbiguousOp(root, ['apps'])]), { isProtectedPath: () => false, gitRun })
+  assert.deepEqual(probe[0], ['-C', root, 'rev-parse', '--verify', '--quiet', 'apps^{commit}'])
+  assert.deepEqual(probe[1], ['-C', root, 'status', '--porcelain', '-uno', '--', 'apps'])
+  assert.equal(evidence.inventory.kind, 'exact')
+  assert.equal(evidence.inventory.count, 2)
+  assert.deepEqual(evidence.issues, [])
+  const decision = decide(evidence, {})
+  assert.equal(decision.kind, 'allow')
+  assert.equal(decision.ruleId, 'data.git.restore')
+})
+
+test('git checkout <path> above the threshold confirms and lists the files', async (t) => {
+  const root = await makeFixture(t, {})
+  const names = Array.from({ length: 25 }, (_, i) => `f${i}.txt`)
+  const gitRun = async (argv) => {
+    if (argv.includes('rev-parse')) throw Object.assign(new Error('not a ref'), { code: 1 })
+    if (argv.includes('status')) return { stdout: names.map((name) => ` M ${name}`).join('\n') }
+    throw new Error(`unexpected probe: ${argv.join(' ')}`)
+  }
+  const evidence = await collectEvidence(analysisWith([checkoutAmbiguousOp(root, ['apps'])]), { isProtectedPath: () => false, gitRun })
+  assert.equal(evidence.inventory.kind, 'lower-bound')
+  assert.equal(evidence.inventory.count, 21)
+  const decision = decide(evidence, {})
+  assert.equal(decision.kind, 'confirm')
+  assert.equal(decision.ruleId, 'data.git.restore')
+  assert.ok(decision.scope.files.some((file) => file.endsWith('f0.txt')))
+})
+
+test('git checkout somebranch (a ref) allows with no inventory entries', async (t) => {
+  const root = await makeFixture(t, {})
+  const calls = []
+  const gitRun = async (argv) => {
+    calls.push(argv)
+    if (argv.includes('rev-parse')) return { stdout: 'deadbeefdeadbeef\n' }
+    throw new Error(`unexpected probe after ref: ${argv.join(' ')}`)
+  }
+  const evidence = await collectEvidence(analysisWith([checkoutAmbiguousOp(root, ['somebranch'])]), { isProtectedPath: () => false, gitRun })
+  assert.equal(calls.length, 1) // only the rev-parse probe; a ref switch overwrites no path
+  assert.equal(evidence.inventory.kind, 'exact')
+  assert.equal(evidence.inventory.count, 0)
+  assert.deepEqual(evidence.inventory.unknown, [])
+  assert.deepEqual(evidence.issues, [])
+  const decision = decide(evidence, {})
+  assert.equal(decision.kind, 'allow')
+  assert.equal(decision.ruleId, 'data.git.restore')
+})
+
+test('git checkout . counts across the working tree like a pathspec', async (t) => {
+  const root = await makeFixture(t, {})
+  const gitRun = async (argv) => {
+    if (argv.includes('rev-parse')) throw Object.assign(new Error('not a ref'), { code: 1 })
+    if (argv.includes('status')) return { stdout: ' M a.txt\n M b.txt\n' }
+    throw new Error(`unexpected probe: ${argv.join(' ')}`)
+  }
+  const evidence = await collectEvidence(analysisWith([checkoutAmbiguousOp(root, ['.'])]), { isProtectedPath: () => false, gitRun })
+  assert.equal(evidence.inventory.count, 2)
+  const decision = decide(evidence, {})
+  assert.equal(decision.kind, 'allow')
+  assert.equal(decision.ruleId, 'data.git.restore')
+})
+
+test('git checkout ref probe failure fails closed (never a silent allow)', async (t) => {
+  const root = await makeFixture(t, {})
+  const gitRun = async () => { throw Object.assign(new Error('git unavailable'), { code: 127 }) }
+  const evidence = await collectEvidence(analysisWith([checkoutAmbiguousOp(root, ['apps'])]), { isProtectedPath: () => false, gitRun })
+  assert.equal(evidence.inventory.kind, 'unreliable')
+  const decision = decide(evidence, {})
+  assert.notEqual(decision.kind, 'allow')
+  assert.equal(decision.ruleId, 'execution.check-failed')
 })
 
 test('restore evidence dispatch keeps the legacy restore form intact', async (t) => {

@@ -2434,8 +2434,12 @@ function gitRefDeletion(command, prefix, rest, global, options, env) {
   }, { ...options, details: { command, args: rest, global } })
 }
 
-/** `git checkout` (F-15/F-16): a pathspec discard is proven per path; a forced
- * branch switch discards uncommitted changes and keeps the state scope. */
+/** `git checkout` (F-15/F-16): a pathspec discard is proven per path; a forced branch
+ * switch discards uncommitted changes and keeps the state scope. A plain
+ * `git checkout <operand>` with no `--` and no branch/merge/force form is AMBIGUOUS: git
+ * treats a non-ref operand as a pathspec and overwrites uncommitted changes, while a ref
+ * operand is a branch switch. The evidence layer resolves which one it is
+ * (`git-checkout-ambiguous`). */
 function gitCheckout(rest, options, env) {
   const marker = rest.indexOf('--')
   const pathspecs = marker < 0 ? [] : rest.slice(marker + 1)
@@ -2447,13 +2451,19 @@ function gitCheckout(rest, options, env) {
   }
   const flags = marker < 0 ? rest : rest.slice(0, marker)
   const discard = flags.includes('--force') || flags.includes('-f')
-  const keepsChanges = flags.some((value) => ['-m', '--merge', '--ours', '--theirs', '--conflict'].includes(value))
+  const keepsChanges = flags.some((value) => ['-m', '--merge', '--ours', '--theirs', '--conflict', '--patch'].includes(value))
   const createsBranch = flags.some((value) => ['-b', '-B', '--orphan', '-t', '--track'].includes(value))
   if (discard && !keepsChanges && !createsBranch) {
     env.operation('git-restore', {
       kind: 'unknown', reason: 'git-state-scope',
       knownScope: ['working tree (branch switch discards local changes)'],
     }, { ...options, details: { command: 'checkout', args: rest } })
+    return
+  }
+  const operands = flags.filter((value) => typeof value === 'string' && value !== '' && !value.startsWith('-'))
+  if (!discard && !keepsChanges && !createsBranch && operands.length > 0) {
+    env.operation('git-restore', { kind: 'unknown', reason: 'git-checkout-ambiguous' },
+      { ...options, details: { command: 'checkout', args: rest } })
   }
 }
 

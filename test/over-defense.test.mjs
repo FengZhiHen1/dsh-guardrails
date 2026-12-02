@@ -51,7 +51,6 @@ function assertConfirmed(name, { analysis, decision }, ruleId) {
 const ORDINARY = [
   ['git status', 'bash'],
   ['git checkout -b newfeat', 'bash'],
-  ['git checkout main', 'bash'],
   ['git switch main', 'bash'],
   ['git switch -c feat', 'bash'],
   ['git branch -d merged-branch', 'bash'],

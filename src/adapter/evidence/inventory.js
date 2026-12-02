@@ -27,6 +27,8 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { classifyDisposable, PROJECT_MARKERS } from '../../core/disposable.js'
 import { absoluteCwd, hasDotDot, isWellFormedName, resolveLocal, withinExact } from './internal.js'
 import { proveAbortState, proveClean, proveRestore, proveWorktreeRemove } from './git-proof.js'
@@ -712,12 +714,45 @@ function detailArgs(operation) {
   return Array.isArray(operation.details?.args) ? operation.details.args : []
 }
 
-/** Paths for `git restore`: only pathspecs after an explicit `--` are provable. */
+/** Paths a `git restore` / `git checkout` would overwrite. `git restore` positional
+ * operands are pathspecs (a tree-ish is only supplied through `--source`/`-s`), so no `--`
+ * separator is required: options are skipped, a `--source` value is consumed, and
+ * `--pathspec-from-file` makes the set unenumerable (null). `git checkout` positionals may
+ * be a branch, so only pathspecs after an explicit `--` are provable; without it the caller
+ * treats the operation as ambiguous (null). */
 function restorePathsFromDetails(operation) {
+  const command = operation.details?.command
   const args = detailArgs(operation)
+  if (command === 'restore') return restorePathspecsFromArgs(args)
+  if (command !== 'checkout') return null
   const marker = args.indexOf('--')
-  if (marker < 0) return null // operands may include a tree-ish; scope cannot be proven
+  if (marker < 0) return null // checkout operands may be a branch: ambiguous
   return args.slice(marker + 1).filter((value) => typeof value === 'string' && value !== '')
+}
+
+/** Parse `git restore` positionals into pathspecs. Options are skipped; `--source`/`-s`
+ * consume their value; `--source=...` is a single token; `--pathspec-from-file[...]` cannot
+ * be enumerated so the set is ambiguous (null); everything after `--` is a pathspec. */
+function restorePathspecsFromArgs(args) {
+  const separator = args.indexOf('--')
+  const end = separator < 0 ? args.length : separator
+  const paths = []
+  for (let i = 0; i < end; i++) {
+    const value = args[i]
+    if (typeof value !== 'string') return null // unresolved token: scope cannot be proven
+    if (value === '--source' || value === '-s') { i += 1; continue }
+    if (value.startsWith('--source=')) continue
+    if (value === '--pathspec-from-file' || value.startsWith('--pathspec-from-file=')) return null
+    if (value.startsWith('-')) continue
+    paths.push(value)
+  }
+  if (separator >= 0) {
+    for (const value of args.slice(separator + 1)) {
+      if (typeof value !== 'string') return null
+      paths.push(value)
+    }
+  }
+  return paths.filter((value) => value !== '')
 }
 
 /** First non-option operand after the `remove` token of `git worktree remove`. */
@@ -772,6 +807,84 @@ function noteGitMetadataScope(state, operation, absolute) {
   if (target.kind === 'subtree' || operation.recursive === true) noteUnknown(state, text)
 }
 
+const runGitProcess = promisify(execFile)
+const CHECKOUT_PROBE_TIMEOUT_MS = 10_000
+const CHECKOUT_PROBE_MAX_BUFFER = 1 << 20
+
+/** Sanitized environment for the single `rev-parse` probe this module runs directly
+ * (mirrors git-proof.js): no inherited GIT_* override, no prompt, no lazy fetch, no system
+ * attributes, so the probe cannot be redirected or trigger hooks/filters. */
+function checkoutProbeEnvironment() {
+  const env = { ...process.env }
+  for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key]
+  env.GIT_OPTIONAL_LOCKS = '0'
+  env.GIT_TERMINAL_PROMPT = '0'
+  env.GIT_NO_LAZY_FETCH = '1'
+  env.GIT_ATTR_NOSYSTEM = '1'
+  return env
+}
+
+/** Is `name` a ref (branch/tag/commit) in `cwd`? Read-only `rev-parse --verify --quiet`.
+ * Returns `{ state: 'ref' }` when the name resolves to a commit (exit 0 with output),
+ * `{ state: 'not-ref' }` when it does not (exit 1 / empty output), and `{ state: 'unknown' }`
+ * on a genuine probe failure or deadline miss (fail-closed). */
+async function checkoutRefState({ cwd, name, deadlineAt, signal, run }) {
+  const remaining = Number.isFinite(deadlineAt) ? deadlineAt - Date.now() : CHECKOUT_PROBE_TIMEOUT_MS
+  const timeout = remaining <= 0 ? 0 : Math.max(1, Math.min(CHECKOUT_PROBE_TIMEOUT_MS, remaining))
+  if (timeout === 0) return { state: 'unknown', reason: 'deadline' }
+  const argv = ['-C', cwd, 'rev-parse', '--verify', '--quiet', `${name}^{commit}`]
+  try {
+    let stdout
+    if (typeof run === 'function') {
+      stdout = (await run(argv, { timeout })).stdout
+    } else {
+      ;({ stdout } = await runGitProcess('git', argv, {
+        shell: false, windowsHide: true, timeout, maxBuffer: CHECKOUT_PROBE_MAX_BUFFER, signal, env: checkoutProbeEnvironment(),
+      }))
+    }
+    return typeof stdout === 'string' && stdout.trim() !== '' ? { state: 'ref' } : { state: 'not-ref' }
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason ?? error
+    // `rev-parse --verify --quiet` exits 1 when the name does not resolve to a ref: that is
+    // a proven non-ref (a pathspec candidate), not a probe failure.
+    if (error?.code === 1) return { state: 'not-ref' }
+    return { state: 'unknown', reason: error?.code != null ? `rev-parse exit ${error.code}` : 'rev-parse failed' }
+  }
+}
+
+/** `git checkout <operand>` with no `--` and no branch/merge form was recorded as facts
+ * reason `git-checkout-ambiguous`. Resolve it here: a ref operand is a branch/commit switch
+ * (nothing is overwritten), a non-ref operand is a pathspec whose modified files
+ * (`git status --porcelain`) are counted. Once resolved, the evidence layer owns the scope,
+ * so the operation reuses the standard `git-evidence` channel the count tiers read. */
+async function observeCheckoutAmbiguous(state, operation, ctx, cwd) {
+  const operands = detailArgs(operation).filter((value) => typeof value === 'string' && value !== '' && !value.startsWith('-'))
+  const name = operands[0]
+  if (!name) { noteUnknown(state, 'git-checkout-operand-missing'); return }
+  const ref = await checkoutRefState({ cwd, name, deadlineAt: ctx.deadlineAt, signal: ctx.signal, run: ctx.gitRun })
+  if (ref.state === 'unknown') {
+    // Fail closed: the probe could not prove ref vs path, so the call must not proceed as
+    // a free branch switch. Record a git-evidence stage issue (same shape as the other
+    // ambiguous git scopes), never a silent empty inventory.
+    ctx.noteIssue({ kind: 'git-evidence', reason: 'git-checkout-ref-unverified' })
+    noteFailure(state, 'git-checkout-ref-unverified')
+    return
+  }
+  operation.target = { ...operation.target, reason: 'git-evidence' }
+  if (ref.state === 'ref') return // branch/commit switch: no path overwrite, exact count 0
+  const proof = await proveRestore({ cwd, paths: operands, deadlineAt: ctx.deadlineAt, signal: ctx.signal, run: ctx.gitRun })
+  if (proof.state !== 'known') {
+    ctx.noteIssue({ kind: 'git-evidence', reason: proof.reason })
+    noteFailure(state, proof.reason)
+    return
+  }
+  for (const value of proof.paths) {
+    const absolute = path.isAbsolute(value) ? path.normalize(value) : path.resolve(cwd, value)
+    ctx.noteProtected(absolute, operation.action)
+    await countFile(state, absolute, operation.action, ctx)
+  }
+}
+
 async function observeGitOperation(state, operation, ctx) {
   if ((operation.context?.domain ?? 'unknown') !== 'host') { noteUnknown(state, 'domain-unprobed'); return }
   const action = operation.action
@@ -808,6 +921,9 @@ async function observeGitOperation(state, operation, ctx) {
   if (action === 'git-restore') {
     if (abortCommand) return observeAbortProbe(state, operation, ctx, cwd, abortCommand)
     const command = operation.details?.command
+    if (command === 'checkout' && operation.target?.reason === 'git-checkout-ambiguous') {
+      return observeCheckoutAmbiguous(state, operation, ctx, cwd)
+    }
     const paths = restorePathsFromDetails(operation)
     if (command !== 'restore' && command !== 'checkout') {
       // branch -D / tag -d / forced switch / reset --merge (F-13..F-18): the scope is

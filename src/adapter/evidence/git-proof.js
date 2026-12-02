@@ -115,10 +115,11 @@ export function parseRestoreProof(stdout) {
 }
 
 /**
- * Probe what a real `git restore -- <paths>` in `cwd` would overwrite. Pathspecs must
- * come after an explicit `--` separator: without it, an operand may be a tree-ish
- * (branch/tag), whose scope `status -- <operand>` cannot prove, so the caller must treat
- * the operation as ambiguous instead of counting a possibly-empty set.
+ * Probe what a real `git restore -- <paths>` / `git checkout -- <paths>` in `cwd` would
+ * overwrite. `git restore` positional operands are pathspecs (a tree-ish is only supplied
+ * through `--source`), so they need no `--` separator; `git checkout` operands may be a
+ * branch, so only an explicit `--` makes them provable. The caller owns the ambiguity
+ * decision: the provided `paths` are already the resolved pathspec set.
  */
 export async function proveRestore({ cwd, paths, deadlineAt, signal, run } = {}) {
   if (!Array.isArray(paths) || paths.length === 0) return { state: 'known', paths: [] }

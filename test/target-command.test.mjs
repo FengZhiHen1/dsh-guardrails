@@ -398,8 +398,18 @@ test('git checkout discards are scoped by pathspec or state', () => {
     knownScope: ['working tree (branch switch discards local changes)'],
   })
   assert.equal(command('git', ['checkout', '-f', 'main']).operations.length, 1)
-  for (const args of [['checkout', 'main'], ['checkout', '-b', 'newfeat'], ['checkout', '--orphan', 'x'],
-    ['checkout', '--force', '--merge', 'main'], ['switch', 'main'], ['switch', '-c', 'feat'],
+  // `git checkout <operand>` without `--` is ambiguous: git treats a non-ref operand as a
+  // pathspec (overwriting uncommitted changes) while a ref operand is a branch switch, so
+  // the evidence layer must resolve it.
+  const ambiguous = command('git', ['checkout', 'apps'])
+  assert.equal(ambiguous.operations[0].action, 'git-restore')
+  assert.deepEqual(ambiguous.operations[0].target, { kind: 'unknown', reason: 'git-checkout-ambiguous' })
+  assert.equal(ambiguous.operations[0].details.command, 'checkout')
+  assert.deepEqual(command('git', ['checkout', 'main']).operations[0].target, { kind: 'unknown', reason: 'git-checkout-ambiguous' })
+  assert.deepEqual(command('git', ['checkout', '.']).operations[0].target, { kind: 'unknown', reason: 'git-checkout-ambiguous' })
+  for (const args of [['checkout', '-b', 'newfeat'], ['checkout', '--orphan', 'x'],
+    ['checkout', '--force', '--merge', 'main'], ['checkout', '--patch', 'main'],
+    ['switch', 'main'], ['switch', '-c', 'feat'],
     ['reset'], ['reset', '--soft', 'HEAD~1']]) {
     assert.deepEqual(command('git', args).operations, [], JSON.stringify(args))
   }

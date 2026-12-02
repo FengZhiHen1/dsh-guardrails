@@ -756,6 +756,20 @@ test('internal invariant faults all tell the user to report the rule id', async 
   }
 })
 
+test('a git-evidence check failure is a rendered recovery block, not an internal error', async () => {
+  const { decide, renderDecision } = await import('../src/core/decision.js')
+  const CLEAN = {
+    analysisStatus: 'complete', operations: [], candidates: [], gaps: [], identities: [],
+    inventory: null, protectedHits: [], exemptions: [], issues: [],
+  }
+  const decision = decide({ ...CLEAN, issues: [{ kind: 'git-evidence', reason: 'unreadable' }] }, {})
+  const text = renderDecision(decision)
+  assert.match(text, /Effect:  Git evidence could not be read or parsed/)
+  assert.match(text, /Next:    Nothing was executed\. Retry with explicit pathspecs \(a directory is fine\)/)
+  assert.match(text, /run the Git operation manually/)
+  assert.doesNotMatch(text, /internal guard failure/)
+})
+
 test('confirm with an unscoped decision is refused without asking the user', async () => {
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
   const deps = fakeDeps({ verdict: { kind: 'confirm', ruleId: 'data.delete.bulk' } })
