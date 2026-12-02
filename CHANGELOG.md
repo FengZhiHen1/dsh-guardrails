@@ -2,29 +2,13 @@
 
 本文件记录面向用户的可见变更：每个版本列出新增、变更、修复与移除的行为。内部验证过程、测试日志与环境取证不入此处。版本号序列按时间保留；`3.x` 为版本线重置前的历史（均未发布）。
 
-未发布改动统一记在 Unreleased；只有通过稳定门禁、真正发布的版本才有版本段。版本按序递增，不跳号。
+未发布改动统一记在 Unreleased；只有通过稳定门禁并经用户审查批准的版本才有版本段。下个稳定版为 0.4.0（不跳号）。
 
 ## Unreleased
 
 ### 判定模型与规则
 
 - **git restore 支持无 `--` 的 pathspec**：`git restore <pathspec>` 正常支持；`--staged` 只改索引放行；目录按清单计数，超阈值仅确认并列出文件。
-
-## 0.5.0
-
-### 输出面与文案
-
-- **保守拒绝补替代路径**：`catastrophic.git-history`/`git push --delete` 指向 `git tag -d`/`refs/tags/*`；`GUARD_INVALID_SHELL_INPUT` 改单字符串输入或文件原文；`GUARD_WORKDIR_UNRESOLVED` 改绝对路径；`APPROVAL_TIMEOUT`（credential）改用户粘贴脱敏片段或凭据注入；`credential.file.mutate` 请用户手工修改；`APPROVAL_POLICY_NEVER`/`UNAVAILABLE`/`DELEGATED` 启用提示/换会话/回父会话；`data.delete.dynamic` 改字面可枚举路径。
-- **内部故障与审批类拒绝补归因/替代**：`execution.check-failed`/`GUARD_DECISION_INVALID`/`GUARD_RENDER_FAILED`/`GUARD_CONFIRM_UNSCOPED` 说明内部守卫失败、无可执行动作并要求报告 rule id；`GUARD_PATCH_PARSE_FAILED`/`GUARD_TARGET_BASE_UNKNOWN` 提供可解析补丁或绝对基准路径（trigger `codes:` 命中 STAGE 文案）；`ANALYSIS_UNAVAILABLE`/`GUARD_RECHECK_FAILED`/`ANALYSIS_DISPOSED`/`ANALYSIS_MISSING` 给出各自重试或字面化路径；`APPROVAL_REJECTED`/`APPROVAL_CANCELLED`/`APPROVAL_FAILED` 给出重试或替代路径。
-
-### 遮罩与安全
-
-- **错误结果 value 防御性 withhold**：运行时通常会拒绝替换失败结果的 value；插件仍做防御性 withhold（纵深防御），并有 hook 级测试。
-
-## 0.4.0
-
-### 判定模型与规则
-
 - **完整 Git 仓库删除改为审批**：删除 `.git` 主体、其子目录（`objects`/`refs`）、bare 仓库目录，或包含 `.git` 目录的目录树时产出**确认**（`data.delete.bulk`/`data.delete.dynamic`，范围说明「complete Git repository metadata (.git) … would be destroyed」），不再 `catastrophic.git-metadata` 绝对拒绝；Git worktree / Linked Worktree（`.git` 是文件指针）按普通删除分档；销毁历史的 Git 子命令仍绝对拒绝。见 [DSR-033](docs/decisions/DSR-033-完整Git仓库删除改为审批.md)。
 - **过度防御修正**：`git restore --staged <paths>` 只还原索引，恢复为放行；删除含 `.git` 的目录从拒绝改为**确认**，范围注明「`.git` 元数据将一并销毁」；`scp`/`sftp -i` 身份文件不再触发凭据读确认（正常认证用途）。
 - **不变**：不新增规则号；普通只读用法与既有回归（`git status`/`checkout -b`/`find` 无 `-delete`/`rsync` 无 `--delete`/`kubectl get`/`aws s3 ls`/`docker ps`/`ssh host ls`/`nc -l`/`parted -l`/`cmd /c dir` 等）保持放行且零候选。
@@ -43,7 +27,6 @@
 
 ### 审批通道与确认卡
 
-- **新增配置项 `alwaysAsk`**（默认 `true`，可热改）：会话审批策略为 `never` 或审批 seam 缺失时，插件经官方问答通道弹出一次确认；设为 `false` 时退回自动拒绝。
 - **确认通道回退与归因码**：审批 seam 存在且有效策略 `ask` → 官方审批；策略为 `never` 或审批 seam 缺失且 `alwaysAsk` 开启 → 问答通道；其余拒绝，审批 seam 存在但无应答方直接 `APPROVAL_UNAVAILABLE`、不回退问答。新增 `APPROVAL_POLICY_NEVER`（策略/开关禁止）与 `APPROVAL_DELEGATED`（委派子会话）；`APPROVAL_REJECTED` 仅表示真实拒绝。见 [DSR-034](docs/decisions/DSR-034-插件自有确认通道与never策略回退.md)。
 - **确认卡改为标准审批卡外观并按中英切换**：Web 端复用平台共享审批卡工厂（标题、说明、「拒绝」「允许一次」），问题请求带 `intent.display` 中英文案，非中英界面回退英文标题/说明与英文允许标签、拒绝等固定操作按客户端语言包本地化；共享卡工厂缺失时经 `renderFactorySlot` 的 `fallback` 渲染最小卡片。见 [DSR-035](docs/decisions/DSR-035-确认卡外观与模型可见确认记录.md)。
 - **确认卡说明单段人话摘要**：共享卡说明区不渲染换行/Markdown，说明为分号分隔的单段摘要（目标/涉及目录/另将销毁/其他标记），长列表截断为「等共 N 项」；`data.git.worktree`/`data.move.source` 用专用句式；`notes` 必须渲染，未知标记标注「原文」；中文卡不混未标注英文。
@@ -54,11 +37,13 @@
 - **拒绝/故障文案准确性**：`execution.check-failed` 的 `Trigger` 使用真实 stage/gap 码、不再输出 `not captured` 空行；`APPROVAL_POLICY_NEVER` 只表示策略/开关禁止，无通道改用 `APPROVAL_UNAVAILABLE`；所有拒绝统一声明「未执行任何操作」；`APPROVAL_TIMEOUT` 按规则类别给下一步；所有 `deny` 的 `Next` 带 `Nothing was executed.`。见 [DSR-036](docs/decisions/DSR-036-输出面契约与文案分层.md)。
 - **拒绝块字段**：`Why`/`Trigger`/`Effect`/`Scope`/`Next` 五个字段；空或 `not captured` 的 `Trigger`、`Scope` 行省略；已知 stage 用 `STAGE_META` 专用 Effect/Next。
 - **用户可见文案说人话**：确认卡摘要去掉内部字段名与标记 token（`non-exempt`、`entries`/`directories`/`roots` 等），未知内部标记仅在审计原文 `reason` 保留。
-- **配置问题写日志告警**：`configIssues` 去重后写 `logger.warn`，消除静默降级。
+- **保守拒绝补替代路径**：`catastrophic.git-history`/`git push --delete` 指向 `git tag -d`/`refs/tags/*`；`GUARD_INVALID_SHELL_INPUT` 改单字符串输入或文件原文；`GUARD_WORKDIR_UNRESOLVED` 改绝对路径；`APPROVAL_TIMEOUT`（credential）改用户粘贴脱敏片段或凭据注入；`credential.file.mutate` 请用户手工修改；`APPROVAL_POLICY_NEVER`/`UNAVAILABLE`/`DELEGATED` 启用提示/换会话/回父会话；`data.delete.dynamic` 改字面可枚举路径。
+- **内部故障与审批类拒绝补归因/替代**：`execution.check-failed`/`GUARD_DECISION_INVALID`/`GUARD_RENDER_FAILED`/`GUARD_CONFIRM_UNSCOPED` 说明内部守卫失败、无可执行动作并要求报告 rule id；`GUARD_PATCH_PARSE_FAILED`/`GUARD_TARGET_BASE_UNKNOWN` 提供可解析补丁或绝对基准路径（trigger `codes:` 命中 STAGE 文案）；`ANALYSIS_UNAVAILABLE`/`GUARD_RECHECK_FAILED`/`ANALYSIS_DISPOSED`/`ANALYSIS_MISSING` 给出各自重试或字面化路径；`APPROVAL_REJECTED`/`APPROVAL_CANCELLED`/`APPROVAL_FAILED` 给出重试或替代路径。
 
 ### 遮罩与安全
 
 - **遮罩标记与 withhold**：标记带类别 `[REDACTED:<kind>]`（`kind ∈ pem/bearer/jwt/provider`）；仅当值是纯字符串且输出 schema 无约束时原位替换，其它类型或受约束 schema 含可遮罩内容时整体 withhold（安全优先，避免 `invalid output` 回显原文）。
+- **错误结果 value 防御性 withhold**：运行时通常会拒绝替换失败结果的 value；插件仍做防御性 withhold（纵深防御），并有 hook 级测试。
 - **错误结果 withhold**：`result.error.message`/`result.error.info`/`result.meta` 命中或 `unknown` → 整条 withhold，模型/PTC 只见固定说明。
 - **block.info 替换**：命中时替换为 `{name:'Guardrails', code:'REDACTED'}`，保留 block 渲染与错误身份。
 - **meta 类 withhold**：`result.meta` 命中或 `unknown` → withhold（`PostToolDecision` 无 meta 字段）；`presentationMeta` 只投影一次并同样按 clean/`unknown` 判定，避免重复调用副作用。
@@ -67,6 +52,11 @@
 - **非 text 字段与块**：`reasoning.text`、`tool-call.arguments`、contexts 的 `source.summary`、块的 `name`/`attachment.name` 参与遮罩；未知块类型整块深扫，命中/`unknown` → withhold。
 - **containsMaskable 三态**：`hit|clean|unknown`；越 depth 32 / 数组键 65536 / 字符串 8MB，或 `Map`/`Set`/`Buffer`/`Date`/类实例 → `unknown` → 按不安全处理并 withhold；clean 的超大但未越界对象/数组正常放行（与 EX-04 一致）。
 - **PTC durable log 专用遮罩**：对 `tools/ptc-dispatch-log` 中每个 JSON 字符串值遮罩（`id`/`payload`/`arguments`/自定义字段，不依赖字段白名单）；已知块类型且 clean 原样；未知块类型/非 JSON/循环/超上限 → 整块占位；`next()` 非数组或抛错 → 单条固定占位，避免 PTC runtime 失败回退写入原文。
+
+### 配置
+
+- **新增配置项 `alwaysAsk`**（默认 `true`，可热改）：会话审批策略为 `never` 或审批 seam 缺失时，插件经官方问答通道弹出一次确认；设为 `false` 时退回自动拒绝。
+- **配置问题写日志告警**：`configIssues` 去重后写 `logger.warn`，消除静默降级。
 
 ## 0.3.0
 
