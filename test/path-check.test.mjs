@@ -12,12 +12,12 @@ import {
   segmentsOf,
   slash,
 } from '../src/core/path-check.js'
-import { evaluateRules } from '../src/core/rules.js'
 
-const RULES = evaluateRules({})
-const MARKED = evaluateRules({
+const RULES = { sensitiveFiles: [], builtinSensitiveAsk: true }
+const MARKED = {
   sensitiveFiles: ['E:/Project/app/.env.production', 'C:/Users/me/.kube/config'],
-})
+  builtinSensitiveAsk: true,
+}
 const BASE = 'E:/Project/DSH_Plugins'
 
 test('resolvePath: absolute, relative, dot-dot folding, separators', () => {
@@ -45,7 +45,7 @@ test('segmentsOf / baseNameOf / normCompare / slash basics', () => {
 })
 
 test('POSIX comparisons preserve case and credential combos require the exact file', () => {
-  const rules = evaluateRules({ sensitiveFiles: ['/workspace/Secret'] })
+  const rules = { sensitiveFiles: ['/workspace/Secret'], builtinSensitiveAsk: true }
   assert.equal(checkSensitiveRead('/workspace/Secret', rules), 'marked')
   assert.equal(checkSensitiveRead('/workspace/secret', rules), null)
   assert.equal(checkSensitiveRead('/home/me/.SSH/ID_RSA', rules), null)
@@ -106,6 +106,6 @@ test('checkSensitiveRead: builtin toggle off removes only the builtin channel', 
 
 test('checkSensitiveRead: marked beats nothing but credentials wins ties', () => {
   // A marked file that also matches the builtin list reports 'credentials'.
-  const both = evaluateRules({ sensitiveFiles: ['C:/Users/me/.ssh/id_rsa'] })
+  const both = { sensitiveFiles: ['C:/Users/me/.ssh/id_rsa'], builtinSensitiveAsk: true }
   assert.equal(checkSensitiveRead('C:/Users/me/.ssh/id_rsa', both), 'credentials')
 })
