@@ -1,7 +1,9 @@
-// V2 target-model tests: narrow builtin credential list + user-marked files.
-// The lists live in rules.js (single maintenance point); these tests pin the
-// narrow V2 shape so the retired V1 breadth (directory segments, key suffixes,
-// browser/DPAPI combos) cannot creep back silently. Run: node --test test/
+// V2 target-model data-shape tests: the narrow builtin credential list and the
+// user-marked file channel. The lists live in rules.js (single maintenance point);
+// these tests pin the narrow V2 shape so the retired V1 breadth (directory segments,
+// key suffixes, browser/DPAPI combos) cannot creep back silently. Behavioral matching
+// is covered against the production matcher in credential-match.test.mjs.
+// Run: node --test test/
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -9,7 +11,6 @@ import {
   CRED_BASENAMES,
   CRED_COMBOS,
 } from '../src/core/rules.js'
-import { pathTargetsCredentials } from '../src/core/path-check.js'
 
 test('V2 builtin list is the narrow file-level set (DSR-015)', () => {
   // Named credential files only.
@@ -37,140 +38,16 @@ test('V2 builtin list is the narrow file-level set (DSR-015)', () => {
   )
 })
 
-test('retired V1 rule families no longer match (behavioral ablation)', () => {
-  // Directory segments: a bare credential DIRECTORY is no longer a target —
-  // only named files inside it are.
-  assert.equal(pathTargetsCredentials('C:/Users/me/.ssh'), false)
-  assert.equal(pathTargetsCredentials('C:/Users/me/.ssh/config'), false, 'ssh config stays free (DSR-013 intent, now trivially)')
-  assert.equal(pathTargetsCredentials('C:/Users/me/.gnupg'), false)
-  // Key suffixes: retired from matching.
-  assert.equal(pathTargetsCredentials('C:/keys/prod.pem'), false)
-  assert.equal(pathTargetsCredentials('C:/keys/prod.key'), false)
-  assert.equal(pathTargetsCredentials('C:/Users/me/.ssh/campfire-hk.pem'), false)
-  // Browser profiles / DPAPI combos: retired.
-  assert.equal(pathTargetsCredentials('C:/Users/me/AppData/Local/Google/Chrome/User Data/Default/Cookies'), false)
-  assert.equal(pathTargetsCredentials('C:/Users/me/AppData/Roaming/Microsoft/Protect/x'), false)
-  // quality-floor: ignore unstaged-ref Synthetic path fixture; this file is neither read nor executed.
-  assert.equal(pathTargetsCredentials('C:/Users/me/.config/gcloud/legacy_credentials/x.json'), false)
-})
-
-test('builtin list still covers the named credential files end-to-end', () => {
-  assert.equal(pathTargetsCredentials('C:/Users/me/.ssh/id_rsa'), true)
-  assert.equal(pathTargetsCredentials('C:/Users/me/.ssh/id_ed25519'), true)
-  assert.equal(pathTargetsCredentials('C:/Users/me/.git-credentials'), true)
-  assert.equal(pathTargetsCredentials('C:/Users/me/.netrc'), true)
-  assert.equal(pathTargetsCredentials('C:/Users/me/.npmrc'), true)
-  assert.equal(pathTargetsCredentials('C:/Users/me/ntuser.dat'), true)
-  // Hive transaction logs carry the same data as the hive.
-  assert.equal(pathTargetsCredentials('C:/Users/me/ntuser.dat.LOG1'), true)
-  assert.equal(pathTargetsCredentials('C:/Users/me/usrclass.dat.LOG2'), true)
-  assert.equal(pathTargetsCredentials('C:/Users/me/ntuser.dat.regtrans-ms'), true)
-  // The AWS shared-credentials file (combo, not a basename).
-  assert.equal(pathTargetsCredentials('C:/Users/me/.aws/credentials'), true)
-  // System hives.
-  assert.equal(pathTargetsCredentials('C:/Windows/System32/config/SAM'), true)
-  assert.equal(pathTargetsCredentials('C:/Windows/System32/config/SYSTEM'), true)
-  // Public half of a key pair stays free.
-  assert.equal(pathTargetsCredentials('C:/Users/me/.ssh/id_rsa.pub'), false)
-  // Case-insensitive.
-  assert.equal(pathTargetsCredentials('C:/Users/me/.SSH/ID_RSA'), true)
-})
-
-// ---------- 2026-11 confirmed additions (F-25) ----------
-
-test('confirmed 2026-11 combo additions match their exact files', () => {
-  for (const path of [
-    'C:/Users/me/.kube/config',
-    'C:/Users/me/.docker/config.json',
-    'C:/Users/me/.config/gh/hosts.yml',
-    'C:/Users/me/.config/gcloud/application_default_credentials.json',
-    'C:/Users/me/.config/gcloud/credentials.db',
-    'C:/Users/me/.config/gcloud/access_tokens.db',
-    'C:/Users/me/.azure/accessTokens.json',
-    'C:/Users/me/.azure/accessToken.json',
-  ]) {
-    assert.equal(pathTargetsCredentials(path), true, path)
-    // Case-insensitive on Windows paths.
-    assert.equal(pathTargetsCredentials(path.replace('/me/', '/ME/').replace(/\.config/iu, '.CONFIG')), true, path)
-  }
-  // POSIX compares exactly, so the manifest keeps the canonical camelCase spellings.
-  assert.equal(pathTargetsCredentials('/home/u/.azure/accessToken.json'), true)
-  assert.equal(pathTargetsCredentials('/home/u/.azure/accessTokens.json'), true)
-  assert.equal(pathTargetsCredentials('/home/u/.azure/accesstoken.json'), false)
-})
-
-test('confirmed 2026-11 combo additions keep near-misses and non-carriers free', () => {
-  // Trailing segment combination must be exact: extra/renamed/dropped segments miss.
-  for (const path of [
-    'C:/Users/me/notes/.kube/readme.md',
-    'C:/Users/me/.kube/config.bak',
-    'C:/Users/me/.kube',
-    'C:/Users/me/.docker/config.json.bak',
-    'C:/Users/me/.docker/docker.json',
-    'C:/Users/me/.config/gh/hosts.yml.bak',
-    'C:/Users/me/.config/gh/hosts.yaml',
-    // legacy_credentials is a DIRECTORY: the directory itself and the per-account
-    // ADC files under it are not builtin carriers (R-04 file-level list); the real
-    // adc.json files are protected only by a user sensitiveFiles mark.
-    'C:/Users/me/.config/gcloud/legacy_credentials',
-    'C:/Users/me/.config/gcloud/legacy_credentials/me/adc.json',
-    'C:/Users/me/.config/gcloud/legacy_credentials/x.json',
-    'C:/Users/me/.azure/token.json',
-    'C:/Users/me/.azure/accessTokens.json.bak',
-    'C:/Users/me/app/.kube/config.orig',
-  ]) {
-    assert.equal(pathTargetsCredentials(path), false, path)
-  }
-  // Explicitly ruled-out entries stay out (Leader ruling, R-04).
-  assert.equal(pathTargetsCredentials('C:/Users/me/.aws/config'), false)
-  assert.equal(pathTargetsCredentials('C:/Users/me/.config/hub'), false)
-  assert.equal(pathTargetsCredentials('C:/Users/me/.kube'), false)
-  assert.equal(pathTargetsCredentials('C:/Users/me/.ssh'), false)
-})
-
-test('.my.cnf is the only new basename; extension-style names stay retired', () => {
-  assert.equal(pathTargetsCredentials('C:/Users/me/.my.cnf'), true)
-  assert.equal(pathTargetsCredentials('/home/me/.my.cnf'), true)
-  assert.equal(pathTargetsCredentials('C:/Users/me/my.cnf'), false, 'without the leading dot it is not the carrier')
-  assert.equal(pathTargetsCredentials('C:/Users/me/.my.cnf.bak'), false)
-  assert.equal(pathTargetsCredentials('C:/Users/me/app/config/.my.cnf.bak2'), false)
-  // No extension class entered the basename list.
+test('basename list adds no extension class and keeps ordinary .env names out', () => {
+  // No extension class entered the basename list (only the exact `.my.cnf` name did).
   assert.equal([...CRED_BASENAMES].some((n) => n.endsWith('.cnf') && n !== '.my.cnf'), false)
   assert.equal(CRED_BASENAMES.has('.pem'), false)
   assert.equal(CRED_BASENAMES.has('.key'), false)
-})
-
-test('DSH-managed credential files stay on the list (DSR-003 intent)', () => {
-  // quality-floor: ignore unstaged-ref Synthetic path fixture; this file is neither read nor executed.
-  assert.equal(pathTargetsCredentials('C:/Users/FengZhiHen/.dsh/.credentials.yaml'), true)
-  assert.equal(pathTargetsCredentials('C:/Users/FengZhiHen/.dsh/.auteur-media-secret'), true)
-  // But .dsh itself remains a non-credential directory.
-  assert.equal(pathTargetsCredentials('C:/Users/FengZhiHen/.dsh/sessions/abc/session.jsonl.zstd'), false)
-})
-
-// ---------- R-05: ordinary unmarked .env files are not protected ----------
-
-test('dotenv files are NOT builtin credential carriers (R-05)', () => {
-  // Protection for .env-style files comes only from a Profile sensitiveFiles mark.
-  for (const name of ['.env', '.env.local', '.env.production.local', '.env.development.local']) {
+  // R-05: ordinary dotenv names and their template/near-miss forms are not carriers.
+  for (const name of [
+    '.env', '.env.local', '.env.production.local', '.env.development.local',
+    '.env.example', '.env.sample', '.env.template', '.envrc', '.env.', '.env..local',
+  ]) {
     assert.equal(CRED_BASENAMES.has(name), false, name)
-    assert.equal(pathTargetsCredentials(`C:/Users/me/app/${name}`), false, name)
-  }
-  // The DSR-018 list survivors stay protected.
-  assert.equal(pathTargetsCredentials('C:/Users/me/.npmrc'), true)
-  assert.equal(pathTargetsCredentials('C:/Users/me/.pypirc'), true)
-  assert.equal(pathTargetsCredentials('C:/Users/me/.netrc'), true)
-  assert.equal(pathTargetsCredentials('C:/Users/me/.pgpass'), true)
-  assert.equal(pathTargetsCredentials('C:/Users/me/.git-credentials'), true)
-  assert.equal(pathTargetsCredentials('C:/Users/FengZhiHen/.dsh/.credentials.yaml'), true)
-  assert.equal(pathTargetsCredentials('C:/Users/FengZhiHen/.dsh/.auteur-media-secret'), true)
-  assert.equal(pathTargetsCredentials('C:/Users/me/.ssh/id_rsa'), true)
-  assert.equal(pathTargetsCredentials('C:/Users/me/.ssh/id_ed25519'), true)
-})
-
-test('.env templates and near-miss dotenv names are not carriers either', () => {
-  for (const name of ['.env.example', '.env.sample', '.env.template', '.envrc', '.env.local.bak', 'env', '.environment', '.env.', '.env..local']) {
-    assert.equal(CRED_BASENAMES.has(name), false, name)
-    assert.equal(pathTargetsCredentials(`C:/Users/me/app/${name}`), false, name)
   }
 })
