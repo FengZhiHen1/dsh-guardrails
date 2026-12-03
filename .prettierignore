@@ -1,0 +1,24 @@
+# Prettier scope is incremental, matching the lint policy.
+#
+# Existing hand-written JavaScript, tests, documentation and generated or
+# vendored artifacts are excluded so `format:check` never demands a whole-repo
+# reflow. New TypeScript sources and toolchain configuration files are checked.
+node_modules/
+dist/
+tmp/
+vendor/
+reports/
+docs/
+test/
+verify/
+tools/
+src/
+locale/
+package.json
+pnpm-lock.yaml
+CHANGELOG.md
+README.md
+index.js
+icon.svg
+cordis.patch.yml
+spike/**/*.mjs
