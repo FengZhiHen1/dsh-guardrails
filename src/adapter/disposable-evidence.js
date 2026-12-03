@@ -21,16 +21,12 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { EXCLUDED_DISPOSABLE_SEGMENTS } from '../core/disposable.js'
 
 const runFile = promisify(execFile)
 
-// Archive/dependency path segments are never exemption domains (matched without case
-// distinctions). Kept identical to the contract policy so the count evidence and the
-// pure matcher agree. The matcher may export this list; we do not depend on it.
-export const EXCLUDED_SEGMENTS = Object.freeze([
-  'backup', 'backups', 'archive', 'archives', 'snapshot', 'snapshots',
-  'node_modules', 'vendor', 'third_party', '.git',
-])
+// 归档/依赖域路径段永不作为豁免域（大小写不敏感匹配）。名单以 core 的
+// EXCLUDED_DISPOSABLE_SEGMENTS 为唯一权威，此处复用同一冻结列表，避免两处定义漂移。
 
 const GIT_TIMEOUT_MS = 2_000
 const GIT_MAX_BUFFER = 1 << 20 // 1 MiB of NUL-separated tracked paths
@@ -47,7 +43,7 @@ function foldSeg(value) {
 
 // Excluded archive/dependency words are matched case-insensitively on EVERY platform
 // (the pure core does the same), independent of the OS path-case semantics.
-const EXCLUDED_SET = new Set(EXCLUDED_SEGMENTS.map((seg) => seg.toLowerCase()))
+const EXCLUDED_SET = new Set(EXCLUDED_DISPOSABLE_SEGMENTS.map((seg) => seg.toLowerCase()))
 
 /** Normalize to native absolute form for comparison. */
 function normalizeAbs(value) {
