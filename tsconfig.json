@@ -1,0 +1,21 @@
+{
+  "//": [
+    "Repository-wide TypeScript check (noEmit). Used by `pnpm typecheck`.",
+    "Only TypeScript sources are included. Existing JavaScript under src/ is intentionally",
+    "not type-checked yet: enabling checkJs on the whole legacy tree would require a large,",
+    "unrelated refactor. JS files are adopted into this config in later, incremental steps."
+  ],
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "types": ["node"]
+  },
+  "include": ["spike/**/*.ts", "src/**/*.ts"]
+}

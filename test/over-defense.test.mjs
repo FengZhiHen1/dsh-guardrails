@@ -260,6 +260,9 @@ test('tilde operands expand to the home directory before the target is judged', 
 
 test('new destructive forms confirm with an enumerated scope (never deny on coverage gaps)', async () => {
   for (const [command, language, ruleId, inventory] of NEW_COVERAGE) {
+    // WSL only exists on a Windows host; a Linux runner cannot exercise the wsl domain.
+    // Windows still runs every case; the portable cases still run on Linux.
+    if (process.platform !== 'win32' && /^wsl\b/.test(command)) continue
     const result = await evaluate(command, { language, inventory: inventory ?? EMPTY_INVENTORY })
     assertConfirmed(command, result, ruleId)
     assert.ok(result.decision.scope, `${command}: confirm must carry a scope`)
