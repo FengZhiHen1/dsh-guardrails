@@ -19,6 +19,30 @@ async function syntax(directory) {
     else if (/\.(?:mjs|js)$/.test(entry.name)) run(['--check', relative])
   }
 }
+
+/** Run one test group, echo its output, and return the parsed `tests N` count.
+ * A missing count or a zero count is a failure (fail-closed). */
+function runGroup(label, files) {
+  const result = spawnSync(process.execPath, ['--test', ...files], { cwd: root, encoding: 'utf8', timeout: 300000 })
+  if (result.error) throw result.error
+  if (result.stdout) process.stdout.write(result.stdout)
+  if (result.stderr) process.stderr.write(result.stderr)
+  if (result.status !== 0) failures += 1
+  const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`
+  const match = /(?:^|\n)\s*(?:ℹ\s*)?tests\s+(\d+)/.exec(output)
+  if (!match) {
+    failures += 1
+    console.error(`Could not parse a test count for ${label}; treating as failure.`)
+    return 0
+  }
+  const count = Number(match[1])
+  if (!(count > 0)) {
+    failures += 1
+    console.error(`No test cases ran for ${label}.`)
+  }
+  return count
+}
+
 run(['--check', 'index.js'])
 await syntax('src')
 if (!process.argv.includes('--syntax-only')) {
@@ -33,7 +57,15 @@ if (!process.argv.includes('--syntax-only')) {
     failures += 1
     console.error('Verification must include core, acceptance and oracle test suites.')
   }
-  run(['--test', ...core, ...acceptance, ...oracle])
+  const coreCases = runGroup('core', core)
+  const acceptanceCases = runGroup('acceptance', acceptance)
+  const oracleCases = runGroup('oracle', oracle)
+  const total = coreCases + acceptanceCases + oracleCases
+  console.log(`Test cases: core=${coreCases}, acceptance=${acceptanceCases}, oracle=${oracleCases}, total=${total}`)
+  if (!(total > 0)) {
+    failures += 1
+    console.error('Verification must execute at least one test case in total.')
+  }
 }
 console.log(`Source verification: ${failures ? 'FAIL' : 'PASS'}. No instance started; live deployment gate is separate.`)
 process.exitCode = failures ? 1 : 0

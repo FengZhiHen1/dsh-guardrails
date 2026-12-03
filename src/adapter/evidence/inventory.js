@@ -30,11 +30,13 @@ import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { classifyDisposable, PROJECT_MARKERS } from '../../core/disposable.js'
+import { ALLOW_THRESHOLD } from '../../core/decision.js'
 import { absoluteCwd, hasDotDot, isWellFormedName, resolveLocal, withinExact } from './internal.js'
 import { proveAbortState, proveClean, proveRestore, proveWorktreeRemove } from './git-proof.js'
 
-/** R-07: >20 non-exempt entries confirms. Precise counting stops at 21 ("at least 21"). */
-export const COUNT_THRESHOLD = 21
+/** R-07: >20 non-exempt entries confirms. Precise counting stops at 21 ("at least 21").
+ * Derived from the core policy boundary so adapter and core can never drift apart. */
+export const COUNT_THRESHOLD = ALLOW_THRESHOLD + 1
 
 const DESTRUCTIVE = new Set(['delete', 'move-source', 'git-clean', 'git-restore', 'git-worktree-remove'])
 const GIT_ACTIONS = new Set(['git-clean', 'git-restore', 'git-worktree-remove'])

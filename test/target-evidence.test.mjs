@@ -20,7 +20,7 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { collectEvidence } from '../src/adapter/evidence/index.js'
 import { createExecutionAnalyzer } from '../src/adapter/analysis/index.js'
-import { decide, isProtectedPath } from '../src/core/decision.js'
+import { decide, isProtectedPath, ALLOW_THRESHOLD } from '../src/core/decision.js'
 import { matchSystemTree, RULES } from '../src/adapter/evidence/identity.js'
 import { COUNT_THRESHOLD } from '../src/adapter/evidence/inventory.js'
 
@@ -602,7 +602,9 @@ test('git restore -- -dashname treats a leading-dash token as a pathspec', async
   assert.deepEqual(evidence.issues, [])
 })
 
-test('the default evidence threshold is the single COUNT_THRESHOLD constant (21)', async (t) => {
+test('the default evidence threshold derives from the core ALLOW_THRESHOLD boundary', async (t) => {
+  assert.equal(ALLOW_THRESHOLD, 20)
+  assert.equal(COUNT_THRESHOLD, ALLOW_THRESHOLD + 1)
   assert.equal(COUNT_THRESHOLD, 21)
   const root = await makeFixture(t, {})
   const restoreOp = (args) => ({

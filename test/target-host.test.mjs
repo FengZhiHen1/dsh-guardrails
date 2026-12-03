@@ -750,6 +750,7 @@ test('internal invariant faults all tell the user to report the rule id', async 
       trigger: `check failure: ${stage}`,
     })
     assert.match(text, /^\[GUARDRAILS\] DENY execution\.check-failed/, stage)
+    assert.match(text, new RegExp(`Trigger: check failure: ${stage}`), stage)
     assert.match(text,
       /Next:    Nothing was executed\. This is an internal guard failure with no action available to you; report it to the user with this rule id\./,
       stage)
@@ -936,6 +937,7 @@ test('plugin unload aborts the lifetime; the guard refuses afterwards', async ()
   const reason = guard(execution({ name: 'bash', args: { command: 'x' } })).reason
   assert.match(reason, /^\[GUARDRAILS\] DENY execution\.check-failed/)
   assert.match(reason, /ANALYSIS_DISPOSED/)
+  assert.match(reason, /Effect:  Guardrails was unloaded while this call was being checked\./)
   assert.match(reason, /Trigger: check failure: ANALYSIS_DISPOSED/)
   assert.match(reason, /Next:    Nothing was executed\./)
 })
@@ -952,6 +954,7 @@ test('a cancelled guard refusal is a rendered fault block, not a single line', a
   const reason = guardOf(state)(exec).reason
   assert.match(reason, /^\[GUARDRAILS\] DENY execution\.check-failed/)
   assert.match(reason, /ANALYSIS_CANCELLED/)
+  assert.match(reason, /Effect:  The call was cancelled before it could be dispatched\./)
   assert.match(reason, /Trigger: check failure: ANALYSIS_CANCELLED/)
   assert.match(reason, /Effect:  /)
   assert.match(reason, /Next:    Nothing was executed\./)
@@ -1463,6 +1466,9 @@ test('the Git metadata flag is shown in human words when no destruction note exi
   assert.match(display.detail.en, /also includes Git metadata/)
   assert.doesNotMatch(display.detail.zh, /git-metadata-inside-tree/)
   assert.doesNotMatch(display.detail.zh, /另将销毁/, 'no destruction note to claim')
+  // Structural display contract (no decision block header exists for a card payload).
+  assert.deepEqual(display.approve, { en: 'Allow once', zh: '允许一次' })
+  assert.deepEqual(display.question, { en: 'Allow this operation once?', zh: '是否允许本次操作？（仅本次）' })
 })
 
 test('an unknown unobserved token is shown as original wording and stays in the reason (H2)', async () => {
