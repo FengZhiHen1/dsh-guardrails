@@ -326,20 +326,37 @@ test('real ToolRuntime masks reasoning and tool-call content and withholds unkno
 
 test('real ToolRuntime admits real tool shapes within the raised scan bounds', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
   const ctx = await setup(t)
-  register(ctx, 'large_array', Array.from({ length: 2000 }, () => 'plain'), { type: 'array' })
-  assert.equal((await execute(ctx, 'large_array')).isError, false)
-  register(ctx, 'many_keys', Object.fromEntries(Array.from({ length: 1100 }, (_, index) => [`k${index}`, 'plain'])), { type: 'object' })
-  assert.equal((await execute(ctx, 'many_keys')).isError, false)
+  const maskedRender = () => [{ type: 'text', text: `ok ${secret}` }]
+  register(ctx, 'large_array', Array.from({ length: 2000 }, () => 'plain'), { type: 'array' }, { output: { schema: { type: 'array' }, render: maskedRender } })
+  const large = await execute(ctx, 'large_array')
+  assert.equal(large.isError, false)
+  assert.equal(large.value.length, 2000)
+  assert.equal(large.content[0].text, 'ok [REDACTED:provider]')
+  assert.ok(!JSON.stringify(large.content).includes(secret))
+  assert.ok(!JSON.stringify(large.value).includes(secret))
+  const manyKeys = Object.fromEntries(Array.from({ length: 1100 }, (_, index) => [`k${index}`, 'plain']))
+  register(ctx, 'many_keys', manyKeys, { type: 'object' }, { output: { schema: { type: 'object' }, render: maskedRender } })
+  const keys = await execute(ctx, 'many_keys')
+  assert.equal(keys.isError, false)
+  assert.equal(Object.keys(keys.value).length, 1100)
+  assert.equal(keys.content[0].text, 'ok [REDACTED:provider]')
+  assert.ok(!JSON.stringify(keys.content).includes(secret))
   let ten = { leaf: 'plain' }
   for (let level = 0; level < 10; level++) ten = { next: ten }
-  register(ctx, 'nested_ten', ten, { type: 'object' })
-  assert.equal((await execute(ctx, 'nested_ten')).isError, false)
+  register(ctx, 'nested_ten', ten, { type: 'object' }, { output: { schema: { type: 'object' }, render: maskedRender } })
+  const tenResult = await execute(ctx, 'nested_ten')
+  assert.equal(tenResult.isError, false)
+  assert.deepEqual(tenResult.value, ten)
+  assert.equal(tenResult.content[0].text, 'ok [REDACTED:provider]')
   let deep = { leaf: 'plain' }
   for (let level = 0; level < 40; level++) deep = { next: deep }
-  register(ctx, 'nested_deep', deep, { type: 'object' })
+  register(ctx, 'nested_deep', deep, { type: 'object' }, { output: { schema: { type: 'object' }, render: maskedRender } })
   const deepResult = await execute(ctx, 'nested_deep')
   assert.equal(deepResult.isError, true)
-  assert.match(deepResult.content[0].text, /withheld/)
+  assert.match(deepResult.content[0].text, /This result was withheld/)
+  assert.match(deepResult.error.message, /withheld/)
+  assert.ok(!Object.hasOwn(deepResult, 'value'))
+  assert.ok(!JSON.stringify(deepResult).includes(secret))
 })
 
 test('real ToolRuntime projects presentationMeta at the measured baseline', { skip: !runtime && 'Install runtime dependencies and set DSH_RUNTIME_PATH' }, async t => {

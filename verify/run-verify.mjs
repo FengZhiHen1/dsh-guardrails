@@ -21,6 +21,19 @@ async function syntax(directory) {
 }
 run(['--check', 'index.js'])
 await syntax('src')
-if (!process.argv.includes('--syntax-only')) run(['--test', 'test/*.test.mjs'])
+if (!process.argv.includes('--syntax-only')) {
+  const collect = async (directory) => (await readdir(path.join(root, directory), { withFileTypes: true }))
+    .filter((entry) => entry.isFile() && /\.test\.mjs$/.test(entry.name))
+    .map((entry) => path.join(directory, entry.name))
+  const core = await collect('test')
+  const acceptance = await collect('test/acceptance')
+  const oracle = await collect('test/oracle')
+  console.log(`Test suites: core=${core.length}, acceptance=${acceptance.length}, oracle=${oracle.length}`)
+  if (core.length === 0 || acceptance.length === 0 || oracle.length === 0) {
+    failures += 1
+    console.error('Verification must include core, acceptance and oracle test suites.')
+  }
+  run(['--test', ...core, ...acceptance, ...oracle])
+}
 console.log(`Source verification: ${failures ? 'FAIL' : 'PASS'}. No instance started; live deployment gate is separate.`)
 process.exitCode = failures ? 1 : 0

@@ -218,6 +218,12 @@ test('isProtectedPath: malformed input and unmarked paths are not protected', ()
   assert.equal(isProtectedPath('/a/b/ordinary.txt', policy, 'linux'), false)
 })
 
+test('isProtectedPath: an unknown platform folds case (protective fallback)', () => {
+  const policy = normalizePolicy({})
+  assert.equal(isProtectedPath('C:/Users/me/.ssh/ID_RSA', policy, 'weird-platform'), true)
+  assert.equal(isProtectedPath('/home/me/.SSH/ID_RSA', policy, 'weird-platform'), true)
+})
+
 // ---------------------------------------------------------------------------
 // decide — catastrophic priority
 // ---------------------------------------------------------------------------
@@ -358,6 +364,36 @@ test('decide: exact inventory beyond threshold confirms data.delete.bulk', () =>
   assert.equal(decision.kind, 'confirm')
   assert.equal(decision.ruleId, 'data.delete.bulk')
   assert.equal(decision.scope.count, files.length) // structured value kept for recheck
+})
+
+test('decide: the 20/21 deletion boundary is exact (structured)', () => {
+  const make = (count) => {
+    const files = Array.from({ length: count }, (_, index) => `E:/f${index}`)
+    return {
+      ...CLEAN,
+      operations: deleteOps(files),
+      inventory: { kind: 'exact', count, files, links: [], directories: [], roots: ['E:/'], unknown: [] },
+    }
+  }
+  const atThreshold = decide(make(ALLOW_THRESHOLD), {})
+  assert.equal(atThreshold.kind, 'allow')
+  assert.equal(atThreshold.ruleId, 'data.delete.ordinary')
+
+  const overThreshold = decide(make(ALLOW_THRESHOLD + 1), {})
+  assert.equal(overThreshold.kind, 'confirm')
+  assert.equal(overThreshold.ruleId, 'data.delete.bulk')
+})
+
+test('decide: non-finite or out-of-range inventory counts are unreliable and deny', () => {
+  for (const count of [NaN, -1, Number.MAX_SAFE_INTEGER + 1]) {
+    const decision = decide({
+      ...CLEAN,
+      operations: deleteOps(['E:/a']),
+      inventory: { kind: 'exact', count, files: ['E:/a'], links: [], directories: [], roots: [], unknown: [] },
+    }, {})
+    assert.equal(decision.kind, 'deny', String(count))
+    assert.equal(decision.ruleId, CHECK_FAILED_RULE, String(count))
+  }
 })
 
 test('decide: lower-bound inventory never proves the threshold, confirms bulk', () => {

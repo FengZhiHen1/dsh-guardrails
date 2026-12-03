@@ -22,6 +22,7 @@ import { collectEvidence } from '../src/adapter/evidence/index.js'
 import { createExecutionAnalyzer } from '../src/adapter/analysis/index.js'
 import { decide, isProtectedPath } from '../src/core/decision.js'
 import { matchSystemTree, RULES } from '../src/adapter/evidence/identity.js'
+import { COUNT_THRESHOLD } from '../src/adapter/evidence/inventory.js'
 
 /** Create an isolated fixture directory; every entry is created by this task. */
 async function makeFixture(t, { files = [], dirs = [] } = {}) {
@@ -580,6 +581,45 @@ test('restore at the allow threshold allows data.git.restore', async (t) => {
   const decision = decide(evidence, {})
   assert.equal(decision.kind, 'allow')
   assert.equal(decision.ruleId, 'data.git.restore')
+})
+
+test('git restore -- -dashname treats a leading-dash token as a pathspec', async (t) => {
+  const root = await makeFixture(t, {})
+  const seen = []
+  const gitRun = async (argv) => { seen.push(argv); return { stdout: ' M -dashname\n' } }
+  const evidence = await collectEvidence(analysisWith([
+    {
+      action: 'git-restore', target: { kind: 'unknown', reason: 'git-evidence' },
+      context: hostContext(root), condition: 'certain', recursive: false, preview: false,
+      details: { command: 'restore', args: ['--', '-dashname'], global: [] },
+    },
+  ]), { isProtectedPath: () => false, gitRun })
+  // Everything after `--` is a pathspec: `-dashname` is passed through, not parsed as a flag.
+  assert.deepEqual(seen, [['-C', root, 'status', '--porcelain', '-uno', '--', '-dashname']])
+  assert.equal(evidence.inventory.kind, 'exact')
+  assert.equal(evidence.inventory.count, 1)
+  assert.ok(evidence.inventory.files.includes(path.join(root, '-dashname')))
+  assert.deepEqual(evidence.issues, [])
+})
+
+test('the default evidence threshold is the single COUNT_THRESHOLD constant (21)', async (t) => {
+  assert.equal(COUNT_THRESHOLD, 21)
+  const root = await makeFixture(t, {})
+  const restoreOp = (args) => ({
+    action: 'git-restore', target: { kind: 'unknown', reason: 'git-evidence' },
+    context: hostContext(root), condition: 'certain', recursive: false, preview: false,
+    details: { command: 'restore', args, global: [] },
+  })
+  const statusRun = (count) => async () => ({
+    stdout: Array.from({ length: count }, (_, i) => ` M f${i}.txt`).join('\n'),
+  })
+  // 20 rows stay an exact count; 21 rows early-stop at the lower-bound "at least 21".
+  const twenty = await collectEvidence(analysisWith([restoreOp(['apps'])]), { isProtectedPath: () => false, gitRun: statusRun(20) })
+  assert.equal(twenty.inventory.kind, 'exact')
+  assert.equal(twenty.inventory.count, 20)
+  const twentyOne = await collectEvidence(analysisWith([restoreOp(['apps'])]), { isProtectedPath: () => false, gitRun: statusRun(21) })
+  assert.equal(twentyOne.inventory.kind, 'lower-bound')
+  assert.equal(twentyOne.inventory.count, 21)
 })
 
 test('restore after -- counts the porcelain paths it would overwrite', async (t) => {

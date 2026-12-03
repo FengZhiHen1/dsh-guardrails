@@ -1362,7 +1362,8 @@ test('docker without host exposure stays allow after option scanning', async () 
 // --- DSR-032 决定 1: git restore --staged rewrites only the index -----------------
 
 test('git restore --staged produces no worktree fact', async () => {
-  for (const args of [['restore', '--staged', 'a.txt', 'b.txt'], ['restore', '-S', 'a.txt'], ['restore', '--staged', '.']]) {
+  for (const args of [['restore', '--staged', 'a.txt', 'b.txt'], ['restore', '-S', 'a.txt'], ['restore', '--staged', '.'],
+    ['restore', '--staged', '--', '-dashname']]) {
     const result = command('git', args)
     assert.deepEqual(result.operations, [], JSON.stringify(args))
     assert.deepEqual(result.candidates, [], JSON.stringify(args))
@@ -1376,6 +1377,51 @@ test('git restore --staged produces no worktree fact', async () => {
     assert.equal(operation?.action, 'git-restore', JSON.stringify(args))
     assert.deepEqual(operation?.target, { kind: 'unknown', reason: 'git-evidence' }, JSON.stringify(args))
   }
+  // I3: after `--`, a leading-dash token is a pathspec, never an option.
+  const dash = command('git', ['restore', '--', '-dashname']).operations[0]
+  assert.equal(dash?.action, 'git-restore')
+  assert.deepEqual(dash?.details.args, ['--', '-dashname'])
+})
+
+// --- coverage: mv / Move-Item move-source facts and decision mapping ----------------
+
+test('mv and Move-Item report recursive move-source targets', () => {
+  const mv = command('mv', ['-r', 'src/', 'dst/']).operations.find((op) => op.action === 'move-source')
+  assert.deepEqual(mv.target, { kind: 'subtree', root: 'src/' })
+  assert.equal(mv.recursive, true)
+  // A single-file move is still modeled as a recursive source (mv may rename a tree).
+  const single = command('mv', ['src/a.txt', 'dst/']).operations.find((op) => op.action === 'move-source')
+  assert.deepEqual(single.target, { kind: 'subtree', root: 'src/a.txt' })
+  assert.equal(single.recursive, true)
+  const ps = command('Move-Item', ['-Recurse', 'src', 'dst'], {
+    powershell: true, context: { domain: 'host', platform: 'win32', cwd: 'C:\\fixture' },
+  }).operations.find((op) => op.action === 'move-source')
+  assert.deepEqual(ps.target, { kind: 'subtree', root: 'src' })
+  assert.equal(ps.recursive, true)
+})
+
+const emptyInventory = { kind: 'exact', count: 0, files: [], links: [], directories: [], roots: [], unknown: [] }
+function decideOperationsWith(operations, inventory) {
+  return decide({
+    analysisStatus: 'complete', operations, candidates: [], gaps: [], identities: [],
+    inventory, protectedHits: [], exemptions: [], issues: [],
+  }, {})
+}
+
+test('move-source maps to data.move.source; mixed move/delete uses the delete fallback', () => {
+  const moveOps = command('mv', ['src/a.txt', 'dst/']).operations.filter((op) => op.action === 'move-source')
+  const pure = decideOperationsWith(moveOps, emptyInventory)
+  assert.equal(pure.kind, 'allow')
+  assert.equal(pure.ruleId, 'data.move.source')
+  const deleteOps = command('rm', ['b.txt']).operations
+  const mixed = decideOperationsWith([...moveOps, ...deleteOps], { ...emptyInventory, count: 2 })
+  assert.equal(mixed.ruleId, 'data.delete.ordinary')
+  const bulk = decideOperationsWith([...moveOps, ...deleteOps], { ...emptyInventory, count: 25 })
+  assert.equal(bulk.ruleId, 'data.delete.bulk')
+  // A dynamic delete plus a move falls back to the generic dynamic delete rule.
+  const pattern = command('find', ['.', '-name', '*.log', '-delete']).operations
+  const dynamic = decideOperationsWith([...moveOps, ...pattern], emptyInventory)
+  assert.equal(dynamic.ruleId, 'data.delete.dynamic')
 })
 
 // --- DSR-032 决定 3: nc / ncat / socat execution channel and local reads ----------

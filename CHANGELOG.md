@@ -58,6 +58,10 @@
 - **新增配置项 `alwaysAsk`**（默认 `true`，可热改）：会话审批策略为 `never` 或审批 seam 缺失时，插件经官方问答通道弹出一次确认；设为 `false` 时退回自动拒绝。
 - **配置问题写日志告警**：`configIssues` 去重后写 `logger.warn`，消除静默降级。
 
+### 测试体系
+
+- **测试体系：需求矩阵 + 差分 oracle + 强度审计，新套件纳入门禁**：新增 [需求测试矩阵](docs/test-matrix.md)、[差分 oracle 报告](docs/verification/oracle-report.md)、[测试强度审计报告](docs/verification/test-quality-report.md)、`test/acceptance/`、`test/oracle/`、`tools/oracle/run-oracle.mjs` 与 `verify/corpus-replay.mjs`；`npm test` / `npm run verify` 门禁覆盖单元、需求验收与差分 oracle；遮罩位回归由 `verify/corpus-replay.mjs` 复跑。
+
 ## 0.3.0
 
 - **判定模型重构（三档 + 契约规则号）**：动作收敛为拒绝 / 确认 / 放行；默认放行，只兜「不可逆且高后果」。规则号成为契约（`catastrophic.*`、`data.*`、`credential.*`、`execution.*`），支持按规则号放行、一次性放行与 `tightenOnly` 项目层收紧；灾难身份不可确认、不可配置覆盖。取代 0.2.x 的 L1/L2/L3 口径。见 [DSR-025](docs/decisions/DSR-025-定位重定位与判定模型重构.md)、[规则模型](docs/technical-details/规则模型.md)。

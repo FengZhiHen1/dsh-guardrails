@@ -763,6 +763,8 @@ test('a git-evidence check failure is a rendered recovery block, not an internal
     inventory: null, protectedHits: [], exemptions: [], issues: [],
   }
   const decision = decide({ ...CLEAN, issues: [{ kind: 'git-evidence', reason: 'unreadable' }] }, {})
+  assert.equal(decision.kind, 'deny')
+  assert.equal(decision.ruleId, 'execution.check-failed')
   const text = renderDecision(decision)
   assert.match(text, /Effect:  Git evidence could not be read or parsed/)
   assert.match(text, /Next:    Nothing was executed\. Retry with explicit pathspecs \(a directory is fine\)/)
@@ -915,6 +917,7 @@ test('missing completed analysis at the final guard is a bounded fault; skips ne
   const guard = guardOf(state)
   const required = execution({ name: 'bash', args: { command: 'x' } })
   const reason = guard(required).reason
+  assert.match(reason, /^\[GUARDRAILS\] DENY execution\.check-failed/)
   assert.match(reason, /ANALYSIS_MISSING/)
   assert.match(reason, /Trigger: check failure: ANALYSIS_MISSING/)
   assert.match(reason, /Effect:  /)
@@ -931,6 +934,7 @@ test('plugin unload aborts the lifetime; the guard refuses afterwards', async ()
   const guard = guardOf(state)
   state.effects.forEach((disposer) => disposer())
   const reason = guard(execution({ name: 'bash', args: { command: 'x' } })).reason
+  assert.match(reason, /^\[GUARDRAILS\] DENY execution\.check-failed/)
   assert.match(reason, /ANALYSIS_DISPOSED/)
   assert.match(reason, /Trigger: check failure: ANALYSIS_DISPOSED/)
   assert.match(reason, /Next:    Nothing was executed\./)
@@ -946,6 +950,7 @@ test('a cancelled guard refusal is a rendered fault block, not a single line', a
   controller.abort()
   const exec = execution({ name: 'bash', args: { command: 'x' }, signal: controller.signal })
   const reason = guardOf(state)(exec).reason
+  assert.match(reason, /^\[GUARDRAILS\] DENY execution\.check-failed/)
   assert.match(reason, /ANALYSIS_CANCELLED/)
   assert.match(reason, /Trigger: check failure: ANALYSIS_CANCELLED/)
   assert.match(reason, /Effect:  /)

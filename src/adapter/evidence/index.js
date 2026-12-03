@@ -44,14 +44,14 @@ import {
   isDeviceNamespacePath,
   gitCommonDir,
 } from './identity.js'
-import { createInventoryState, finalizeInventory, grantDirectoryExemptions, noteUnknown, observeOperation } from './inventory.js'
+import { COUNT_THRESHOLD, createInventoryState, finalizeInventory, grantDirectoryExemptions, noteUnknown, observeOperation } from './inventory.js'
 
 const DEFAULT_LIMITS = Object.freeze({
   deadlineMs: 5_000,   // whole-collection deadline (shared with every probe and walk)
   maxEntries: 4_096,   // shared scan budget across traversal, probes and evidence checks
   maxDepth: 16,        // traversal depth for recursive trees without a declared maxDepth
   maxOperations: 256,  // observed operations per call
-  threshold: 21,       // R-07 early stop: "at least 21" (the confirm boundary is 20)
+  threshold: COUNT_THRESHOLD, // R-07 early stop: "at least 21" (the confirm boundary is 20)
 })
 
 const DESTRUCTIVE = new Set(['delete', 'move-source', 'git-clean', 'git-restore', 'git-worktree-remove'])

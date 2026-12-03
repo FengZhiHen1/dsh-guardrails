@@ -31,7 +31,7 @@
     "@deepseek-ai/schemastery": "~3.19.0"
   },
   "scripts": {
-    "test": "node --test test/*.test.mjs",
+    "test": "node --test test/*.test.mjs test/acceptance/*.test.mjs test/oracle/*.test.mjs",
     "check": "node verify/run-verify.mjs",
     "verify": "node verify/run-verify.mjs"
   },
