@@ -23,6 +23,7 @@ import { createExecutionAnalyzer } from '../src/adapter/analysis/index.js'
 import { decide, isProtectedPath, ALLOW_THRESHOLD } from '../src/core/decision.js'
 import { matchSystemTree, RULES } from '../src/adapter/evidence/identity.js'
 import { COUNT_THRESHOLD } from '../src/adapter/evidence/inventory.js'
+import { proveClean, proveRestore } from '../src/adapter/evidence/git-proof.js'
 
 /** Create an isolated fixture directory; every entry is created by this task. */
 async function makeFixture(t, { files = [], dirs = [] } = {}) {
@@ -448,6 +449,39 @@ test('git clean evidence with unparseable output stays unknown', async (t) => {
   assert.equal(evidence.inventory.kind, 'unreliable')
   assert.ok(evidence.inventory.unknown.includes('git-clean-unparseable'))
   assert.ok(evidence.issues.some((issue) => issue.kind === 'git-evidence'))
+})
+
+// --- git-proof clean/restore (migrated from the retired git-evidence count API) ---
+
+test('proveClean forwards -x for ignored files and yields unknown past the deadline', async () => {
+  const seen = []
+  const run = async (argv) => {
+    seen.push(argv.slice())
+    return { stdout: argv.includes('-x') ? 'Would remove keep.txt\nWould remove noise.log\n' : 'Would remove keep.txt\n' }
+  }
+  const plain = await proveClean({ cwd: 'C:/repo', run })
+  assert.equal(plain.state, 'known')
+  assert.equal(plain.entries.length, 1)
+  const ignored = await proveClean({ cwd: 'C:/repo', ignored: true, run })
+  assert.equal(ignored.state, 'known')
+  assert.equal(ignored.entries.length, 2)
+  // The -x flag reaches the dry-run probe; the plain probe omits it.
+  assert.ok(seen[0].includes('-d') && !seen[0].includes('-x'))
+  assert.ok(seen[1].includes('-x'))
+  const expired = await proveClean({ cwd: 'C:/repo', deadlineAt: Date.now() - 1000 })
+  assert.equal(expired.state, 'unknown')
+  assert.equal(expired.reason, 'deadline')
+})
+
+test('proveRestore treats empty paths as nothing to restore and reports a failed probe as unknown', async () => {
+  const empty = await proveRestore({ cwd: 'C:/repo', paths: [] })
+  assert.deepEqual(empty, { state: 'known', paths: [] })
+  const failed = await proveRestore({
+    cwd: 'C:/repo',
+    paths: ['a.txt'],
+    run: async () => { throw Object.assign(new Error('killed'), { code: 128 }) },
+  })
+  assert.equal(failed.state, 'unknown')
 })
 
 test('a dirty worktree removal is reported as git risk, not a count', async (t) => {

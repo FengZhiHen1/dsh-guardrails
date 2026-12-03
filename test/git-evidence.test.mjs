@@ -8,11 +8,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
 import { execFileSync } from 'node:child_process'
-import {
-  gitCleanTargets,
-  gitRestoreTargets,
-  gitWorktreeRemoveDecision,
-} from '../src/adapter/git-evidence.js'
+import { gitWorktreeRemoveDecision } from '../src/adapter/git-evidence.js'
 
 const FIXTURE_BASE = os.tmpdir()
 
@@ -69,84 +65,6 @@ async function worktreeFixture(t, label, gitignoreLines = ['*.env', 'node_module
   git(main, ['worktree', 'add', '-q', worktree, '-b', `wt-${path.basename(main)}`])
   return { main, worktree }
 }
-
-// --- git clean -------------------------------------------------------------
-
-test('gitCleanTargets counts the untracked files a dry-run clean would remove', async (t) => {
-  const root = await repo(t, 'clean-basic')
-  await write(root, 'a.txt')
-  await write(root, 'b.txt')
-  await write(root, 'sub/c.txt')
-
-  const result = await gitCleanTargets({ cwd: root })
-  assert.equal(result.kind, 'count', JSON.stringify(result))
-  assert.equal(result.count, 3)
-})
-
-test('gitCleanTargets includes ignored files only when -x is requested', async (t) => {
-  const root = await repo(t, 'clean-ignored', ['*.log'])
-  await write(root, 'untracked.txt')
-  await write(root, 'noise.log')
-
-  const withoutIgnored = await gitCleanTargets({ cwd: root })
-  assert.equal(withoutIgnored.kind, 'count')
-  assert.equal(withoutIgnored.count, 1)
-
-  const withIgnored = await gitCleanTargets({ cwd: root, ignored: true })
-  assert.equal(withIgnored.kind, 'count')
-  assert.equal(withIgnored.count, 2)
-})
-
-test('gitCleanTargets is unknown on unparseable output', async (t) => {
-  const root = await repo(t, 'clean-garbage')
-  const result = await gitCleanTargets({ cwd: root, run: async () => ({ stdout: 'fatal: nonsense\n' }) })
-  assert.equal(result.kind, 'unknown')
-})
-
-test('gitCleanTargets is unknown when git fails or the deadline passed', async (t) => {
-  const root = await repo(t, 'clean-fail')
-  const failed = await gitCleanTargets({ cwd: root, run: async () => { throw new Error('boom') } })
-  assert.equal(failed.kind, 'unknown')
-
-  const expired = await gitCleanTargets({ cwd: root, deadlineAt: Date.now() - 1000 })
-  assert.equal(expired.kind, 'unknown')
-  assert.equal(expired.reason, 'deadline')
-})
-
-// --- git restore -----------------------------------------------------------
-
-test('gitRestoreTargets counts modified tracked paths', async (t) => {
-  const root = await repo(t, 'restore')
-  await write(root, 'a.txt', 'changed-a\n')
-  await write(root, 'b.txt', 'changed-b\n')
-  await write(root, 'c.txt', 'changed-c\n')
-  git(root, ['add', 'a.txt', 'b.txt', 'c.txt'])
-  git(root, ['commit', '-q', '-m', 'add files'])
-  await write(root, 'a.txt', 'dirty-a\n')
-  await write(root, 'b.txt', 'dirty-b\n')
-
-  const all = await gitRestoreTargets({ cwd: root, paths: ['a.txt', 'b.txt', 'c.txt'] })
-  assert.equal(all.kind, 'count')
-  assert.equal(all.count, 2)
-
-  const one = await gitRestoreTargets({ cwd: root, paths: ['a.txt'] })
-  assert.equal(one.kind, 'count')
-  assert.equal(one.count, 1)
-
-  const none = await gitRestoreTargets({ cwd: root, paths: [] })
-  assert.equal(none.kind, 'count')
-  assert.equal(none.count, 0)
-})
-
-test('gitRestoreTargets is unknown when git fails', async (t) => {
-  const root = await repo(t, 'restore-fail')
-  const result = await gitRestoreTargets({
-    cwd: root,
-    paths: ['a.txt'],
-    run: async () => { throw Object.assign(new Error('killed'), { code: 128 }) },
-  })
-  assert.equal(result.kind, 'unknown')
-})
 
 // --- worktree remove -------------------------------------------------------
 
