@@ -1,9 +1,9 @@
-// Minimal TypeScript ESM plugin used only to answer Issue #2 question 1:
-// can a tsc-built ESM entry load and activate in the real DSH 0.2.2-rc.2 runtime?
+// 仅用于回答 Issue #2 问题 1 的最小 TypeScript ESM 插件：
+// 一个由 tsc 构建出的 ESM 入口能否在真实的 DSH 0.2.2-rc.2 运行时中加载并激活？
 //
-// The plugin does one observable, harmless thing: it registers a read-only probe tool
-// whose execute increments an exported counter and returns a fixed resource string.
-// Nothing here touches the filesystem beyond reading its own bundled resource.
+// 这个插件只做一件可观察且无害的事：注册一个只读探针工具，
+// 其 execute 会递增导出的计数器并返回一段固定的资源字符串。
+// 除读取自身打包的资源外，这里不触碰文件系统。
 import z from '@deepseek-ai/schemastery'
 import { readResource } from './resource.js'
 
@@ -36,8 +36,7 @@ interface ApplyContext {
   logger?: (name: string) => { debug(...args: unknown[]): void }
 }
 
-// Observable activation/execution counters so a test can assert the compiled entry was
-// really mounted and its probe tool really dispatched.
+// 可观察的激活/执行计数，供测试断言编译入口确实被挂载、探针工具确实被派发。
 export const state = { activations: 0, executions: 0, lastOutput: '' }
 
 export function apply(ctx: ApplyContext, config: SampleConfig = {}): void {

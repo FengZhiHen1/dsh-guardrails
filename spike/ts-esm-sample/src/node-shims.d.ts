@@ -1,8 +1,8 @@
-// Minimal Node core typings for the isolated sample only.
+// 仅供该独立样例使用的最小 Node 核心类型声明。
 //
-// The published package declares no @types/node and this sample must not change the
-// published dependency set, so the two Node APIs the sample uses are declared here.
-// A production TypeScript plugin would add @types/node as a devDependency instead.
+// 已发布的包不声明 @types/node，而本样例不能改动已发布的依赖集合，
+// 因此样例用到的两个 Node API 在此就地声明。
+// 生产用的 TypeScript 插件应改为把 @types/node 加为 devDependency。
 interface URL {
   readonly href: string
 }

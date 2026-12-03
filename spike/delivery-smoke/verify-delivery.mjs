@@ -1,16 +1,14 @@
-// Feasibility check for Issue #2 question 2: does the SHIPPED delivery entry (the
-// installed package's index.js, i.e. the real tarball artifact) activate in the real DSH
-// 0.2.2-rc.2 runtime and behave correctly on the four observable paths?
+// Issue #2 问题 2 的可行性检查：随包交付的入口（已安装包的 index.js，即真实 tarball 产物）
+// 能否在真实的 DSH 0.2.2-rc.2 运行时中激活，并在四条可观察路径上表现正确？
 //
-// Run (from the plugin root):
-//   $env:GR_DELIVERY_ENTRY = '<abs path to installed|extracted package/index.js>'
-//   $env:DSH_RUNTIME_PATH = '<target DSH package.json>'
+// 运行方式（在插件根目录）：
+//   $env:GR_DELIVERY_ENTRY = '<指向已安装|解包包的 index.js 绝对路径>'
+//   $env:DSH_RUNTIME_PATH = '<目标 DSH 包内的 package.json>'
 //   node --test spike/delivery-smoke/verify-delivery.mjs
 //
-// No DSH instance is started and no profile is written: this mounts the real runtime
-// in-process through test/fixtures/target-runtime/runtime-harness.mjs. Every fixture is a
-// managed mkdtemp directory and every tool body is a counting no-op; nothing destructive
-// is ever executed.
+// 不启动任何 DSH 实例，也不写入 profile：本检查通过 test/fixtures/target-runtime/runtime-harness.mjs
+// 在进程内挂载真实运行时。每个 fixture 都是受管的 mkdtemp 目录，每个工具主体都是计数用的空操作，
+// 不会执行任何破坏性操作。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
@@ -22,7 +20,7 @@ const entryPath = process.env.GR_DELIVERY_ENTRY
 const skip = !harness.runtime
   ? harness.runtimeSkipReason
   : !entryPath
-    ? 'Set GR_DELIVERY_ENTRY to the packaged/installed index.js'
+    ? '设置 GR_DELIVERY_ENTRY 指向打包/已安装的 index.js'
     : undefined
 
 let gate
@@ -36,12 +34,11 @@ if (!skip) {
 }
 function gateOrThrow() {
   if (gateImportError) throw gateImportError
-  if (!gate) throw new Error('delivery entry index.js did not load')
+  if (!gate) throw new Error('交付入口 index.js 未加载')
   return gate
 }
 
-// A counting no-op tool whose body returns a value, so the redaction boundary can be
-// exercised without any real side effect.
+// 一个返回值的计数空操作工具，这样无需任何真实副作用即可检验脱敏边界。
 function registerValueTool(ctx, name, value, counter) {
   ctx.tools.register({
     name,
@@ -52,15 +49,15 @@ function registerValueTool(ctx, name, value, counter) {
   })
 }
 
-test('delivery entry exports the host plugin contract', { skip }, () => {
+test('交付入口导出宿主插件契约', { skip }, () => {
   const entry = gateOrThrow()
-  assert.equal(typeof entry.apply, 'function', 'apply is exported')
-  assert.ok(entry.Config, 'Config (schemastery schema) is exported')
-  assert.equal(entry.name, 'dsh-guardrails', 'name is exported')
-  assert.deepEqual(entry.inject, ['tools'], 'inject is exported')
+  assert.equal(typeof entry.apply, 'function', 'apply 已导出')
+  assert.ok(entry.Config, 'Config（schemastery schema）已导出')
+  assert.equal(entry.name, 'dsh-guardrails', 'name 已导出')
+  assert.deepEqual(entry.inject, ['tools'], 'inject 已导出')
 })
 
-test('allow: an ordinary 5-file delete dispatches the body once', { skip }, async t => {
+test('allow：普通删除 5 个文件时主体派发一次', { skip }, async t => {
   const root = await harness.fixtureRoot(t, 'allow')
   const dir = await harness.writeTree(root, 'delete-me', 5)
   const { ctx } = await harness.mount(t, { label: 'allow', workingDirectory: root, gate: gateOrThrow() })
@@ -69,10 +66,10 @@ test('allow: an ordinary 5-file delete dispatches the body once', { skip }, asyn
   const result = await harness.runTool(ctx, harness.makeAgent(root, ctx).agent, 'pwsh',
     { command: `Remove-Item -LiteralPath ${harness.psLiteral(dir)} -Recurse -Force` })
   assert.equal(result.isError, false, result.error?.message)
-  assert.equal(counter.calls, 1, 'verdict=allow -> body dispatched exactly once')
+  assert.equal(counter.calls, 1, 'verdict=allow -> 主体恰好派发一次')
 })
 
-test('confirm (refused): a 21-file delete asks once and dispatches zero on refusal', { skip }, async t => {
+test('confirm（被拒绝）：删除 21 个文件时请求一次确认，拒绝后零派发', { skip }, async t => {
   const root = await harness.fixtureRoot(t, 'confirm')
   const dir = await harness.writeTree(root, 'delete-me', 21)
   const { ctx, approvalRequests } = await harness.mount(t, { label: 'confirm', workingDirectory: root, gate: gateOrThrow(), approval: 'rejected' })
@@ -80,26 +77,26 @@ test('confirm (refused): a 21-file delete asks once and dispatches zero on refus
   harness.registerCounting(ctx, 'pwsh', counter)
   const result = await harness.runTool(ctx, harness.makeAgent(root, ctx).agent, 'pwsh',
     { command: `Remove-Item -LiteralPath ${harness.psLiteral(dir)} -Recurse -Force` })
-  assert.equal(result.isError, true, 'a refused confirmation surfaces as an error')
-  assert.equal(counter.calls, 0, 'verdict=confirm+refuse -> zero dispatch')
-  assert.equal(approvalRequests.length, 1, 'exactly one confirmation was requested')
-  assert.match(result.error?.message ?? '', /data\.delete\.bulk/, 'the bulk-deletion rule is identified')
-  assert.equal(existsSync(dir), true, 'the managed target is untouched')
+  assert.equal(result.isError, true, '被拒绝的确认会以错误形式呈现')
+  assert.equal(counter.calls, 0, 'verdict=confirm+refuse -> 零派发')
+  assert.equal(approvalRequests.length, 1, '恰好请求了一次确认')
+  assert.match(result.error?.message ?? '', /data\.delete\.bulk/, 'bulk 删除规则被识别')
+  assert.equal(existsSync(dir), true, '受管目标未被改动')
 })
 
-test('deny: a history-destroying git subcommand is denied with zero dispatch', { skip }, async t => {
+test('deny：破坏历史的 git 子命令被拒绝且零派发', { skip }, async t => {
   const root = await harness.fixtureRoot(t, 'deny')
   const { ctx } = await harness.mount(t, { label: 'deny', workingDirectory: root, gate: gateOrThrow() })
   const counter = { calls: 0 }
   harness.registerCounting(ctx, 'pwsh', counter)
   const result = await harness.runTool(ctx, harness.makeAgent(root, ctx).agent, 'pwsh',
     { command: 'git filter-branch --force --index-filter "true" --prune-empty -- --all' })
-  assert.equal(result.isError, true, 'catastrophic identity denies')
-  assert.equal(counter.calls, 0, 'verdict=deny -> zero dispatch')
-  assert.match(result.error?.message ?? '', /catastrophic\.git-history/, 'the catastrophic rule is identified')
+  assert.equal(result.isError, true, '灾难性身份操作被拒绝')
+  assert.equal(counter.calls, 0, 'verdict=deny -> 零派发')
+  assert.match(result.error?.message ?? '', /catastrophic\.git-history/, '灾难性规则被识别')
 })
 
-test('mask: a recognized credential in a tool result is replaced with [REDACTED:<kind>]', { skip }, async t => {
+test('mask：工具结果中可识别的凭据被替换为 [REDACTED:<kind>]', { skip }, async t => {
   const secret = `sk-${'Az78'.repeat(12)}`
   const root = await harness.fixtureRoot(t, 'mask')
   const { ctx } = await harness.mount(t, { label: 'mask', workingDirectory: root, gate: gateOrThrow() })
@@ -107,8 +104,8 @@ test('mask: a recognized credential in a tool result is replaced with [REDACTED:
   registerValueTool(ctx, 'leak', secret, counter)
   const result = await harness.runTool(ctx, harness.makeAgent(root, ctx).agent, 'leak', {})
   assert.equal(result.isError, false, result.error?.message)
-  assert.equal(counter.calls, 1, 'the fixture body ran once')
-  assert.equal(result.value, '[REDACTED:provider]', 'value is masked in place')
-  assert.equal(result.content[0].text, '[REDACTED:provider]', 'content text is masked')
-  assert.ok(!JSON.stringify(result).includes(secret), 'the original secret never appears')
+  assert.equal(counter.calls, 1, 'fixture 主体运行一次')
+  assert.equal(result.value, '[REDACTED:provider]', '值被原地脱敏')
+  assert.equal(result.content[0].text, '[REDACTED:provider]', 'content 文本被脱敏')
+  assert.ok(!JSON.stringify(result).includes(secret), '原始凭据不再出现')
 })
