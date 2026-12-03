@@ -314,11 +314,17 @@ test('readChunksToEof returns null when the signal is aborted before reading', a
 })
 
 test('factory snapshot is taken once per plan and reused across checks', { skip: !isLinux }, async () => {
+  // The shared budget is charged before every read() of the bounded snapshot (see
+  // readChunksToEof), so the first check consumes the gate plus one or more chunk reads.
+  // The invariant under test is that a SECOND check reuses the cached snapshot and thus
+  // consumes no further budget.
   let consumed = 0
   const boundary = createMountBoundary({ consume: () => { consumed += 1; return true } })
   await boundary.check('/definitely/not/a/mount', '/definitely/not')
+  const afterFirstCheck = consumed
+  assert.ok(afterFirstCheck >= 1, 'the first mount snapshot must charge the shared budget')
   await boundary.check('/another/place', '/another')
-  assert.equal(consumed, 1, 'budget consumed exactly once for the single snapshot')
+  assert.equal(consumed, afterFirstCheck, 'the cached snapshot must not re-charge the budget')
 })
 
 test('factory reads the real mount table to EOF and yields a decided (safe or deny) result', { skip: !isLinux }, async () => {

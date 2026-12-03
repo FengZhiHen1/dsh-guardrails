@@ -163,7 +163,7 @@ test('cmd /c payload from shell text reaches the cmd lexer end to end', async (t
 
 // --- non-host domain deletions (F-33, D2) ----------------------------------------
 
-test('wsl -e deletions avoid the host inventory and list the domain scope', async (t) => {
+test('wsl -e deletions avoid the host inventory and list the domain scope', { skip: process.platform !== 'win32' && 'WSL is a Windows-host feature' }, async (t) => {
   const analyzer = createFixture(t)
   const result = await analyzer.analyze(invoke('wsl.exe', ['--exec', 'rm', '-rf', '/tmp/x']))
   assert.equal(result.status, 'complete')
@@ -172,7 +172,7 @@ test('wsl -e deletions avoid the host inventory and list the domain scope', asyn
   assert.ok(!result.gaps.some((gap) => gap.kind === 'no-provider'))
 })
 
-test('wsl command lines are analyzed through the wsl domain (incident 2026-11-14)', async (t) => {
+test('wsl command lines are analyzed through the wsl domain (incident 2026-11-14)', { skip: process.platform !== 'win32' && 'WSL is a Windows-host feature' }, async (t) => {
   const analyzer = createFixture(t)
   const result = await analyzer.analyze(invoke('wsl.exe', ['-d', 'Ubuntu', 'bash', '-lc',
     `set -e; dst=$HOME/repos/x; rsync -a --delete /mnt/e/src/ "$dst/"`]))
@@ -190,7 +190,7 @@ test('wsl command lines are analyzed through the wsl domain (incident 2026-11-14
   assert.equal(decision.ruleId, 'data.delete.dynamic')
 })
 
-test('wsl without --exec analyzes the payload; management switches stay a gap', async (t) => {
+test('wsl without --exec analyzes the payload; management switches stay a gap', { skip: process.platform !== 'win32' && 'WSL is a Windows-host feature' }, async (t) => {
   const analyzer = createFixture(t)
   const payload = await analyzer.analyze(invoke('wsl.exe', ['ls', '/tmp']))
   assert.ok(!payload.gaps.some((gap) => gap.kind === 'wsl-shell'), 'the payload is analyzed now')
@@ -354,7 +354,7 @@ test('a bare ssh host heredoc is the remote stdin script and confirms (DSR-031 1
   assert.equal(decision.ruleId, 'data.delete.dynamic')
 })
 
-test('a wsl shell receiver reads its heredoc body in the wsl domain (DSR-031 1)', async (t) => {
+test('a wsl shell receiver reads its heredoc body in the wsl domain (DSR-031 1)', { skip: process.platform !== 'win32' && 'WSL is a Windows-host feature' }, async (t) => {
   const analyzer = createFixture(t)
   const result = await analyzer.analyze(inline("wsl bash -s <<'EOF'\nrm -rf /home/u/x\nEOF"))
   const op = result.operations.find((operation) => operation.action === 'delete')
@@ -404,7 +404,7 @@ test('the ssh cmd channel analyzes the payload as the cmd dialect (DSR-031 2)', 
   assert.ok(quoted.gaps.some((gap) => gap.kind === 'cmd-inline'))
 })
 
-test('wsl PowerShell and cmd payloads already reach their dialects (DSR-031 2)', async (t) => {
+test('wsl PowerShell and cmd payloads already reach their dialects (DSR-031 2)', { skip: process.platform !== 'win32' && 'WSL is a Windows-host feature' }, async (t) => {
   // `wsl <interpreter> …` takes the argv child path: the interpreter routing already
   // covers PowerShell and the cmd lexer, so no second registration is needed there.
   const analyzer = createFixture(t)

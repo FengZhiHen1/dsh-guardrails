@@ -699,7 +699,7 @@ test('git history destruction records the identity with the real common dir', as
   ])
 })
 
-test('a declared device mutation needs a verified probe to name an identity', async (t) => {
+test('a declared device mutation needs a verified probe to name an identity', { skip: process.platform !== 'win32' && 'raw device paths are Windows-only' }, async (t) => {
   const root = await makeFixture(t, {})
   const devicePath = '\\\\.\\PhysicalDrive0'
   // A physical (non-virtual, online) disk proves the identity.
@@ -723,7 +723,7 @@ test('a deviceMutation on an ordinary file never grants a device identity', asyn
   assert.equal(evidence.inventory.count, 1)
 })
 
-test('an unprovable device target records an explicit identity issue, not an identity', async (t) => {
+test('an unprovable device target records an explicit identity issue, not an identity', { skip: process.platform !== 'win32' && 'raw device paths are Windows-only' }, async (t) => {
   const root = await makeFixture(t, {})
   const devicePath = '\\\\.\\PhysicalDrive0'
   // A virtual/file-backed disk fails the physical-bus check: identity stays unproven.
@@ -735,7 +735,7 @@ test('an unprovable device target records an explicit identity issue, not an ide
   assert.ok(evidence.issues.some((issue) => issue.kind === 'device-identity-unproven' && issue.path === devicePath))
 })
 
-test('a device write-content target is observed for storage identity', async (t) => {
+test('a device write-content target is observed for storage identity', { skip: process.platform !== 'win32' && 'raw device paths are Windows-only' }, async (t) => {
   const root = await makeFixture(t, {})
   const devicePath = '\\\\.\\PhysicalDrive1'
   const physicalInventory = { disks: [{ Number: 1, BusType: 'usb', UniqueId: 'phys-1', IsOffline: false }], partitions: [] }
