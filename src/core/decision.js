@@ -316,7 +316,7 @@ const strictKey = (value) => normalizedKey(path.posix.normalize(slash(value)))
 const foldKey = (value) => strictKey(value).toLowerCase()
 
 /** Compare key for paths whose platform is not known: Windows-shaped paths fold, POSIX
- * shapes stay strict (same semantics as path-check normCompare). */
+ * shapes stay strict. */
 function shapeKey(value) {
   const key = strictKey(value)
   return /^[a-z]:\//i.test(key) || key.startsWith('//') ? key.toLowerCase() : key
@@ -565,9 +565,10 @@ function matchesBuiltin(rawPath, fold) {
   if (baseKey.endsWith(PUBLIC_KEY_SUFFIX)) return false
   if (CRED_BASENAMES.has(baseKey)) return true
   if (CRED_BASENAME_PREFIXES.some((prefix) => baseKey.startsWith(`${prefix}.`))) return true
+  // Windows 下路径段已折叠为小写，combo 条目也需同向折叠后比较（与 rules.js 名单注释一致）。
   const tail = fold ? segs.map((segment) => segment.toLowerCase()) : segs
   return CRED_COMBOS.some((combo) => combo.length <= tail.length &&
-    combo.every((part, index) => tail[tail.length - combo.length + index] === part))
+    combo.every((part, index) => (fold ? part.toLowerCase() : part) === tail[tail.length - combo.length + index]))
 }
 
 function matchesMarked(rawPath, sensitiveFiles, fold) {

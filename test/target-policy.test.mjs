@@ -224,6 +224,28 @@ test('isProtectedPath: an unknown platform folds case (protective fallback)', ()
   assert.equal(isProtectedPath('/home/me/.SSH/ID_RSA', policy, 'weird-platform'), true)
 })
 
+test('isProtectedPath: win32 folds camelCase credential combos (regression: .azure accessTokens)', () => {
+  const policy = normalizePolicy({})
+  // Bug: tail segments were folded to lowercase but combo parts were not, so the two
+  // camelCase combos never matched on win32 — the real profile path slipped through.
+  assert.equal(isProtectedPath('C:/Users/me/.azure/accessTokens.json', policy, 'win32'), true)
+  assert.equal(isProtectedPath('C:/Users/ME/.azure/accessTokens.json', policy, 'win32'), true) // uppercase user segment
+  // POSIX keeps exact spelling and stays protected.
+  assert.equal(isProtectedPath('/home/u/.azure/accessTokens.json', policy, 'linux'), true)
+  // Other combos keep matching on win32, so the fix does not regress them.
+  for (const path of [
+    'C:/Users/me/.aws/credentials',
+    'C:/Users/me/.kube/config',
+    'C:/Users/me/.docker/config.json',
+    'C:/Users/me/.config/gh/hosts.yml',
+    'C:/Users/me/.config/gcloud/credentials.db',
+    'C:/Users/me/.azure/accessToken.json',
+    'C:/Windows/System32/config/SAM',
+  ]) {
+    assert.equal(isProtectedPath(path, policy, 'win32'), true, path)
+  }
+})
+
 // ---------------------------------------------------------------------------
 // decide — catastrophic priority
 // ---------------------------------------------------------------------------
