@@ -471,6 +471,12 @@ test('proveClean forwards -x for ignored files and yields unknown past the deadl
   const expired = await proveClean({ cwd: 'C:/repo', deadlineAt: Date.now() - 1000 })
   assert.equal(expired.state, 'unknown')
   assert.equal(expired.reason, 'deadline')
+  const failed = await proveClean({
+    cwd: 'C:/repo',
+    run: async () => { throw Object.assign(new Error('boom'), { code: 128 }) },
+  })
+  assert.equal(failed.state, 'unknown')
+  assert.equal(failed.reason, 'git-clean-failed')
 })
 
 test('proveRestore treats empty paths as nothing to restore and reports a failed probe as unknown', async () => {
