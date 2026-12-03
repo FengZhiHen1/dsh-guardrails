@@ -1,6 +1,6 @@
 # dsh-guardrails 测试强度审计报告
 
-- 仓库：`E:\Project\DSH_Plugins\plugins\dsh-guardrails`；审计基线 HEAD `cd6bd85`，**修复后复验 HEAD `a6a6ae1`**
+- 仓库：`dsh-guardrails`；审计基线 HEAD `cd6bd85`，**修复后复验 HEAD `a6a6ae1`**
 - 审计范围：27 个顶层测试文件（`test/*.test.mjs`）、修复后复验 816 个用例；重点量化 `src/core/decision.js`、`src/adapter/analysis/*`、`src/adapter/evidence/*`
 - 方法：变异测试抽样 + Node 内置覆盖率 + 弱断言扫描 + `verify/corpus-replay.mjs` 复跑
 - 约束遵守：全部实验在 `tmp/` 源码副本中进行，未改动工作区源码/测试；未提交、未升版本、未打 tag

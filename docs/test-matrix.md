@@ -76,14 +76,14 @@
 ### R-04 受保护文件内容操作
 - **摘要**：对 Profile 精确文件与内置敏感名单的直接内容操作（读/导出/写/清空/删/移走）单次限时确认；名单只覆盖高置信 basename 与精确文件。
 - **场景**：`protectedHits read-content` → `confirm credential.file.read` 并列文件；`metadata` → `allow`；普通 `.env` 未标记不保护。
-- **现有测试**：[rules.test.mjs](../test/rules.test.mjs)、[path-check.test.mjs](../test/path-check.test.mjs)、[target-policy.test.mjs](../test/target-policy.test.mjs)、[target-host.test.mjs](../test/target-host.test.mjs)、[target-analysis.test.mjs](../test/target-analysis.test.mjs)。
+- **现有测试**：[credential-match.test.mjs](../test/credential-match.test.mjs)、[rules.test.mjs](../test/rules.test.mjs)、[target-policy.test.mjs](../test/target-policy.test.mjs)、[target-host.test.mjs](../test/target-host.test.mjs)、[target-analysis.test.mjs](../test/target-analysis.test.mjs)。
 - **缺口**：无。
 - **oracle**：行为 + 文案。
 
 ### R-05 未标记 .env 与标记来源
 - **摘要**：普通未标记 `.env` 不自动保护；标记归 Profile，不信任工作树自声明。
 - **场景**：`isProtectedPath('x/.env')` 未标记 → false；Profile 精确路径 → true；相邻/模板文件不误伤。
-- **现有测试**：[path-check.test.mjs](../test/path-check.test.mjs)、[rules.test.mjs](../test/rules.test.mjs)、[target-policy.test.mjs](../test/target-policy.test.mjs)。
+- **现有测试**：[credential-match.test.mjs](../test/credential-match.test.mjs)、[rules.test.mjs](../test/rules.test.mjs)、[target-policy.test.mjs](../test/target-policy.test.mjs)。
 - **缺口**：无。
 - **oracle**：行为。
 
