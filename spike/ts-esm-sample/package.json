@@ -1,0 +1,7 @@
+{
+  "name": "dsh-guardrails-ts-esm-sample",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Isolated feasibility sample: does a minimal TypeScript ESM plugin compile and load in the real DSH 0.2.2-rc.2 runtime? Not published; excluded from package.json files.",
+  "type": "module"
+}
