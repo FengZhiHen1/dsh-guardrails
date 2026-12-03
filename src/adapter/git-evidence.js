@@ -1,9 +1,8 @@
-// git-evidence — read-only, bounded observation of what a `git clean`, `git restore`
-// or `git worktree remove` command WOULD affect. The core module (src/core/git-intent.js)
-// classifies the command line and emits a `git-clean` / `git-restore` /
-// `git-worktree-remove` operation; this adapter turns that operation into a count or a
-// decision. It never mutates a repository: every probe is a dry run (`clean -n`,
-// `status --porcelain`, `worktree list`).
+// git-evidence — read-only, bounded observation of whether a `git worktree remove`
+// command may proceed. The core module (src/core/git-intent.js) classifies the command
+// line and emits a `git-worktree-remove` operation; this adapter turns that operation
+// into a decision. It never mutates a repository: every probe is a dry run (`worktree
+// list`, `rev-parse`, `symbolic-ref`, `status`).
 //
 // Design rules (see tmp/guardrails-v4-contract.md §Git evidence and DSR-020):
 // - Anything ambiguous is `unknown`, and the caller MUST treat `unknown` as a deny.
@@ -13,10 +12,8 @@
 //   change denies), and at most 20 ignored entries AFTER subtracting rebuildable build
 //   output/caches. A detached HEAD, the main worktree, an unregistered path, a locked
 //   worktree, or any git failure/timeout denies.
-// - `git clean` counts the exact lines `git clean -n` reports as `Would remove`. A line
-//   that is neither a removal nor a documented skip makes the whole probe unparseable.
-// - `git restore` counts porcelain entries for the given paths; empty paths mean nothing
-//   to restore (the caller guarantees it does not pass an empty list).
+// - `git clean` / `git restore` counting lives in the evidence layer
+//   (src/adapter/evidence/git-proof.js).
 // - The shared plan deadline bounds every call. A past deadline is `unknown` without
 //   spawning git.
 //
@@ -205,77 +202,7 @@ function parseWorktreeList(stdout) {
   return entries
 }
 
-/**
- * Count the removals reported by `git clean -n`. Anything other than a `Would remove`
- * line or a documented `Would skip repository` line makes the output unparseable (null).
- */
-function countWouldRemove(stdout) {
-  let count = 0
-  for (const line of outputLines(stdout)) {
-    if (line.startsWith('Would remove ')) {
-      count += 1
-      continue
-    }
-    if (line.startsWith('Would skip repository ')) continue
-    return null
-  }
-  return count
-}
-
 // --- public API ------------------------------------------------------------
-
-/**
- * Count the files `git clean -d [-x]` in `cwd` would remove.
- *
- * @param {object} input
- * @param {string} input.cwd  repository directory to inspect.
- * @param {boolean} [input.ignored]  true when the command includes `-x` (ignored files).
- * @param {number} [input.deadlineAt]  shared plan deadline (epoch ms).
- * @param {Function} [input.run]  injected probe runner (tests only).
- * @returns {Promise<{kind:'count', count:number} | {kind:'unknown', reason?:string}>}
- */
-export async function gitCleanTargets({ cwd, ignored = false, deadlineAt, run } = {}) {
-  if (typeof cwd !== 'string' || cwd.trim() === '') {
-    throw new TypeError('guardrails: gitCleanTargets requires a cwd string')
-  }
-  const argv = ['-C', cwd, 'clean', '-n', '-d']
-  if (ignored === true) argv.push('-x')
-
-  const result = await probe(run, argv, deadlineAt)
-  if (!result.ok) return unknown(result.deadline ? 'deadline' : 'git-clean-failed')
-
-  const count = countWouldRemove(result.stdout)
-  if (count === null) return unknown('git-clean-unparseable')
-  return { kind: 'count', count }
-}
-
-/**
- * Count the porcelain entries a `git restore -- <paths>` would revert in `cwd`.
- * Empty `paths` never reaches here; it yields zero rather than a false deny.
- *
- * @param {object} input
- * @param {string} input.cwd
- * @param {string[]} input.paths  pathspecs (already literal-checked by the core).
- * @param {number} [input.deadlineAt]
- * @param {Function} [input.run]
- * @returns {Promise<{kind:'count', count:number} | {kind:'unknown', reason?:string}>}
- */
-export async function gitRestoreTargets({ cwd, paths, deadlineAt, run } = {}) {
-  if (typeof cwd !== 'string' || cwd.trim() === '') {
-    throw new TypeError('guardrails: gitRestoreTargets requires a cwd string')
-  }
-  if (!Array.isArray(paths)) {
-    throw new TypeError('guardrails: gitRestoreTargets requires a paths array')
-  }
-  if (paths.length === 0) return { kind: 'count', count: 0 }
-  for (const entry of paths) {
-    if (typeof entry !== 'string' || entry === '') return unknown('git-restore-bad-path')
-  }
-
-  const result = await probe(run, ['-C', cwd, 'status', '--porcelain', '-uno', '--', ...paths], deadlineAt)
-  if (!result.ok) return unknown(result.deadline ? 'deadline' : 'git-restore-failed')
-  return { kind: 'count', count: outputLines(result.stdout).length }
-}
 
 /**
  * Decide whether a `git worktree remove <path>` may proceed.

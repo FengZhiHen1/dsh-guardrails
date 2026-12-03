@@ -60,45 +60,7 @@ export function textMentionsCredential(text) {
   return false
 }
 
-/** Supported settings. */
-export const RULE_KEYS = ['sensitiveFiles', 'builtinSensitiveAsk', 'askTimeoutMs', 'alwaysAsk']
-/** Zero is a legacy alias for the bounded default, never unlimited waiting. */
-export const ASK_TIMEOUT_MIN = 0
 /** One hour caps interactive waits even in unattended profiles. */
 export const ASK_TIMEOUT_MAX = 3_600_000
 /** Two minutes permits an interactive decision while bounding unattended calls. */
 export const DEFAULT_ASK_TIMEOUT_MS = 120_000
-
-const absolutePath = (value) => /^[A-Za-z]:[\\/]/.test(value) || value.startsWith('/') || value.startsWith('\\\\')
-
-/** Validate configuration and produce an independent bounded snapshot.
- * @throws {Error} If any configuration key or value is unsupported.
- */
-export function evaluateRules(config = {}) {
-  if (config === null || typeof config !== 'object' || Array.isArray(config)) {
-    throw new Error('dsh-guardrails: plugin config must be an object')
-  }
-  const unknown = Object.keys(config).filter((key) => !RULE_KEYS.includes(key))
-  if (unknown.length) throw new Error(`dsh-guardrails: unknown config key(s): ${unknown.join(', ')}`)
-  const { sensitiveFiles = [], builtinSensitiveAsk = true, askTimeoutMs = DEFAULT_ASK_TIMEOUT_MS, alwaysAsk = true } = config
-  if (typeof builtinSensitiveAsk !== 'boolean') throw new Error('builtinSensitiveAsk must be a boolean')
-  // When the host approval policy is "never" (or the approval seam is absent), ask
-  // through the interactive question channel instead of refusing silently. true by
-  // default; false restores the automatic refusal.
-  if (typeof alwaysAsk !== 'boolean') throw new Error('alwaysAsk must be a boolean')
-  if (!Number.isInteger(askTimeoutMs) || askTimeoutMs < ASK_TIMEOUT_MIN || askTimeoutMs > ASK_TIMEOUT_MAX) {
-    throw new Error(`askTimeoutMs must be an integer between ${ASK_TIMEOUT_MIN} and ${ASK_TIMEOUT_MAX}`)
-  }
-  // A finite list prevents profile mistakes from creating unbounded per-call probes.
-  if (!Array.isArray(sensitiveFiles) || sensitiveFiles.length > 1024) {
-    throw new Error('sensitiveFiles must be an array of at most 1024 absolute file paths')
-  }
-  for (const entry of sensitiveFiles) {
-    if (typeof entry !== 'string' || entry.trim() === '') throw new Error('sensitiveFiles entries must be non-empty strings')
-    if (entry.length > 32768 || entry.includes('\0') || !absolutePath(entry)) {
-      throw new Error('sensitiveFiles only accepts bounded absolute file paths')
-    }
-    if (/[*?]/.test(entry)) throw new Error('sensitiveFiles does not support globs or wildcards')
-  }
-  return { sensitiveFiles: [...sensitiveFiles], builtinSensitiveAsk, askTimeoutMs: askTimeoutMs || DEFAULT_ASK_TIMEOUT_MS, alwaysAsk }
-}
