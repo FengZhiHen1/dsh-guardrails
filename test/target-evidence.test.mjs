@@ -940,6 +940,29 @@ test('git checkout ref probe failure fails closed (never a silent allow)', async
   assert.equal(decision.ruleId, 'execution.check-failed')
 })
 
+test('git checkout -f feature confirms the forced-switch scope, never check-failed', async (t) => {
+  const root = await makeFixture(t, {})
+  const analysis = await pipelineAnalyzer.analyze({
+    source: { kind: 'inline', text: 'git checkout -f feature' },
+    language: 'bash',
+    context: { domain: 'host', cwd: root, platform: process.platform },
+    origin: { entry: 'target-evidence' },
+  })
+  const restoreOperation = analysis.operations.find((operation) => operation.action === 'git-restore')
+  assert.ok(restoreOperation, 'the analyzer must produce a git-restore fact')
+  assert.equal(restoreOperation.details.command, 'checkout')
+  assert.equal(restoreOperation.target.reason, 'git-state-scope')
+  const evidence = await collectEvidence(analysis, { isProtectedPath: () => false })
+  assert.equal(evidence.inventory.kind, 'exact')
+  assert.ok(evidence.inventory.unknown.includes('git-ref-or-state-scope'))
+  assert.deepEqual(evidence.issues, [])
+  const decision = decide(evidence, {})
+  assert.equal(decision.kind, 'confirm')
+  assert.equal(decision.ruleId, 'data.git.restore')
+  assert.notEqual(decision.ruleId, 'execution.check-failed')
+  assert.ok(decision.scope.knownScope.includes('working tree (branch switch discards local changes)'))
+})
+
 test('restore evidence dispatch keeps the legacy restore form intact', async (t) => {
   const root = await makeFixture(t, {})
   const gitRun = async () => ({ stdout: ' M b.txt\n' })

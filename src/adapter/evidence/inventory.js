@@ -924,6 +924,13 @@ async function observeGitOperation(state, operation, ctx) {
     if (command === 'checkout' && operation.target?.reason === 'git-checkout-ambiguous') {
       return observeCheckoutAmbiguous(state, operation, ctx, cwd)
     }
+    if (command === 'checkout' && operation.target?.reason === 'git-state-scope') {
+      // The facts layer already scoped a forced branch switch (it discards uncommitted
+      // working-tree changes). Confirm with that named scope exactly like branch -D /
+      // switch: there is no pathset to probe, and it must never become a check failure.
+      noteUnknown(state, 'git-ref-or-state-scope')
+      return
+    }
     const paths = restorePathsFromDetails(operation)
     if (command !== 'restore' && command !== 'checkout') {
       // branch -D / tag -d / forced switch / reset --merge (F-13..F-18): the scope is
