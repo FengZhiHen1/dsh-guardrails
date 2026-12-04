@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { Config } from '../index.js'
-import { createConfigIssueWarner } from '../src/adapter/host.js'
-import { normalizePolicy } from '../src/core/decision.js'
+import { Config } from '../dist/index.js'
+import { createConfigIssueWarner } from '../dist/src/adapter/host.js'
+import { normalizePolicy } from '../dist/src/core/decision.js'
 
 function effective(raw) {
   const parsed = Config(raw)

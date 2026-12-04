@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { matchWindowsDevice } from '../src/adapter/windows-devices.js'
+import { matchWindowsDevice } from '../dist/src/adapter/windows-devices.js'
 
 const physical = { Number: 0, BusType: 17, UniqueId: 'synthetic-disk-id', IsOffline: false }
 const inventory = { disks: [physical], partitions: [{ DiskNumber: 0, PartitionNumber: 1, DriveLetter: 'C' }] }

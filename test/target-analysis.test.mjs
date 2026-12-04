@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createExecutionAnalyzer } from '../src/adapter/analysis/index.js'
-import { collectEvidence } from '../src/adapter/evidence/index.js'
-import { decide } from '../src/core/decision.js'
+import { createExecutionAnalyzer } from '../dist/src/adapter/analysis/index.js'
+import { collectEvidence } from '../dist/src/adapter/evidence/index.js'
+import { decide } from '../dist/src/core/decision.js'
 
 const context = { domain: 'host', cwd: process.cwd(), platform: process.platform }
 const invoke = (executable, args, cwd = context.cwd) => ({

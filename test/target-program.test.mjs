@@ -9,7 +9,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { createProgramAnalyzer } from '../src/adapter/analysis/program.js'
+import { createProgramAnalyzer } from '../dist/src/adapter/analysis/program.js'
 
 const explicitPython = process.env.DSH_GUARDRAILS_PYTHON || undefined
 

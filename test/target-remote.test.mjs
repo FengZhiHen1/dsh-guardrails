@@ -8,9 +8,9 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { resolveRemoteCommand } from '../src/adapter/analysis/commands-remote.js'
-import { createExecutionAnalyzer } from '../src/adapter/analysis/index.js'
-import { decide } from '../src/core/decision.js'
+import { resolveRemoteCommand } from '../dist/src/adapter/analysis/commands-remote.js'
+import { createExecutionAnalyzer } from '../dist/src/adapter/analysis/index.js'
+import { decide } from '../dist/src/core/decision.js'
 
 // Decision-level driver (same shape as test/over-defense.test.mjs, imported
 // separately here): real analyzer + real decide, so every new matrix entry is

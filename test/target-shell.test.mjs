@@ -11,9 +11,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createShellAnalyzer } from '../src/adapter/analysis/shell.js';
-import { resolveCommand } from '../src/adapter/analysis/commands.js';
-import { createShellParsers } from '../src/adapter/parsers/index.mjs';
+import { createShellAnalyzer } from '../dist/src/adapter/analysis/shell.js';
+import { resolveCommand } from '../dist/src/adapter/analysis/commands.js';
+import { createShellParsers } from '../dist/src/adapter/parsers/index.mjs';
 
 /** Create an analyzer plus an emitter recorder for one test. The analyzer's
  * parser pool is disposed when the test finishes so no helper process or stdio

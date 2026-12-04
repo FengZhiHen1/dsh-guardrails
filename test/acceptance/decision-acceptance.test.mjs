@@ -8,8 +8,8 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { decide, renderDecision, normalizePolicy } from '../../src/core/decision.js'
-import { redactText } from '../../src/core/redaction.js'
+import { decide, renderDecision, normalizePolicy } from '../../dist/src/core/decision.js'
+import { redactText } from '../../dist/src/core/redaction.js'
 
 // 规则模型：完整且干净的分析结果基线（无操作、无候选、无缺口、无命中）。
 const CLEAN = {

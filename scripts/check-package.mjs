@@ -74,20 +74,31 @@ const unexpected = packPaths.filter((filePath) => !matchesDeclared(filePath) && 
 check(unexpected.length === 0, `packed files not covered by package.json "files": ${unexpected.join(', ')}`)
 
 const shfmtManifest = JSON.parse(readFileSync(path.join(root, 'vendor/shfmt/manifest.json'), 'utf8'))
+// The published bundle ships compiled output under dist/ only; runtime assets are
+// copied next to the compiled code by scripts/build.mjs.
 const requiredInPack = [
-  'index.js',
+  'dist/index.js',
+  'dist/src/client/settings.js',
+  'dist/src/adapter/parsers/powershell-helper.ps1',
+  'dist/src/adapter/analysis/program/python-ast-helper.py',
   'cordis.patch.yml',
   'icon.svg',
   'locale/en.json',
   'locale/zh.json',
-  'vendor/shfmt/manifest.json',
-  'vendor/shfmt/sha256sums.txt',
-  'vendor/shfmt/LICENSE',
-  ...Object.values(shfmtManifest.binaries).map((binary) => `vendor/shfmt/${binary.file}`),
+  'dist/vendor/shfmt/manifest.json',
+  'dist/vendor/shfmt/sha256sums.txt',
+  'dist/vendor/shfmt/LICENSE',
+  ...Object.values(shfmtManifest.binaries).map((binary) => `dist/vendor/shfmt/${binary.file}`),
 ]
 for (const required of requiredInPack) {
   check(packPaths.includes(required), `required file missing from pack: ${required}`)
 }
+
+// The pack must not leak TypeScript sources, the legacy src/ tree, or the spike/.
+const leakedSources = packPaths.filter(
+  (filePath) => filePath.startsWith('src/') || filePath.startsWith('spike/') || /\.ts$/.test(filePath),
+)
+check(leakedSources.length === 0, `packed file must not leak sources: ${leakedSources.join(', ')}`)
 
 const forbiddenPrefixes = ['spike/', 'verify/', 'tmp/', 'test/', 'reports/', '.github/', 'scripts/', 'node_modules/']
 for (const filePath of packPaths) {

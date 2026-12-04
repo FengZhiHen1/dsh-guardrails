@@ -42,7 +42,7 @@ let gate
 let gateImportError
 if (harness.runtime) {
   try {
-    gate = await import('../index.js')
+    gate = await import('../dist/index.js')
   } catch (error) {
     gateImportError = error
   }

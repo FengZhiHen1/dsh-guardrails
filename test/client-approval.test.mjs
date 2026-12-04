@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import vm from 'node:vm'
 import { readFile } from 'node:fs/promises'
 
-const source = await readFile(new URL('../src/client/settings.js', import.meta.url), 'utf8')
+const source = await readFile(new URL('../dist/src/client/settings.js', import.meta.url), 'utf8')
 const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
 let plugin
 vm.runInNewContext(source, { window: { __ModuleLoader__: { load(entry) {

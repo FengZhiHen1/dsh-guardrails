@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { redactText, redactContent, inlineCredentialDecision } from '../src/core/redaction.js'
-import { installRedaction } from '../src/adapter/redaction.js'
+import { redactText, redactContent, inlineCredentialDecision } from '../dist/src/core/redaction.js'
+import { installRedaction } from '../dist/src/adapter/redaction.js'
 
 const token = `sk-${'Ab7Q'.repeat(12)}`
 const bearer = `Bearer ${'Aa91'.repeat(10)}`

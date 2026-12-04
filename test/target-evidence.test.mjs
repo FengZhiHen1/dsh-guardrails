@@ -18,12 +18,12 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { collectEvidence } from '../src/adapter/evidence/index.js'
-import { createExecutionAnalyzer } from '../src/adapter/analysis/index.js'
-import { decide, isProtectedPath, ALLOW_THRESHOLD } from '../src/core/decision.js'
-import { matchSystemTree, RULES } from '../src/adapter/evidence/identity.js'
-import { COUNT_THRESHOLD } from '../src/adapter/evidence/inventory.js'
-import { proveClean, proveRestore } from '../src/adapter/evidence/git-proof.js'
+import { collectEvidence } from '../dist/src/adapter/evidence/index.js'
+import { createExecutionAnalyzer } from '../dist/src/adapter/analysis/index.js'
+import { decide, isProtectedPath, ALLOW_THRESHOLD } from '../dist/src/core/decision.js'
+import { matchSystemTree, RULES } from '../dist/src/adapter/evidence/identity.js'
+import { COUNT_THRESHOLD } from '../dist/src/adapter/evidence/inventory.js'
+import { proveClean, proveRestore } from '../dist/src/adapter/evidence/git-proof.js'
 
 /** Create an isolated fixture directory; every entry is created by this task. */
 async function makeFixture(t, { files = [], dirs = [] } = {}) {

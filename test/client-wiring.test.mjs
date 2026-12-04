@@ -2,15 +2,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import * as guardrails from '../index.js'
+import * as guardrails from '../dist/index.js'
 
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 const patch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
 
 test('package declares the native configuration-slot client and its provider dependencies', () => {
   assert.equal(manifest.dsh.client.platform, 'web')
-  assert.equal(manifest.exports['./client'], './src/client/settings.js')
-  assert.equal(manifest.exports['.'].default, './index.js')
+  assert.equal(manifest.exports['./client'], './dist/src/client/settings.js')
+  assert.equal(manifest.exports['.'].default, './dist/index.js')
 })
 
 test('bundle retains the guardrails row identity for existing settings', () => {

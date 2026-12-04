@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import vm from 'node:vm'
 import { readFile } from 'node:fs/promises'
-const source = await readFile(new URL('../src/client/settings.js', import.meta.url), 'utf8')
+const source = await readFile(new URL('../dist/src/client/settings.js', import.meta.url), 'utf8')
 const localeZh = JSON.parse(await readFile(new URL('../locale/zh.json', import.meta.url), 'utf8'))
 const localeEn = JSON.parse(await readFile(new URL('../locale/en.json', import.meta.url), 'utf8'))
 let plugin

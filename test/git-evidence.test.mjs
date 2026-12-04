@@ -8,7 +8,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
 import { execFileSync } from 'node:child_process'
-import { gitWorktreeRemoveDecision } from '../src/adapter/git-evidence.js'
+import { gitWorktreeRemoveDecision } from '../dist/src/adapter/git-evidence.js'
 
 const FIXTURE_BASE = os.tmpdir()
 

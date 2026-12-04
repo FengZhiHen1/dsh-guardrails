@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
-import { createShellParsers } from '../src/adapter/parsers/index.mjs';
+import { createShellParsers } from '../dist/src/adapter/parsers/index.mjs';
 
 test('all shipped platforms match official release SHA256 checksums', async () => {
   const root = new URL('../vendor/shfmt/', import.meta.url);

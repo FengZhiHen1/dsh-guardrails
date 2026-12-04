@@ -9,7 +9,7 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { redactText } from '../src/core/redaction.js'
+import { redactText } from '../dist/src/core/redaction.js'
 
 const MARKER = /\[REDACTED:([a-z]+)\]/g
 const ANSI = /\u001b\[[0-?]*[ -/]*[@-~]/g

@@ -443,11 +443,11 @@ async function evaluateCell(analyzer, cell, mods, fx) {
  */
 export async function runMatrix({ filter, ids, log = () => {}, keep = false } = {}) {
   const mods = {
-    createExecutionAnalyzer: (await load('src/adapter/analysis/index.js')).createExecutionAnalyzer,
-    collectEvidence: (await load('src/adapter/evidence/index.js')).collectEvidence,
-    decide: (await load('src/core/decision.js')).decide,
-    isProtectedPath: (await load('src/core/decision.js')).isProtectedPath,
-    renderDecision: (await load('src/core/decision.js')).renderDecision,
+    createExecutionAnalyzer: (await load('dist/src/adapter/analysis/index.js')).createExecutionAnalyzer,
+    collectEvidence: (await load('dist/src/adapter/evidence/index.js')).collectEvidence,
+    decide: (await load('dist/src/core/decision.js')).decide,
+    isProtectedPath: (await load('dist/src/core/decision.js')).isProtectedPath,
+    renderDecision: (await load('dist/src/core/decision.js')).renderDecision,
   }
   const analyzer = mods.createExecutionAnalyzer()
   const fixture = await buildFixture()

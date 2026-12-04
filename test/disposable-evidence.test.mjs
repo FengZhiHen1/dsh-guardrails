@@ -8,8 +8,8 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
 import { execFileSync } from 'node:child_process'
-import { createDisposableEvidence } from '../src/adapter/disposable-evidence.js'
-import { EXCLUDED_DISPOSABLE_SEGMENTS as EXCLUDED_SEGMENTS } from '../src/core/disposable.js'
+import { createDisposableEvidence } from '../dist/src/adapter/disposable-evidence.js'
+import { EXCLUDED_DISPOSABLE_SEGMENTS as EXCLUDED_SEGMENTS } from '../dist/src/core/disposable.js'
 
 // Fixtures live under the OS temp directory, cleaned with t.after. The worktree's own
 // tmp/ sits INSIDE the containing Git repository, which would make every fixture appear

@@ -9,13 +9,13 @@
     "url": "https://github.com/FengZhiHen1/dsh-guardrails.git"
   },
   "type": "module",
-  "main": "index.js",
+  "main": "dist/index.js",
   "exports": {
     ".": {
-      "default": "./index.js"
+      "default": "./dist/index.js"
     },
     "./package.json": "./package.json",
-    "./client": "./src/client/settings.js",
+    "./client": "./dist/src/client/settings.js",
     "./locale/*.json": "./locale/*.json"
   },
   "dependencies": {
@@ -36,9 +36,11 @@
     "typescript-eslint": "8.74.0"
   },
   "scripts": {
-    "test": "node --test test/*.test.mjs test/acceptance/*.test.mjs test/oracle/*.test.mjs",
-    "check": "node verify/run-verify.mjs",
-    "verify": "node verify/run-verify.mjs",
+    "build": "node scripts/build.mjs",
+    "prepack": "node scripts/build.mjs",
+    "test": "node scripts/build.mjs && node --test test/*.test.mjs test/acceptance/*.test.mjs test/oracle/*.test.mjs",
+    "check": "node scripts/build.mjs && node verify/run-verify.mjs",
+    "verify": "node scripts/build.mjs && node verify/run-verify.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "eslint .",
     "format": "prettier --write .",
@@ -50,10 +52,8 @@
     "dsh": "0.2.2-rc.2"
   },
   "files": [
-    "index.js",
+    "dist/",
     "icon.svg",
-    "src/",
-    "vendor/",
     "docs/",
     "locale/",
     "cordis.patch.yml"

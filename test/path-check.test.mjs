@@ -3,7 +3,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isAbsolutePath, segmentsOf, slash } from '../src/core/path-check.js'
+import { isAbsolutePath, segmentsOf, slash } from '../dist/src/core/path-check.js'
 
 test('segmentsOf / slash / isAbsolutePath basics', () => {
   assert.deepEqual(segmentsOf('a/b/c'), ['a', 'b', 'c'])
