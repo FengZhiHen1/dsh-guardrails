@@ -1,5 +1,5 @@
 {
-  "root": "E:\\Project\\DSH_Plugins\\plugins\\dsh-guardrails",
+  "root": ".",
   "verdict": "pass",
   "files": {
     "python": 0,
