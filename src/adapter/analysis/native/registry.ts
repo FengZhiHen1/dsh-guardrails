@@ -3,8 +3,9 @@
 // back to a trusted code handler for the parsing a rule cannot express.
 //
 // The registry never authorises and never emits into an execution environment.
-// It returns structured facts/findings; the production dispatcher is untouched
-// in this stage (analysis/index.ts still calls commands.js directly).
+// It returns structured facts/findings. Since Issue #6 stage 2 it is consulted
+// from commands.ts (via `dispatch.ts`) as the Terraform/Pulumi front door; the
+// returned facts are replayed into the analyzer env, never used to decide.
 
 import {
   RuleValidationError,
@@ -230,8 +231,8 @@ function stampFact(fact: NativeFact, input: MatchInput): NativeFact {
   }
 }
 
-/** Factory used by tests and future wiring; production dispatch stays on the
- * existing commands.js path in this stage. */
+/** Factory used by tests; the production front door builds its registry with
+ * `createPilotRegistry()` in `dispatch.ts`. */
 export function createRegistry(packs: readonly Pack[] = []): NativeRegistry {
   return new NativeRegistry({ packs })
 }

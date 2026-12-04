@@ -3,7 +3,8 @@
 // so operand roles match the existing behaviour. Dynamic operands and unmodeled
 // flags defer to the existing trusted handler via `createPulumiAnalyzer`.
 //
-// The production dispatcher is NOT switched in this stage.
+// As of Issue #6 stage 2 this pack is the production front door for pulumi;
+// non-hit forms fall back to the handler.
 
 import type { CommandRule, Pack, PolicyRule, SemanticAnalyzer } from '../types.js'
 import { delegateRemote } from './delegate.js'
@@ -29,7 +30,12 @@ const rules: CommandRule[] = [
     dialect: [...DIALECTS],
     match: {
       subcommands: ['stack', 'rm'],
-      caseInsensitiveFlags: true,
+      // Flags are compared case-SENSITIVELY to mirror the legacy `collectNames`
+      // (its `flagName` lower-cases only long `--flag` spellings, so an uppercase
+      // SHORT flag such as `-Y` is an unknown option there). An uppercase flag is
+      // therefore left to the delegated handler, which reproduces the legacy
+      // silence — never a divergent declarative hit.
+      caseInsensitiveFlags: false,
       caseInsensitiveTokens: true,
       globalFlags: { valueFlags: [...PULUMI_VALUE_FLAGS], boolFlags: [...PULUMI_BOOL_FLAGS] },
       operandFlags: { valueFlags: [...PULUMI_VALUE_FLAGS], boolFlags: [...PULUMI_BOOL_FLAGS] },

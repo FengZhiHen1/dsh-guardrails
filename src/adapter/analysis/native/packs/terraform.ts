@@ -4,8 +4,9 @@
 // flags, subcommands not modeled here — is delegated to the existing trusted
 // handler in commands-remote.js through `createTerraformAnalyzer`.
 //
-// Scope strings are copied from the current `terraformCommand` behaviour so the
-// pilot is fact-for-fact equivalent; the production dispatcher is NOT switched.
+// Scope strings are copied from `terraformCommand` behaviour so the declarative
+// hits are fact-for-fact equivalent. As of Issue #6 stage 2 this pack is the
+// production front door for terraform; non-hit forms fall back to the handler.
 
 import type { CommandRule, Pack, PolicyRule, SemanticAnalyzer } from '../types.js'
 import { delegateRemote } from './delegate.js'
