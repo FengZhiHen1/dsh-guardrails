@@ -2,6 +2,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { resolveCmdText } from './cmd.js'
 import { resolveRemoteCommand } from './commands-remote.js'
+import type { Argv, CommandContext, CommandEnv, CommandOptions, Operand, ResolveUnit } from './command-types.js'
 
 const deleting = new Set(['rm', 'rmdir', 'unlink', 'mv'])
 const deviceUtilities = new Set(['mkfs', 'mkfs.ext2', 'mkfs.ext3', 'mkfs.ext4', 'mkfs.xfs', 'mkfs.btrfs', 'mke2fs', 'wipefs'])
@@ -20,7 +21,7 @@ const interpreters = new Map([
 /** Normalize a leading unquoted tilde operand to the host home directory
  * (F-24): an adapter fact at the same trust level as a verified `cd`. `~user`
  * forms and an unavailable homedir stay unresolvable (gap + null operand). */
-function expandTildeOperand(value, index, options, env) {
+function expandTildeOperand(value: string, index: number, options: CommandOptions, env: CommandEnv) {
   if (options.literalOperands?.[index] === true) return value // quoted `~` is literal data, not an expansion
   const next = value.charAt(1)
   if (next !== '' && next !== '/' && next !== '\\') {
@@ -38,7 +39,7 @@ function expandTildeOperand(value, index, options, env) {
   return api.join(home, rest)
 }
 
-function emitTargets(action, operands, options, env) {
+function emitTargets(action: string, operands: Operand[], options: CommandOptions, env: CommandEnv) {
   const { context, recursive = false, patterns = [] } = options
   const normalized = operands.map(({ value, index }) => ({
     value: typeof value === 'string' && value.startsWith('~') ? expandTildeOperand(value, index, options, env) : value,
@@ -65,7 +66,7 @@ function emitTargets(action, operands, options, env) {
   }
   const api = context.platform === 'win32' ? path.win32 : path.posix
   const known = normalized.filter(({ value, index }) => typeof value === 'string' && !patterns[index])
-  const usable = known.filter(({ value }) => api.isAbsolute(value) || api.isAbsolute(context.cwd ?? ''))
+  const usable = known.filter(({ value }) => typeof value === 'string' && (api.isAbsolute(value) || api.isAbsolute(context.cwd ?? '')))
   if (recursive === true && ['delete', 'move-source'].includes(action)) {
     if (options.exactRecursive === true) {
       // Archive tools remove exactly the members they archived and recurse into
@@ -82,7 +83,7 @@ function emitTargets(action, operands, options, env) {
   for (const { value, index } of normalized) {
     if (typeof value !== 'string' || !patterns[index]) continue
     const root = api.parse(value).root
-    const prefixEnd = value.search(/[*?\[]/u)
+    const prefixEnd = value.search(/[*?[]/u)
     const prefix = prefixEnd < 0 ? '' : value.slice(0, prefixEnd)
     const split = Math.max(root.length, prefix.lastIndexOf('/') + 1, prefix.lastIndexOf(api.sep) + 1)
     const directory = value.slice(0, split)
@@ -96,7 +97,7 @@ function emitTargets(action, operands, options, env) {
   }
 }
 
-function posixFileCommand(name, args, options, env) {
+function posixFileCommand(name: string, args: Argv, options: CommandOptions, env: CommandEnv) {
   const operands = []
   let recursive = false
   let end = false
@@ -137,7 +138,7 @@ function posixFileCommand(name, args, options, env) {
   }
 }
 
-function contentCommand(name, args, options, env) {
+function contentCommand(name: string, args: Argv, options: CommandOptions, env: CommandEnv) {
   const searching = name === 'grep' || name === 'rg'
   const targets = []
   let needPattern = searching
@@ -179,11 +180,11 @@ const psAliases = new Map([
   ['gi', 'get-item'], ['gci', 'get-childitem'], ['ls', 'get-childitem'],
 ])
 
-function psFileCommand(name, args, options, env) {
-  const action = psActions.get(name)
+function psFileCommand(name: string, args: Argv, options: CommandOptions, env: CommandEnv) {
+  const action = psActions.get(name) as string
   let destination
   let preview = false
-  let recursive = action === 'move-source'
+  let recursive: boolean | 'unknown' = action === 'move-source'
   let unmodeled = false
   let paths = []
   const positionals = []
@@ -197,13 +198,13 @@ function psFileCommand(name, args, options, env) {
     if (options.literalOperands?.[i]) { positionals.push({ value, index: i }); continue }
     if (typeof value !== 'string' || !value.startsWith('-')) { positionals.push({ value, index: i }); continue }
     const arg = /^-([^:]+)(?::(.*))?$/u.exec(value)
-    const option = arg?.[1].toLowerCase()
+    const option = arg?.[1]?.toLowerCase() ?? ''
     const attached = arg?.[2]
     const operand = () => attached === undefined ? { value: args[++i] ?? null, index: i } : { value: attached, index: i }
     if (['path', 'literalpath', 'pspath', 'lp', 'filepath'].includes(option)) {
       const target = operand()
       paths.push(target)
-      patterns[target.index] = option === 'path' && typeof target.value === 'string' && /[*?\[]/u.test(target.value)
+      patterns[target.index] = option === 'path' && typeof target.value === 'string' && /[*?[]/u.test(target.value)
     } else if (['destination', 'newname'].includes(option)) destination = operand()
     else if (option === 'recurse') recursive = attached === undefined || /^\$?true$/iu.test(attached) ? true : /^\$?false$/iu.test(attached) ? false : 'unknown'
     else if (option === 'whatif' || option === 'wi') preview = !['read-content', 'metadata'].includes(action) && (attached === undefined || /^\$?true$/iu.test(attached))
@@ -212,10 +213,10 @@ function psFileCommand(name, args, options, env) {
   }
   if (!paths.length) {
     paths = positionals.slice(name === 'select-string' ? 1 : 0, name === 'select-string' ? 2 : 1)
-    for (const item of paths) patterns[item.index] = typeof item.value === 'string' && /[*?\[]/u.test(item.value)
+    for (const item of paths) patterns[item.index] = typeof item.value === 'string' && /[*?[]/u.test(item.value)
     if (action === 'delete' && positionals.length > 1) {
       paths = positionals
-      for (const item of paths) patterns[item.index] = typeof item.value === 'string' && /[*?\[]/u.test(item.value)
+      for (const item of paths) patterns[item.index] = typeof item.value === 'string' && /[*?[]/u.test(item.value)
     }
   }
   if ((action === 'move-source' || action === 'copy-content') && !destination) destination = positionals.find((item) => !paths.includes(item))
@@ -228,10 +229,11 @@ function psFileCommand(name, args, options, env) {
   // the ADJACENT upstream element are proven, so the target stays unknown with a
   // non-empty known scope — never a fabricated path. An empty knownScope would
   // deny an unscoped unknown target; a preview (`-WhatIf`) removes nothing (D3).
-  if (action === 'delete' && paths.length === 0 && options.pipeline?.index > 0) {
+  if (action === 'delete' && paths.length === 0 && (options.pipeline?.index ?? 0) > 0) {
     if (!preview) {
-      const source = typeof options.pipeline.source === 'string' && options.pipeline.source.length > 0
-        ? options.pipeline.source : null
+      const pipelineSource = options.pipeline?.source
+      const source = typeof pipelineSource === 'string' && pipelineSource.length > 0
+        ? pipelineSource : null
       env.operation('delete', {
         kind: 'unknown',
         reason: 'pipeline-input',
@@ -251,7 +253,7 @@ function psFileCommand(name, args, options, env) {
   }
 }
 
-function windowsDeviceCommand(name, args, options, env) {
+function windowsDeviceCommand(name: string, args: Argv, options: CommandOptions, env: CommandEnv) {
   const parameter = windowsDeviceCommands.get(name)
   const matches = []
   let preview = false
@@ -291,14 +293,15 @@ const FIND_EXEC_FAMILY = new Set(['rm', 'rmdir', 'unlink'])
  * the decision scope (dynamic confirm), an unresolvable start point escalates to
  * an unverified-effect candidate (existing deny semantics), and only the
  * prompted-exec and missing-start forms stay a plain gap. */
-function findCommand(args, options, env) {
+function findCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   const bases = []
   let index = 0
   let dynamicBase = false
-  while (index < args.length && (typeof args[index] !== 'string' ||
-    (!args[index].startsWith('-') && args[index] !== '!'))) {
-    if (typeof args[index] !== 'string') dynamicBase = true // a dynamic start point
-    else bases.push(args[index])
+  while (index < args.length) {
+    const cur = args[index]
+    if (typeof cur !== 'string') { dynamicBase = true; index += 1; continue } // a dynamic start point
+    if (cur.startsWith('-') || cur === '!') break
+    bases.push(cur)
     index += 1
   }
   const rest = args.slice(index)
@@ -370,9 +373,10 @@ function findCommand(args, options, env) {
     return
   }
   const api = options.context.platform === 'win32' ? path.win32 : path.posix
+  const cwd = options.context.cwd
   const starts = [...bases, ...strayBases].map((base) => api.isAbsolute(base)
     ? base
-    : api.isAbsolute(options.context.cwd ?? '') ? api.resolve(options.context.cwd, base) : null)
+    : typeof cwd === 'string' && api.isAbsolute(cwd) ? api.resolve(cwd, base) : null)
   if (starts.some((start) => start === null)) {
     // The start point cannot be anchored; the literal text stays the scope (F-01b).
     env.operation('delete', { kind: 'unknown', reason: 'find-base-unresolved', knownScope: [...bases, ...strayBases] }, options)
@@ -414,7 +418,7 @@ const STREAM_FED_FAMILY = new Set(['rm', 'rmdir', 'shred', 'unlink', 'mv'])
 /** `xargs`/`parallel` with a literal destructive inner argv (F-03, D5): the fed
  * targets are a stream, so the scope is the stream plus the inner argv. A dynamic
  * inner program or a non-destructive inner command stays a gap — never a candidate. */
-function streamFedCommand(name, args, options, env) {
+function streamFedCommand(name: string, args: Argv, options: CommandOptions, env: CommandEnv) {
   const valueFlags = name === 'parallel' ? PARALLEL_VALUE_FLAGS : XARGS_VALUE_FLAGS
   const flags = name === 'parallel' ? null : XARGS_FLAGS
   const separator = name === 'parallel' ? ':::' : undefined
@@ -453,7 +457,7 @@ function streamFedCommand(name, args, options, env) {
 
 /** `shred` (F-04, lead ruling 2026-11-18): shredding always tiers as a deletion,
  * with or without `-u`; `--help`/`--version` are lookups with no effect. */
-function shredCommand(args, options, env) {
+function shredCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   const operands = []
   let unmodeled = false
   for (let i = 0; i < args.length; i++) {
@@ -496,7 +500,7 @@ const RSYNC_DELETE_FLAGS = new Set(['--delete', '--delete-before', '--delete-dur
 
 // DSR-031 第二轮 A: `host:path` / `user@host:path` / `[ipv6]:path` is a remote
 // target; a Windows drive path (`C:\...`, `C:/...`) stays local.
-function rsyncRemoteTarget(value) {
+function rsyncRemoteTarget(value: unknown) {
   if (typeof value !== 'string') return false
   if (/^[A-Za-z]:[\\/]/u.test(value)) return false
   if (value.startsWith('[')) {
@@ -514,7 +518,7 @@ function rsyncRemoteTarget(value) {
  * An unresolvable destination (variable, expansion, substitution) is the incident
  * shape (2026-11-14): the deletion is confirmed on the command shape instead of
  * being dropped — never resolved to a literal path the source text disagrees with. */
-function rsyncCommand(args, options, env) {
+function rsyncCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   let deleteMode = false
   let preview = false
   let unmodeled = false
@@ -602,7 +606,19 @@ function rsyncCommand(args, options, env) {
   emitTargets('delete', [destination], { ...options, recursive: true, preview, details: { rsyncDelete: true } }, env)
 }
 
-const WRAPPER_SPECS = {
+interface WrapperSpec {
+  valueFlags?: Set<string>
+  boolFlags?: Set<string>
+  interactive?: Set<string>
+  query?: Set<string>
+  skipUnknown?: boolean
+  duration?: boolean
+  transparentAll?: boolean
+  assignments?: boolean
+  attached?: RegExp
+}
+
+const WRAPPER_SPECS: Record<string, WrapperSpec> = {
   sudo: {
     valueFlags: new Set(['-u', '-g', '-p', '-C', '-e', '-h', '-D', '--user', '--group', '--prompt', '--host', '--chdir']),
     boolFlags: new Set(['-E', '-H', '-b', '-l', '-v', '-n', '-A', '-k', '-K', '-B', '--reset-timestamp']),
@@ -640,7 +656,7 @@ const TRANSPARENT_WRAPPERS = new Set(Object.keys(WRAPPER_SPECS))
 /** Index of the inner program token of a transparent wrapper (F-06, D5), or -1
  * when the wrapper is not executable as written (its gap was emitted), or -2
  * for a pure lookup form (`command -v x`). */
-function wrapperUnwrap(name, args, options, env) {
+function wrapperUnwrap(name: string, args: Argv, options: CommandOptions, env: CommandEnv) {
   const spec = WRAPPER_SPECS[name]
   if (spec.transparentAll) return args.length > 0 ? 0 : -1
   let i = 0
@@ -671,7 +687,7 @@ const CMD_SWITCH = /^[-/](?:c|k|d|a|u|q|v|x|t|e|r|s)(?::\S*)?$/iu
  * afterwards, so it takes the same control-flow analysis; a bare `cmd /k` has no
  * payload and stays a gap. Shared by the local `cmd` entry and the `ssh host cmd
  * /c …` channel. */
-function cmdPayload(args) {
+function cmdPayload(args: Argv) {
   let index = 0
   while (index < args.length) {
     const value = args[index]
@@ -702,7 +718,7 @@ const CMD_CONTROL_FLOW_SCOPE_LIMIT = 200
 
 /** One segment's leading word, normalized: a leading `@` echo-suppression prefix
  * and an attached switch run (`del/q`) are both part of the same command word. */
-function cmdWord(raw) {
+function cmdWord(raw: string) {
   const stripped = raw.replace(/^@+/u, '').toLowerCase()
   const slash = stripped.indexOf('/')
   return slash > 0 ? stripped.slice(0, slash) : stripped
@@ -712,7 +728,7 @@ function cmdWord(raw) {
  * starts a new command; a `^`-escaped character is data, and so is anything inside
  * double quotes. Parentheses do not split a segment (an `echo` group is data right
  * up to its closing parenthesis), but they do open a command position below. */
-function cmdSegments(text) {
+function cmdSegments(text: string) {
   const segments = []
   let current = ''
   let quoted = false
@@ -736,7 +752,7 @@ function cmdSegments(text) {
 }
 
 /** Read one quote-aware word at or after `index`: `{ word, next }`, or null. */
-function cmdWordAt(segment, index) {
+function cmdWordAt(segment: string, index: number) {
   let at = index
   while (at < segment.length && /\s/u.test(segment[at])) at += 1
   if (at >= segment.length) return null
@@ -755,7 +771,7 @@ function cmdWordAt(segment, index) {
 /** Index just past an `if` condition — `if [/i] [not] exist|defined|errorlevel|
  * cmdextversion <value>` or `if [/i] [not] <a>==<b>` — or -1 when the condition
  * shape is not provable. The word after it is a command position. */
-function cmdAfterIfCondition(segment, index) {
+function cmdAfterIfCondition(segment: string, index: number) {
   let token = cmdWordAt(segment, index)
   if (token === null) return -1
   let head = cmdWord(token.word)
@@ -779,7 +795,7 @@ function cmdAfterIfCondition(segment, index) {
 
 /** Index just past the `do` that opens a `for` body, or -1 when the body boundary
  * is not provable. The for header cannot itself contain an unquoted `do` word. */
-function cmdAfterForHeader(segment, index) {
+function cmdAfterForHeader(segment: string, index: number) {
   let at = index
   for (;;) {
     const token = cmdWordAt(segment, at)
@@ -790,7 +806,7 @@ function cmdAfterForHeader(segment, index) {
 }
 
 /** Index of the next unquoted `)` at or after `index`, or -1. */
-function cmdGroupEnd(segment, index) {
+function cmdGroupEnd(segment: string, index: number) {
   let quoted = false
   for (let at = index; at < segment.length; at++) {
     const ch = segment[at]
@@ -803,7 +819,7 @@ function cmdGroupEnd(segment, index) {
 /** True when this segment runs the deletion family as a command. Words inside an
  * `echo`/`rem` argument list are data; after the group's closing `)` the next word
  * is a command position again. */
-function cmdSegmentDeletesAtCommandPosition(segment) {
+function cmdSegmentDeletesAtCommandPosition(segment: string) {
   let at = 0
   for (;;) {
     while (at < segment.length && (/\s/u.test(segment[at]) || segment[at] === '(' || segment[at] === ')')) at += 1
@@ -851,7 +867,7 @@ function cmdSegmentDeletesAtCommandPosition(segment) {
 }
 
 /** True when the cmd text mixes control flow with a deletion in command position. */
-function cmdControlFlowDeletes(text) {
+function cmdControlFlowDeletes(text: string) {
   for (const segment of cmdSegments(text)) {
     if (cmdSegmentDeletesAtCommandPosition(segment)) return true
   }
@@ -862,7 +878,7 @@ function cmdControlFlowDeletes(text) {
  * a deletion in command position. Returns true when the fact was emitted; the
  * caller keeps its own fallback for every other text. `options` carries the
  * execution context so the ssh channel's payload stays in its own domain (D2). */
-function emitCmdControlFlowDelete(text, options, env) {
+function emitCmdControlFlowDelete(text: string, options: CommandOptions, env: CommandEnv) {
   if (!(CMD_CONTROL_FLOW.test(text) && cmdControlFlowDeletes(text))) return false
   env.operation('delete', {
     kind: 'unknown',
@@ -875,19 +891,19 @@ function emitCmdControlFlowDelete(text, options, env) {
 /** `cmd /c <text>` / `cmd /k <text>` (F-09..F-11 entry from the shell layer): the
  * payload is joined back into one cmd command line and routed through the bounded
  * cmd lexer. `/c` and `/k` run the same body; `/k` only keeps the prompt open. */
-function cmdCommand(args, options, env) {
+function cmdCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   const payload = cmdPayload(args)
   if (payload === null) { env.gap('cmd-inline', options.origin); return }
   const text = payload.join(' ')
   // DSR-032 决定 8: control flow plus a deletion family cannot be shadowed by the
   // lexer's `cmd-inline` gap. The literal (bounded) text is the known scope.
   if (emitCmdControlFlowDelete(text, options, env)) return
-  resolveCmdText(text, { origin: options.origin, condition: options.condition }, env)
+  resolveCmdText(text, { origin: options.origin, condition: options.condition }, env as unknown as Parameters<typeof resolveCmdText>[2])
 }
 
 /** cmd.exe builtin deletion family (F-09/F-10): `rmdir`/`rd` and `del`/`erase`
  * with `/`-switch semantics. Unknown switches stay a gap (D3). */
-function cmdInline(name, args, options, env) {
+function cmdInline(name: string, args: Argv, options: CommandOptions, env: CommandEnv) {
   const delFamily = name === 'del' || name === 'erase'
   const paths = []
   let recursive = false
@@ -936,7 +952,7 @@ const HEREDOC_SHELL_RECEIVERS = new Set(['bash', 'sh', 'dash', 'zsh', 'ksh'])
  * operand. Other options stay; a value-taking option followed by its value
  * looks like a file operand here, which conservatively keeps the old
  * coverage-gap behavior for that invocation. */
-function readsStdinScript(args) {
+function readsStdinScript(args: Argv) {
   for (let i = 0; i < args.length; i++) {
     const value = args[i]
     if (value === null || typeof value !== 'string') return false
@@ -958,7 +974,7 @@ function readsStdinScript(args) {
  * stdin-script mode the body now proves, login/interactive flags still load
  * startup code, anything else stays an unmodeled option (gap, no candidate).
  * Returns true when the heredoc body was consumed. */
-function emitHeredocShellChild(name, args, options, env, context = options.context) {
+function emitHeredocShellChild(name: string, args: Argv, options: CommandOptions, env: CommandEnv, context: CommandContext = options.context) {
   const heredocs = Array.isArray(options.heredocs) ? options.heredocs : []
   const bodies = heredocs.filter((entry) => typeof entry?.body === 'string' && entry.body !== '')
   if (bodies.length === 0 || !readsStdinScript(args)) return false
@@ -1002,7 +1018,7 @@ const SSH_CMD_RECEIVERS = new Set(['cmd', 'cmd.exe'])
  * `ProxyCommand="nc %h %p"` proves nothing (放行), `ProxyCommand='bash -c "rm -rf
  * /x"'` is the deletion it literally is. The tunnel fact stays independent of the
  * remote command analysis, so both can coexist. */
-function emitSshTunnel(flag, value, options, env) {
+function emitSshTunnel(flag: string, value: string | null, options: CommandOptions, env: CommandEnv) {
   if (typeof value !== 'string') return
   if (flag === '-o') {
     const proxy = /^\s*proxy(command|jump)\s*=\s*(.*)$/iu.exec(value)
@@ -1031,7 +1047,7 @@ function emitSshTunnel(flag, value, options, env) {
  * `ssh host` is that remote shell's stdin script. A PowerShell/cmd receiver is
  * analyzed as its own dialect. A host without a command and every unmodeled
  * option stay coverage gaps (放行). */
-function sshCommand(args, options, env) {
+function sshCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   let index = 0
   while (index < args.length) {
     const value = args[index]
@@ -1070,7 +1086,7 @@ function sshCommand(args, options, env) {
   if (typeof destination !== 'string') { env.gap('unmodeled-command', options.origin); return }
   const rest = args.slice(index + 1)
   const receiver = rest[0]
-  const loweredReceiver = typeof receiver === 'string' ? receiver.toLowerCase() : receiver
+  const loweredReceiver = typeof receiver === 'string' ? receiver.toLowerCase() : ''
   if (typeof receiver === 'string' && HEREDOC_SHELL_RECEIVERS.has(receiver) &&
     emitHeredocShellChild(receiver, rest.slice(1), options, env, { domain: 'ssh', platform: 'linux' })) return
   // DSR-031 决定 2: a remote PowerShell receiver analyzes the payload as PowerShell.
@@ -1126,7 +1142,7 @@ const NET_EXEC_LONGS = new Set(['--exec', '--sh-exec', '--lua-exec'])
 
 /** Local path of a socat `FILE:`/`OPEN:`/`CREATE:` address (before its `,opt,…`
  * suffix), or null when the address is not one of those kinds. */
-function socatAddressPath(address) {
+function socatAddressPath(address: string) {
   const colon = address.indexOf(':')
   if (colon <= 0) return null
   const kind = address.slice(0, colon).toLowerCase()
@@ -1145,7 +1161,7 @@ const SOCAT_NETWORK_ADDRESS =
   /^(?:openssl|socks4a?|socks5h?|socks|tcp|udp|proxy|http|https|sctp)(?:4|6)?(?:-[a-z]+)?(?:4|6)?:/iu
 
 /** True when at least one socat address names a network endpoint. */
-function socatNetworkAddress(address) {
+function socatNetworkAddress(address: unknown) {
   return typeof address === 'string' && SOCAT_NETWORK_ADDRESS.test(address)
 }
 
@@ -1157,10 +1173,10 @@ function socatNetworkAddress(address) {
  * network address (`socat EXEC:cat UNIX-CONNECT:/tmp/x`, `socat STDIO
  * UNIX-CONNECT:…`) is local-only: it produces no EXEC candidate and no file fact.
  * Redirects on stdin are already covered by the shell layer's redirect facts. */
-function netToolCommand(name, args, options, env) {
+function netToolCommand(name: string, args: Argv, options: CommandOptions, env: CommandEnv) {
   if (name === 'telnet') { env.gap('unmodeled-command', options.origin); return }
   const socat = name === 'socat'
-  const addresses = []
+  const addresses: { value: string; index: number }[] = []
   let execSeen = null
   let unmodeled = false
   for (let i = 0; i < args.length; i++) {
@@ -1168,7 +1184,8 @@ function netToolCommand(name, args, options, env) {
     if (typeof value !== 'string') { unmodeled = true; continue }
     if (value === '--') {
       for (let j = i + 1; j < args.length; j++) {
-        if (typeof args[j] === 'string') addresses.push({ value: args[j], index: j })
+        const item = args[j]
+        if (typeof item === 'string') addresses.push({ value: item, index: j })
         else unmodeled = true
       }
       break
@@ -1245,10 +1262,10 @@ function netToolCommand(name, args, options, env) {
  * Awk string literals and comments never execute, so they are skipped before
  * matching; only a double-quoted awk string argument is literal. An unterminated
  * string, a non-string argument or a concatenated argument is dynamic. */
-function awkSystemPrograms(program) {
+function awkSystemPrograms(program: string) {
   const literal = []
   let dynamic = false
-  const isSpace = (ch) => ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n'
+  const isSpace = (ch: string) => ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n'
   let i = 0
   while (i < program.length) {
     const ch = program[i]
@@ -1260,7 +1277,7 @@ function awkSystemPrograms(program) {
       continue
     }
     if ((i === 0 || !/[A-Za-z0-9_$]/u.test(program[i - 1])) && /^system\s*\(/u.test(program.slice(i))) {
-      let j = i + program.slice(i).match(/^system\s*\(/u)[0].length
+      let j = i + program.slice(i).match(/^system\s*\(/u)![0].length
       while (j < program.length && isSpace(program[j])) j += 1
       if (program[j] !== '"') { dynamic = true; i = j; continue }
       j += 1
@@ -1295,7 +1312,7 @@ function awkSystemPrograms(program) {
  * through /bin/sh in the same execution domain. A non-literal `system()`
  * argument is the established dynamic-execution candidate. The awk language
  * surface itself stays an unmodeled-command gap (partial coverage). */
-function awkCommand(args, options, env) {
+function awkCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   let program
   for (let i = 0; i < args.length; i++) {
     const value = args[i]
@@ -1340,7 +1357,7 @@ const TAR_BOOLEAN_LONGS = new Set(['--create', '--gzip', '--verbose', '--list', 
  * the archive, which is irreversible and names nothing on the filesystem. The
  * archive and the member patterns are the known scope of one confirmed dynamic
  * deletion; a missing archive or member list is a usage error (gap). */
-function tarCommand(args, options, env) {
+function tarCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   const api = options.context?.platform === 'win32' ? path.win32 : path.posix
   let removeFiles = false
   let deleteEntries = false
@@ -1349,14 +1366,14 @@ function tarCommand(args, options, env) {
   let filesFrom = false
   let unmodeled = false
   let sawDirectory = false
-  let base
-  const positionals = []
-  const member = (value, index) => {
-    const entry = { value, index }
+  let base: string | null | undefined
+  const positionals: Operand[] = []
+  const member = (value: string | null, index: number) => {
+    const entry: Operand = { value, index }
     if (sawDirectory) entry.base = base
     positionals.push(entry)
   }
-  const applyDirectory = (value) => {
+  const applyDirectory = (value: string | null | undefined) => {
     if (!sawDirectory) {
       sawDirectory = true
       base = typeof options.context?.cwd === 'string' && api.isAbsolute(options.context.cwd)
@@ -1364,7 +1381,7 @@ function tarCommand(args, options, env) {
     }
     if (typeof value !== 'string' || value === '') { base = null; return }
     if (api.isAbsolute(value)) { base = api.normalize(value); return }
-    base = base === null ? null : api.normalize(api.resolve(base, value))
+    base = base == null ? null : api.normalize(api.resolve(base, value))
   }
   let i = 0
   while (i < args.length) {
@@ -1526,7 +1543,7 @@ const ZIP_BOOL_LONG = new Set(['--recurse-paths', '--recurse-paths-symlinks', '-
  * default (7-Zip): those facts are recursive with the member kept as an EXACT
  * target, and the evidence layer counts a file as one entry and walks a directory.
  * zip keeps the explicit `-r`/trailing-separator behavior. */
-function emitArchivedSourceDeletes(sources, { recurse, tool, options, env, archiveDefaultsRecursive = false }) {
+function emitArchivedSourceDeletes(sources: Operand[], { recurse, tool, options, env, archiveDefaultsRecursive = false }: { recurse: boolean; tool: string; options: CommandOptions; env: CommandEnv; archiveDefaultsRecursive?: boolean }) {
   const alwaysRecursive = archiveDefaultsRecursive === true
   for (const source of sources) {
     const dirLike = typeof source.value === 'string' && /[\\/]$/u.test(source.value)
@@ -1561,7 +1578,7 @@ function emitArchivedSourceDeletes(sources, { recurse, tool, options, env, archi
  * archive and the member patterns are the known scope of one confirmed dynamic
  * deletion; a missing archive or member list is a usage error (gap). Other
  * subcommands, and `7z a` without `-sdel`, keep the coverage gap. */
-function sevenZipCommand(args, options, env) {
+function sevenZipCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   const sub = typeof args[0] === 'string' ? args[0].toLowerCase() : ''
   if (sub !== 'a' && sub !== 'd') { env.gap('unmodeled-command', options.origin); return }
   let deleteAfter = false
@@ -1606,7 +1623,7 @@ function sevenZipCommand(args, options, env) {
 /** `zip -m/--move`: archive creation moves (deletes) the source members after a
  * successful write. Without `-m/--move` ordinary zip calls stay a gap; the first
  * positional is the archive name, the rest are members. */
-function zipCommand(args, options, env) {
+function zipCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   let move = false
   let recurse = false
   let fromFile = false
@@ -1704,7 +1721,7 @@ const DOCKER_EXEC_BOOL_LONG = new Set(['--detach', '--interactive', '--tty', '--
  * (`/x`, `./x`, `../x`, `~/x`, a Windows drive path). A named or anonymous volume
  * (`vol:/data`, `/data`) never exposes the host filesystem. A dynamic value is
  * treated as a possible bind (its payload is analyzed rather than silently allowed). */
-function dockerVolumeBinds(value) {
+function dockerVolumeBinds(value: unknown) {
   if (typeof value !== 'string') return true
   const colon = value.indexOf(':')
   if (colon < 0) return false // anonymous volume (`/data`) or empty source
@@ -1719,7 +1736,7 @@ function dockerVolumeBinds(value) {
 
 /** `--mount` exposes host state for `type=bind`, or for any source-bearing spec
  * whose type is not `volume`/`tmpfs`. A dynamic spec stays a possible bind. */
-function dockerMountBinds(value) {
+function dockerMountBinds(value: unknown) {
   if (typeof value !== 'string') return true
   const fields = new Map()
   for (const part of value.split(',')) {
@@ -1742,7 +1759,7 @@ function dockerMountBinds(value) {
  * unknown bare long option marks the payload boundary unproven — if host exposure
  * was already detected the call carries an unverified-effect candidate
  * (confirm, never a silent allow) plus the coverage gap. */
-function dockerPayloadCommand(args, options, env) {
+function dockerPayloadCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   const sub = typeof args[0] === 'string' ? args[0] : ''
   if (sub !== 'run' && sub !== 'exec') return false
   const run = sub === 'run'
@@ -1850,7 +1867,7 @@ function dockerPayloadCommand(args, options, env) {
  * proves real hardware. A selector that cannot name a host device path at all
  * keeps the storage-selector shape AND carries the unverified-effect candidate:
  * an irreversible device erase must never fall through as a silent allow. */
-function storageMutationFact(selector, options, env) {
+function storageMutationFact(selector: unknown, options: CommandOptions, env: CommandEnv) {
   if (typeof selector !== 'string' || selector === '') {
     env.candidate('unverified-effect', 'Storage mutation selector could not be resolved to a host device', undefined, options.origin)
     return
@@ -1860,7 +1877,7 @@ function storageMutationFact(selector, options, env) {
   }, env)
 }
 
-function diskutilCommand(args, options, env) {
+function diskutilCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   const sub = typeof args[0] === 'string' ? args[0].toLowerCase() : ''
   if (/^(?:erase|partition)/u.test(sub)) {
     if (args.some((value) => value === '-dryrun' || value === '--dryrun' || value === '-dry-run')) {
@@ -1909,7 +1926,7 @@ const PARTED_SCRIPT_WORDS = new Set(['devices', 'free', 'list', 'all', 'optimal'
  * subcommands take) the script cannot write and the candidate is withdrawn. A
  * pipeline with no such words, or with any word this does not prove, stays a
  * candidate. */
-function partedReadOnlyScript(source) {
+function partedReadOnlyScript(source: unknown) {
   if (typeof source !== 'string' || source === '') return false
   const start = source.search(/\s/u)
   if (start < 0) return false
@@ -1921,7 +1938,7 @@ function partedReadOnlyScript(source) {
     /^\d+%?$/u.test(word))
 }
 
-function partedCommand(args, options, env) {
+function partedCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   let i = 0
   while (i < args.length) {
     const value = args[i]
@@ -1962,7 +1979,7 @@ function partedCommand(args, options, env) {
     }
     const deviceIndex = rest.findIndex((value) => typeof value === 'string' && !value.startsWith('-'))
     if (deviceIndex < 0) { env.gap('unmodeled-command', options.origin); return }
-    const device = rest[deviceIndex]
+    const device = rest[deviceIndex] as string
     env.candidate('unverified-effect', 'parted interactive session may write the partition table',
       [`parted ${device}`], options.origin)
     if (device.startsWith('/dev/')) storageMutationFact(device, options, env)
@@ -1983,7 +2000,7 @@ const SGDISK_READ_FLAGS = new Set(['-p', '--print', '-v', '--verify', '-V', '--v
  * be mistaken for the device operand or shift the selection. `-P/--pretend` is a
  * real dry-run: when it appears no operation is produced (D3/preview). Read-only
  * forms (`-p/--print`, `-v/--verify`, version/help) stay coverage gaps. */
-function sgdiskCommand(args, options, env) {
+function sgdiskCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   let write = false
   let pretend = false
   const operands = []
@@ -2022,7 +2039,7 @@ function sgdiskCommand(args, options, env) {
   env.gap('unmodeled-command', options.origin) // print/verify and unmodeled forms stay gaps
 }
 
-function fdiskCommand(args, options, env) {
+function fdiskCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   let listing = false
   let unmodeled = false
   const operands = []
@@ -2045,7 +2062,7 @@ function fdiskCommand(args, options, env) {
   storageMutationFact(operands[0], options, env)
 }
 
-function blkdiscardCommand(args, options, env) {
+function blkdiscardCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   let device
   for (let i = 0; i < args.length; i++) {
     const value = args[i]
@@ -2082,7 +2099,7 @@ const UNSHARE_BOOL_LONG = new Set(['--fork', '--map-root-user', '--map-current-u
 /** Index of the inner program token of `unshare [options] [program [args…]]`,
  * or args.length when no program operand is present, or -1 when an option cannot
  * be modeled (a gap — D5: the wrapper itself never adds a candidate or a deny). */
-function unshareProgramIndex(args, options, env) {
+function unshareProgramIndex(args: Argv, options: CommandOptions, env: CommandEnv) {
   let i = 0
   while (i < args.length) {
     const value = args[i]
@@ -2138,14 +2155,14 @@ const METADATA_HOSTS = new Set([
 /** Lower-cased URL host of a token, or null when no host is provable. A scheme-less
  * token is treated as http (curl/wget semantics) only when it has a dotted host shape;
  * a bare path/filename can never name a host. */
-function urlHost(value) {
+function urlHost(value: unknown) {
   if (typeof value !== 'string' || value === '' || /\s/u.test(value)) return null
   const candidate = /^[a-z][a-z0-9+.-]*:\/\//iu.test(value)
     ? value
     : /^[A-Za-z0-9.-]+\.[A-Za-z0-9.-]+(?::\d+)?(?:[/?#]|$)/u.test(value) ? `http://${value}` : null
   if (candidate === null) return null
   try {
-    const host = new URL(candidate).hostname
+    const host = (new URL(candidate) as unknown as { hostname: string }).hostname
     return host ? host.replace(/^\[/u, '').replace(/\]$/u, '').toLowerCase() : null
   } catch {
     return null
@@ -2159,21 +2176,21 @@ const CURL_UPLOAD_FLAGS = new Set(['-T', '--upload-file'])
 const CURL_DATA_FLAGS = new Set(['-d', '--data', '--data-binary', '--data-raw', '--data-urlencode'])
 const CURL_FORM_FLAGS = new Set(['-F', '--form'])
 
-function collectCurlUploads(args) {
-  const files = []
-  const addFile = (raw, index) => {
+function collectCurlUploads(args: Argv) {
+  const files: Operand[] = []
+  const addFile = (raw: string | null, index: number) => {
     if (typeof raw !== 'string' || raw === '' || raw === '-') return
     if (/^[a-z][a-z0-9+.-]*:\/\//iu.test(raw)) return // a remote URL, not a local read
     files.push({ value: raw, index })
   }
-  const addAtFile = (raw, index) => {
+  const addAtFile = (raw: string | null, index: number) => {
     if (typeof raw !== 'string' || !raw.startsWith('@')) return // inline data, not a file
     let value = raw.slice(1)
     const semi = value.indexOf(';')
     if (semi >= 0) value = value.slice(0, semi) // drop `;type=…` / `;filename=…`
     addFile(value, index)
   }
-  const addFormField = (raw, index) => {
+  const addFormField = (raw: string | null, index: number) => {
     if (typeof raw !== 'string') return
     const eq = raw.indexOf('=')
     if (eq < 0) return
@@ -2203,8 +2220,8 @@ function collectCurlUploads(args) {
 }
 
 /** `wget --post-file=<file>` / `--body-file=<file>` read a local body source. */
-function collectWgetUploads(args) {
-  const files = []
+function collectWgetUploads(args: Argv) {
+  const files: Operand[] = []
   for (let i = 0; i < args.length; i++) {
     const value = args[i]
     if (typeof value !== 'string') continue
@@ -2220,7 +2237,7 @@ function collectWgetUploads(args) {
 }
 
 /** Emit the metadata-endpoint candidate (once) and then the local upload reads. */
-function outboundTransferCommand(args, options, env, uploads) {
+function outboundTransferCommand(args: Argv, options: CommandOptions, env: CommandEnv, uploads: Operand[]) {
   for (const value of args) {
     const host = urlHost(value)
     if (host === null || !METADATA_HOSTS.has(host)) continue
@@ -2234,11 +2251,11 @@ function outboundTransferCommand(args, options, env, uploads) {
   env.gap('unmodeled-command', options.origin)
 }
 
-function curlCommand(args, options, env) {
+function curlCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   outboundTransferCommand(args, options, env, collectCurlUploads(args))
 }
 
-function wgetCommand(args, options, env) {
+function wgetCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   outboundTransferCommand(args, options, env, collectWgetUploads(args))
 }
 
@@ -2255,11 +2272,11 @@ const GIT_ABORT_SUBCOMMANDS = new Map([
   ['revert', 'git revert --abort restores the sequencer state; uncommitted changes may be lost'],
 ])
 
-function gitCommand(args, options, env) {
+function gitCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   const context = { ...options.context }
   const api = context.platform === 'win32' ? path.win32 : path.posix
   let index = 0
-  const global = []
+  const global: Argv = []
   for (; index < args.length; index++) {
     const value = args[index]
     if (value == null) { env.gap('git-command', options.origin); return }
@@ -2275,7 +2292,7 @@ function gitCommand(args, options, env) {
   const rest = args.slice(index + 1)
   const terminator = rest.indexOf('--')
   const flags = terminator < 0 ? rest : rest.slice(0, terminator)
-  const has = (name) => flags.includes(name)
+  const has = (name: string) => flags.includes(name)
   const isReset = cmd === 'reset' && has('--hard') && (terminator < 0 || terminator === rest.length - 1)
   // `git push --delete <remote> <ref>` (and its short alias `-d`, including combined
   // short clusters such as `-fd`/`-df`) deletes remote references. Removing a reference
@@ -2322,15 +2339,15 @@ function gitCommand(args, options, env) {
     }) ||
     (pushDeleteFlag && !pushDeleteOnlyTags)
   )
-  const dangerous = (cmd === 'stash' && ['drop', 'clear'].includes(rest[0])) ||
+  const dangerous = (cmd === 'stash' && typeof rest[0] === 'string' && ['drop', 'clear'].includes(rest[0])) ||
     (cmd === 'gc' && (has('--prune=now') || has('--prune=all'))) ||
-    ['filter-branch', 'filter-repo'].includes(cmd) || rewritesRefs || isReset ||
+    (typeof cmd === 'string' && ['filter-branch', 'filter-repo'].includes(cmd)) || rewritesRefs || isReset ||
     (cmd === 'reflog' && rest[0] === 'expire' && has('--all') && (has('--expire=now') || has('--expire=all')))
   // DSR-032 决定 1: `git restore --staged` without an explicit worktree selector
   // only rewrites the index, never the working tree, so it produces no destructive
   // fact (放行). A worktree selector (`-W`/`--worktree`), or the absence of
   // `--staged`, keeps the existing worktree-restore fact.
-  const shortFlagHas = (letter) => flags.some((value) => typeof value === 'string' &&
+  const shortFlagHas = (letter: string) => flags.some((value) => typeof value === 'string' &&
     /^-[A-Za-z]+$/u.test(value) && value.includes(letter))
   const restoreStaged = cmd === 'restore' && (has('--staged') || shortFlagHas('S'))
   const restoreWorktree = cmd === 'restore' && (has('--worktree') || shortFlagHas('W'))
@@ -2346,11 +2363,11 @@ function gitCommand(args, options, env) {
     // stays untouched. `knownScope` is mandatory: without it an `unknown` target
     // would be treated as unscoped and deny instead of confirming
     // (`data.git.restore`).
-    if (GIT_ABORT_SUBCOMMANDS.has(cmd) && has('--abort')) {
+    if (GIT_ABORT_SUBCOMMANDS.has(cmd ?? '') && has('--abort')) {
       env.operation('git-restore', {
         kind: 'unknown',
         reason: 'git-evidence',
-        knownScope: [GIT_ABORT_SUBCOMMANDS.get(cmd)],
+        knownScope: [GIT_ABORT_SUBCOMMANDS.get(cmd ?? '')],
       }, { ...options, context, details: { command: `${cmd}-abort`, args: rest, global } })
       return
     }
@@ -2378,7 +2395,7 @@ function gitCommand(args, options, env) {
 
 /** `git rm <paths>` (F-12): a real worktree deletion, tiered like `rm`. Only
  * `--cached` (index-only), `-n`/`--dry-run` and operand-less calls stay untouched. */
-function gitRmCommand(index, rest, options, env) {
+function gitRmCommand(index: number, rest: Argv, options: CommandOptions, env: CommandEnv) {
   const operands = []
   let recursive = false
   let cached = false
@@ -2414,7 +2431,7 @@ function gitRmCommand(index, rest, options, env) {
  * (F-13). `git tag -d`/`--delete` only removes a tag reference: it destroys no commit and
  * does not change the working tree, so it produces no operation and is allowed (F-14 fix).
  * Merged (`branch -d`), creation and lookup forms produce no operation (D6). */
-function gitRefDeletion(command, prefix, rest, global, options, env) {
+function gitRefDeletion(command: string, prefix: string, rest: Argv, global: Argv, options: CommandOptions, env: CommandEnv) {
   // Reference deletion is not history destruction: removing a tag ref leaves every
   // commit and the working tree intact, so a plain local tag deletion is放行.
   if (command === 'tag') return
@@ -2440,7 +2457,7 @@ function gitRefDeletion(command, prefix, rest, global, options, env) {
  * treats a non-ref operand as a pathspec and overwrites uncommitted changes, while a ref
  * operand is a branch switch. The evidence layer resolves which one it is
  * (`git-checkout-ambiguous`). */
-function gitCheckout(rest, options, env) {
+function gitCheckout(rest: Argv, options: CommandOptions, env: CommandEnv) {
   const marker = rest.indexOf('--')
   const pathspecs = marker < 0 ? [] : rest.slice(marker + 1)
   if (pathspecs.some((value) => typeof value !== 'string')) { env.gap('git-command', options.origin); return }
@@ -2451,8 +2468,8 @@ function gitCheckout(rest, options, env) {
   }
   const flags = marker < 0 ? rest : rest.slice(0, marker)
   const discard = flags.includes('--force') || flags.includes('-f')
-  const keepsChanges = flags.some((value) => ['-m', '--merge', '--ours', '--theirs', '--conflict', '--patch'].includes(value))
-  const createsBranch = flags.some((value) => ['-b', '-B', '--orphan', '-t', '--track'].includes(value))
+  const keepsChanges = flags.some((value) => typeof value === 'string' && ['-m', '--merge', '--ours', '--theirs', '--conflict', '--patch'].includes(value))
+  const createsBranch = flags.some((value) => typeof value === 'string' && ['-b', '-B', '--orphan', '-t', '--track'].includes(value))
   if (discard && !keepsChanges && !createsBranch) {
     env.operation('git-restore', {
       kind: 'unknown', reason: 'git-state-scope',
@@ -2468,7 +2485,7 @@ function gitCheckout(rest, options, env) {
 }
 
 /** `git switch --force|--discard-changes` (F-17); plain switches and `-c` stay untouched. */
-function gitSwitch(rest, options, env) {
+function gitSwitch(rest: Argv, options: CommandOptions, env: CommandEnv) {
   const discard = rest.includes('--force') || rest.includes('-f') || rest.includes('--discard-changes')
   if (!discard) return
   env.operation('git-restore', {
@@ -2477,8 +2494,8 @@ function gitSwitch(rest, options, env) {
   }, { ...options, details: { command: 'switch', args: rest } })
 }
 
-function wrapper(language, args, options, env) {
-  const emit = (source, scriptArgs, childContext = options.context) => env.child({ source, language,
+function wrapper(language: string, args: Argv, options: CommandOptions, env: CommandEnv) {
+  const emit = (source: unknown, scriptArgs: Argv, childContext: CommandContext = options.context) => env.child({ source, language,
     scriptArgs, context: childContext, condition: options.condition, origin: options.origin })
   if (language === 'unknown') { env.gap('no-provider', options.origin); return }
   const context = { ...options.context }
@@ -2539,7 +2556,7 @@ function wrapper(language, args, options, env) {
 }
 
 /** Shared semantics for commands emitted by either a Shell or a program. */
-export function resolveCommand(executable, args, unit, env) {
+export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUnit, env: CommandEnv) {
   const origin = unit.origin
   const options = { context: unit.context, origin, condition: unit.condition, powershell: unit.powershell,
     patterns: unit.patterns, literalOperands: unit.literalOperands, heredocs: unit.heredocs, pipeline: unit.pipeline }
@@ -2645,12 +2662,12 @@ export function resolveCommand(executable, args, unit, env) {
     return
   }
   if (name === 'truncate') {
-    const operands = []
+    const operands: Operand[] = []
     let end = false
     for (let index = 0; index < args.length; index++) {
       const value = args[index]
       if (!end && value === '--') { end = true; continue }
-      if (!end && ['-s', '--size', '-r', '--reference'].includes(value)) { index++; continue }
+      if (!end && typeof value === 'string' && ['-s', '--size', '-r', '--reference'].includes(value)) { index++; continue }
       if (end || !value?.startsWith('-')) operands.push({ value, index })
     }
     emitTargets('truncate-content', operands, options, env)
@@ -2673,13 +2690,13 @@ export function resolveCommand(executable, args, unit, env) {
   }
   if (contentReaders.has(name)) return contentCommand(name, args, options, env)
   if (name === 'wsl' && windows) {
-    const context = { domain: 'wsl', platform: 'linux' }
+    const context: CommandContext = { domain: 'wsl', platform: 'linux' }
     // DSR-031 决定 1: when the post-wsl command is a POSIX shell receiver and this
     // call carries a heredoc that receiver reads as its stdin script, the body is
     // the script — analyzed in the wsl domain. `-c` and script-file forms keep the
     // argv path (the heredoc stays data there). A non-literal receiver keeps the
     // existing argv child / coverage gap.
-    const emitWslProgram = (executable, argv) => {
+    const emitWslProgram = (executable: string, argv: Argv) => {
       if (HEREDOC_SHELL_RECEIVERS.has(executable) &&
         emitHeredocShellChild(executable, argv, options, env, context)) return
       env.child({ source: { kind: 'argv', executable, args: argv },
@@ -2700,7 +2717,7 @@ export function resolveCommand(executable, args, unit, env) {
       }
       if (flag === '-e' || flag === '--exec') {
         if (typeof args[index + 1] !== 'string') { env.gap('wsl-shell', origin); return }
-        emitWslProgram(args[index + 1], args.slice(index + 2))
+        emitWslProgram(args[index + 1] as string, args.slice(index + 2))
         return
       }
       if (typeof flag !== 'string') { env.gap('wsl-shell', origin); return }

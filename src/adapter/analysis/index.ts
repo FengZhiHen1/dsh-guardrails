@@ -382,7 +382,7 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
           command(executable, args, options) {
             env.step()
             if (inlineCredentialDecision([{ name: executable, args }])) result.inlineCredential = true
-            resolveCommand(executable, args, { ...unit!, ...options }, env)
+            resolveCommand(executable, args as (string | null)[], { ...unit!, ...options }, env)
           },
         }
 
