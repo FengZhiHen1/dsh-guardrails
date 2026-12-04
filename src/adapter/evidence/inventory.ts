@@ -29,10 +29,25 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { classifyDisposable, PROJECT_MARKERS } from '../../core/disposable.js'
 import { ALLOW_THRESHOLD } from '../../core/decision.js'
-import { absoluteCwd, hasDotDot, isWellFormedName, resolveLocal, withinExact } from './internal.js'
+import { absoluteCwd, isWellFormedName, resolveLocal, withinExact } from './internal.js'
 import { proveAbortState, proveClean, proveRestore, proveWorktreeRemove } from './git-proof.js'
+import type {
+  DirRecord,
+  EvidenceContext,
+  EvidenceOperation,
+  EvidenceTarget,
+  ExemptionRecord,
+  InventoryState,
+  InventoryView,
+  ProjectRootInfo,
+} from './types.js'
+
+/** Read an error's `code` (falling back to `name`) without narrowing the catch value. */
+function errorCode(error: unknown): unknown {
+  const value = error as { code?: unknown; name?: unknown } | null | undefined
+  return value?.code ?? value?.name
+}
 
 /** R-07: >20 non-exempt entries confirms. Precise counting stops at 21 ("at least 21").
  * Derived from the core policy boundary so adapter and core can never drift apart. */
@@ -41,7 +56,7 @@ export const COUNT_THRESHOLD = ALLOW_THRESHOLD + 1
 const DESTRUCTIVE = new Set(['delete', 'move-source', 'git-clean', 'git-restore', 'git-worktree-remove'])
 const GIT_ACTIONS = new Set(['git-clean', 'git-restore', 'git-worktree-remove'])
 
-export function createInventoryState() {
+export function createInventoryState(): InventoryState {
   return {
     files: [], links: [], directories: [], roots: [], unknown: [], exemptions: [],
     counted: 0,
@@ -64,7 +79,7 @@ export function createInventoryState() {
  * the observed count stays a valid exact number and `unknown` names the unenumerated
  * parts so the policy can still CONFIRM with a known range, R-09) from actual
  * observation failures (I/O, budget, ambiguity — kind 'unreliable', never a count). */
-export function finalizeInventory(state) {
+export function finalizeInventory(state: InventoryState): InventoryView {
   const kind = state.failed ? 'unreliable'
     : state.stoppedAtThreshold ? 'lower-bound'
       : 'exact'
@@ -73,7 +88,7 @@ export function finalizeInventory(state) {
   const directories = [...new Set(state.directories)]
   const roots = [...new Set(state.roots)]
   const unknown = [...new Set(state.unknown)]
-  const inventory = { kind, count: state.counted, files, links, directories, roots, unknown }
+  const inventory: InventoryView = { kind, count: state.counted, files, links, directories, roots, unknown }
   // Fingerprint over the sorted observation lists: two trees with the SAME non-exempt
   // count but different contents produce different fingerprints, so a re-inventory after
   // a confirmation can prove the scope changed and not just that the count matches.
@@ -105,10 +120,10 @@ const DIRECTORY_EXEMPTION_RULE = 'data.delete.rebuildable'
  * directory record through the SAME shared exemption/count state, so nothing is
  * double-reported and the count itself never changes here.
  */
-export function grantDirectoryExemptions(state, ctx) {
+export function grantDirectoryExemptions(state: InventoryState, ctx: EvidenceContext): void {
   if (state.failed || state.stoppedAtThreshold || state.dirTree.size === 0) return
-  const qualifying = new Set()
-  const qualifies = (record) => {
+  const qualifying = new Set<string>()
+  const qualifies = (record: DirRecord | undefined): boolean => {
     if (!record || record.complete !== true) return false
     if (record.links.length > 0) return false
     // Every leaf file must be individually proven rebuildable and unprotected.
@@ -122,10 +137,10 @@ export function grantDirectoryExemptions(state, ctx) {
   }
   const maximal = [...qualifying].filter((key) => !qualifying.has(path.dirname(key)))
   if (maximal.length === 0) return
-  const covered = (value) => maximal.some((dirKey) => withinExact(dirKey, path.normalize(value)))
+  const covered = (value: string): boolean => maximal.some((dirKey) => withinExact(dirKey, path.normalize(value)))
   for (const key of maximal) {
     state.exemptions.push({
-      path: state.dirTree.get(key).path,
+      path: state.dirTree.get(key)!.path,
       kind: 'directory',
       ruleId: DIRECTORY_EXEMPTION_RULE,
       conclusion: 'established',
@@ -137,22 +152,22 @@ export function grantDirectoryExemptions(state, ctx) {
 /** Record a deliberately unknown part (dynamic target, domain boundary): the observed
  * entries and count stay valid; the policy confirms the unenumerated remainder with the
  * recorded known scope (R-09). This is NOT an I/O failure. */
-export function noteUnknown(state, reason) {
+export function noteUnknown(state: InventoryState, reason: unknown): void {
   const value = String(reason ?? 'unknown')
   if (!state.unknown.includes(value)) state.unknown.push(value)
 }
 
 /** Record an actual observation failure (I/O, budget, ambiguity): the inventory cannot
  * be trusted as a count, so its kind becomes 'unreliable' regardless of observed entries. */
-export function noteFailure(state, reason) {
+export function noteFailure(state: InventoryState, reason: unknown): void {
   noteUnknown(state, reason)
   state.failed = true
 }
 
-const pastDeadline = (ctx) => Date.now() > ctx.deadlineAt
+const pastDeadline = (ctx: EvidenceContext): boolean => Date.now() > ctx.deadlineAt
 
 /** Observe one operation: protection scan for non-counting actions, inventory for destructive ones. */
-export async function observeOperation(state, operation, ctx) {
+export async function observeOperation(state: InventoryState, operation: EvidenceOperation, ctx: EvidenceContext): Promise<void> {
   const { action } = operation
   const domain = operation.context?.domain ?? 'unknown'
   // The managed fs domain resolves EVERY content path (read/write included): a protected
@@ -172,7 +187,7 @@ export async function observeOperation(state, operation, ctx) {
 }
 
 /** Resolve literal paths against the verified execution cwd before matching exact marks. */
-async function scanProtection(state, operation, ctx) {
+async function scanProtection(state: InventoryState, operation: EvidenceOperation, ctx: EvidenceContext): Promise<void> {
   if (operation.preview || operation.action === 'metadata') return
   const target = operation.target ?? { kind: 'unknown' }
   const context = operation.context ?? {}
@@ -192,18 +207,18 @@ async function scanProtection(state, operation, ctx) {
       const info = await fs.stat(resolved, { bigint: true })
       state.hostVersions.push([absolute, resolved, String(info.dev), String(info.ino), String(info.size), String(info.mtimeNs), String(info.ctimeNs)])
     } catch (error) {
-      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
+      if (errorCode(error) === 'ENOENT' || errorCode(error) === 'ENOTDIR') {
         if (marked) state.hostVersions.push([absolute, 'absent'])
         continue
       }
-      ctx.noteIssue({ kind: 'protected-target-unresolved', reason: error.code ?? error.name, path: absolute })
+      ctx.noteIssue({ kind: 'protected-target-unresolved', reason: errorCode(error), path: absolute })
     }
   }
 }
 
 // --- host domain -----------------------------------------------------------
 
-async function observeHostOperation(state, operation, ctx) {
+async function observeHostOperation(state: InventoryState, operation: EvidenceOperation, ctx: EvidenceContext): Promise<void> {
   // The host path namespace only matches the host platform: a bash/posix dialect on a
   // Windows host resolves in a different namespace, so it stays unprobed.
   if ((operation.context?.platform ?? ctx.platform) !== ctx.platform) {
@@ -231,19 +246,19 @@ async function observeHostOperation(state, operation, ctx) {
 }
 
 /** True when `name` is the conventional Git directory name (`.git`) for the platform. */
-function isGitDirName(name, windows) {
+function isGitDirName(name: string, windows: boolean): boolean {
   return windows ? name.toLowerCase() === '.git' : name === '.git'
 }
 
 /** True when an ancestor path segment is a `.git` directory, so the target is INSIDE a
  * repository's metadata body (e.g. `repo/.git/objects`). */
-function insideGitDir(absolute) {
+function insideGitDir(absolute: string): boolean {
   return absolute.split(/[\\/]/u).slice(0, -1).some((part) => part.toLowerCase() === '.git')
 }
 
 /** True when `absolute` itself looks like a real Git directory body: a `HEAD` file plus an
  * `objects` or `refs` directory. This catches bare repositories and renamed git dirs. */
-async function looksLikeGitDir(absolute) {
+async function looksLikeGitDir(absolute: string): Promise<boolean> {
   try {
     const head = await fs.lstat(path.join(absolute, 'HEAD'))
     if (!head.isFile()) return false
@@ -259,7 +274,7 @@ async function looksLikeGitDir(absolute) {
 /** DSR-033: a deletion target that is or is inside a COMPLETE Git repository's metadata
  * body. A `.git` FILE is a linked-worktree pointer (history lives elsewhere) and is NOT a
  * complete repository: it stays an ordinary file. */
-async function isGitRepositoryTarget(absolute, windows) {
+async function isGitRepositoryTarget(absolute: string, windows: boolean): Promise<boolean> {
   if (insideGitDir(absolute)) return true
   if (isGitDirName(path.basename(absolute), windows)) {
     try { return (await fs.lstat(absolute)).isDirectory() } catch { return false }
@@ -270,7 +285,7 @@ async function isGitRepositoryTarget(absolute, windows) {
 /** Record a complete-repository destruction as a deliberate unknown: the policy confirms
  * (approval prompt) with the repository metadata named in the scope. No catastrophic
  * identity is produced (DSR-033). */
-function noteGitRepositoryTarget(state, operation, absolute) {
+function noteGitRepositoryTarget(state: InventoryState, operation: EvidenceOperation, absolute: string): void {
   noteUnknown(state, 'git-repository-target')
   const text = `complete Git repository metadata (.git) at ${absolute} would be destroyed`
   const target = operation?.target
@@ -282,7 +297,7 @@ function noteGitRepositoryTarget(state, operation, absolute) {
   }
 }
 
-async function observeExactPaths(state, operation, rawPaths, cwd, ctx) {
+async function observeExactPaths(state: InventoryState, operation: EvidenceOperation, rawPaths: unknown, cwd: string | null, ctx: EvidenceContext): Promise<void> {
   const paths = (Array.isArray(rawPaths) ? rawPaths : []).filter((value) => typeof value === 'string' && value !== '')
   if (paths.length === 0) { noteUnknown(state, 'empty-exact-target'); return }
   if (paths.length > 1024) { noteFailure(state, 'exact-target-budget'); return }
@@ -296,13 +311,13 @@ async function observeExactPaths(state, operation, rawPaths, cwd, ctx) {
 }
 
 /** Observe one literal entry (top-level target). Deeper traversal lives in walkDirectory. */
-async function observeEntry(state, operation, absolute, ctx, { isRoot = false } = {}) {
+async function observeEntry(state: InventoryState, operation: EvidenceOperation, absolute: string, ctx: EvidenceContext, { isRoot = false }: { isRoot?: boolean } = {}): Promise<void> {
   let info
   try {
     info = await fs.lstat(absolute)
   } catch (error) {
-    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return // known zero: nothing to count
-    ctx.noteIssue({ kind: 'inventory-failed', reason: error.code ?? error.name, path: absolute })
+    if (errorCode(error) === 'ENOENT' || errorCode(error) === 'ENOTDIR') return // known zero: nothing to count
+    ctx.noteIssue({ kind: 'inventory-failed', reason: errorCode(error), path: absolute })
     noteFailure(state, 'entry-unreadable')
     return
   }
@@ -327,16 +342,16 @@ async function observeEntry(state, operation, absolute, ctx, { isRoot = false } 
   noteFailure(state, 'ambiguous-entry')
 }
 
-async function observeSubtree(state, operation, rawRoot, maxDepthOption, cwd, ctx) {
+async function observeSubtree(state: InventoryState, operation: EvidenceOperation, rawRoot: unknown, maxDepthOption: unknown, cwd: string | null, ctx: EvidenceContext): Promise<void> {
   const root = resolveLocal(rawRoot, cwd)
   if (!root) { noteUnknown(state, 'unresolvable-target'); return }
-  const maxDepth = Number.isInteger(maxDepthOption) && maxDepthOption >= 0 ? maxDepthOption : ctx.limits.maxDepth
+  const maxDepth = typeof maxDepthOption === 'number' && Number.isInteger(maxDepthOption) && maxDepthOption >= 0 ? maxDepthOption : ctx.limits.maxDepth
   let info
   try {
     info = await fs.lstat(root)
   } catch (error) {
-    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return // known zero
-    ctx.noteIssue({ kind: 'inventory-failed', reason: error.code ?? error.name, path: root })
+    if (errorCode(error) === 'ENOENT' || errorCode(error) === 'ENOTDIR') return // known zero
+    ctx.noteIssue({ kind: 'inventory-failed', reason: errorCode(error), path: root })
     noteFailure(state, 'entry-unreadable')
     return
   }
@@ -361,7 +376,7 @@ async function observeSubtree(state, operation, rawRoot, maxDepthOption, cwd, ct
   await walkDirectory(state, operation, root, info.dev, maxDepth, 0, ctx)
 }
 
-async function recordRealPath(state, absolute, ctx, isLink) {
+async function recordRealPath(state: InventoryState, absolute: string, ctx: EvidenceContext, isLink: boolean): Promise<void> {
   const key = path.normalize(absolute)
   let real = null
   if (!isLink) {
@@ -371,7 +386,7 @@ async function recordRealPath(state, absolute, ctx, isLink) {
   state.realPaths.set(key, real)
 }
 
-async function walkDirectory(state, operation, absolute, rootDev, maxDepth, depth, ctx) {
+async function walkDirectory(state: InventoryState, operation: EvidenceOperation, absolute: string, rootDev: unknown, maxDepth: number, depth: number, ctx: EvidenceContext): Promise<void> {
   if (ctx.signal?.aborted) throw ctx.signal.reason ?? new Error('guardrails: evidence cancelled')
   if (pastDeadline(ctx) || !ctx.consume()) { noteFailure(state, 'budget'); return }
   let real = absolute
@@ -397,8 +412,8 @@ async function walkDirectory(state, operation, absolute, rootDev, maxDepth, dept
   try {
     directory = await fs.opendir(absolute)
   } catch (error) {
-    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') { markIncomplete(); return }
-    ctx.noteIssue({ kind: 'inventory-failed', reason: error.code ?? error.name, path: absolute })
+    if (errorCode(error) === 'ENOENT' || errorCode(error) === 'ENOTDIR') { markIncomplete(); return }
+    ctx.noteIssue({ kind: 'inventory-failed', reason: errorCode(error), path: absolute })
     noteFailure(state, 'entry-unreadable')
     markIncomplete()
     return
@@ -420,8 +435,8 @@ async function walkDirectory(state, operation, absolute, rootDev, maxDepth, dept
       try {
         info = await fs.lstat(child)
       } catch (error) {
-        if (error.code === 'ENOENT' || error.code === 'ENOTDIR') { markIncomplete(); continue } // raced away
-        ctx.noteIssue({ kind: 'inventory-failed', reason: error.code ?? error.name, path: child })
+        if (errorCode(error) === 'ENOENT' || errorCode(error) === 'ENOTDIR') { markIncomplete(); continue } // raced away
+        ctx.noteIssue({ kind: 'inventory-failed', reason: errorCode(error), path: child })
         noteFailure(state, 'entry-unreadable')
         markIncomplete()
         return
@@ -480,14 +495,14 @@ async function walkDirectory(state, operation, absolute, rootDev, maxDepth, dept
   }
 }
 
-function addDirectory(state, absolute) {
+function addDirectory(state: InventoryState, absolute: string): void {
   const key = path.normalize(absolute)
   if (state.dirsSeen.has(key)) return
   state.dirsSeen.add(key)
   state.directories.push(absolute)
 }
 
-function countLink(state, absolute, action, ctx) {
+function countLink(state: InventoryState, absolute: string, action: string, ctx: EvidenceContext): void {
   const key = path.normalize(absolute)
   ctx.noteProtected(absolute, action)
   if (state.stoppedAtThreshold || state.seen.has(key)) return
@@ -497,7 +512,7 @@ function countLink(state, absolute, action, ctx) {
   if (state.counted >= ctx.limits.threshold) state.stoppedAtThreshold = true
 }
 
-async function countFile(state, absolute, action, ctx) {
+async function countFile(state: InventoryState, absolute: string, action: string, ctx: EvidenceContext): Promise<void> {
   const key = path.normalize(absolute)
   ctx.noteProtected(absolute, action)
   if (state.stoppedAtThreshold || state.seen.has(key)) return
@@ -519,19 +534,19 @@ async function countFile(state, absolute, action, ctx) {
 const MAX_ROOT_DEPTH = 64
 
 /** Locate the enclosing project root by fixed marker basenames (bounded climb, cached). */
-async function projectRootFor(state, filePath, ctx) {
+async function projectRootFor(state: InventoryState, filePath: string, ctx: EvidenceContext): Promise<ProjectRootInfo | null> {
   if (ctx.markers.size === 0) return null
   const boundary = ctx.workspaceRoot
   // A target outside the trusted boundary never receives an exemption: both the marker
   // climb and the evidence stay confined to the boundary.
   if (boundary && !withinExact(boundary, filePath)) return null
   const startDir = path.dirname(filePath)
-  if (ctx.rootCache.has(startDir)) return ctx.rootCache.get(startDir)
+  if (ctx.rootCache.has(startDir)) return ctx.rootCache.get(startDir) ?? null
   const markerNames = [...ctx.markers]
   let dir = startDir
   for (let depth = 0; depth < MAX_ROOT_DEPTH; depth += 1) {
     if (ctx.rootCache.has(dir)) {
-      const cached = ctx.rootCache.get(dir)
+      const cached = ctx.rootCache.get(dir) ?? null
       ctx.rootCache.set(startDir, cached)
       return cached
     }
@@ -566,7 +581,7 @@ async function projectRootFor(state, filePath, ctx) {
  * exemption evidence is not implemented in this slice: directories are listed, not
  * counted, and get no exemption records.
  */
-async function evaluateExemption(state, absolute, ctx) {
+async function evaluateExemption(state: InventoryState, absolute: string, ctx: EvidenceContext): Promise<ExemptionRecord | null> {
   if (!ctx.classify) return null
   const root = await projectRootFor(state, absolute, ctx)
   if (!root) return null
@@ -576,20 +591,20 @@ async function evaluateExemption(state, absolute, ctx) {
     shape = ctx.classify({ relativePath: relative, projectMarkers: root.markers, isDirectory: false })
   } catch { shape = null }
   if (!shape || shape.disposable !== true) return null
-  const record = { path: absolute, kind: 'file', ruleId: shape.ruleId, conclusion: 'unproven' }
+  const record: ExemptionRecord = { path: absolute, kind: 'file', ruleId: shape.ruleId, conclusion: 'unproven' }
   if (!ctx.evidence) {
     record.reason = 'no-evidence-adapter'
     state.exemptions.push(record)
     return null
   }
   try {
-    const verdict = await ctx.evidence.verify({ absolute, projectRoot: root.root, projectMarkers: root.markers, ruleId: shape.ruleId })
+    const verdict = await ctx.evidence.verify({ absolute, projectRoot: root.root, projectMarkers: root.markers, ruleId: shape.ruleId as string })
     if (verdict?.eligible === true) return { ...record, conclusion: 'established' }
     record.reason = verdict?.reason ?? 'evidence-unproven'
   } catch (error) {
     // verify() returns eligible:false for runtime ambiguities itself; a throw is a real
     // fault and is surfaced as a stage issue, never converted into an exemption.
-    ctx.noteIssue({ kind: 'exemption-evidence-failed', reason: error?.message ?? String(error), path: absolute })
+    ctx.noteIssue({ kind: 'exemption-evidence-failed', reason: (error as { message?: unknown } | null | undefined)?.message ?? String(error), path: absolute })
     record.reason = 'evidence-error'
   }
   state.exemptions.push(record)
@@ -608,7 +623,7 @@ async function evaluateExemption(state, absolute, ctx) {
  * - `stat(target, signal)` gives the version or absence for the approval recheck;
  * - `targetKey` is opaque. Aliases dedupe by key without treating it as a path.
  */
-async function observeFsOperation(state, operation, ctx) {
+async function observeFsOperation(state: InventoryState, operation: EvidenceOperation, ctx: EvidenceContext): Promise<void> {
   const provider = ctx.fsProvider
   if (!provider || typeof provider.resolve !== 'function' || typeof provider.stat !== 'function') {
     ctx.noteIssue({ kind: 'fs-provider-missing', reason: 'fs domain requires fsProvider.resolve and fsProvider.stat (Inspect fs contract)' })
@@ -623,7 +638,7 @@ async function observeFsOperation(state, operation, ctx) {
     await protectFsScope(state, operation, ctx, target)
     return
   }
-  const rawPaths = (Array.isArray(target.paths) ? target.paths : []).filter((value) => typeof value === 'string' && value !== '')
+  const rawPaths = (Array.isArray(target.paths) ? target.paths : []).filter((value): value is string => typeof value === 'string' && value !== '')
   if (rawPaths.length === 0) { noteUnknown(state, 'empty-exact-target'); return }
   for (const raw of rawPaths.slice(0, 1024)) {
     if (!ctx.consume() || pastDeadline(ctx)) { noteFailure(state, 'budget'); return }
@@ -631,7 +646,7 @@ async function observeFsOperation(state, operation, ctx) {
     try {
       resolved = await provider.resolve(raw, { cwd: operation.context?.cwd, signal: ctx.signal })
     } catch (error) {
-      ctx.noteIssue({ kind: 'inventory-failed', reason: error?.code ?? error?.name ?? String(error), path: raw })
+      ctx.noteIssue({ kind: 'inventory-failed', reason: errorCode(error) ?? String(error), path: raw })
       noteFailure(state, 'entry-unreadable')
       continue
     }
@@ -649,7 +664,7 @@ async function observeFsOperation(state, operation, ctx) {
     try {
       info = await provider.stat(resolved, ctx.signal)
     } catch (error) {
-      ctx.noteIssue({ kind: 'inventory-failed', reason: error?.code ?? error?.name ?? String(error), path: displayPath })
+      ctx.noteIssue({ kind: 'inventory-failed', reason: errorCode(error) ?? String(error), path: displayPath })
       noteFailure(state, 'entry-unreadable')
       continue
     }
@@ -679,8 +694,9 @@ async function observeFsOperation(state, operation, ctx) {
 }
 
 /** Protection scan for fs-domain pattern/subtree scopes through the resolved display path. */
-async function protectFsScope(state, operation, ctx, target) {
+async function protectFsScope(state: InventoryState, operation: EvidenceOperation, ctx: EvidenceContext, target: { kind: string; root?: unknown; base?: unknown }): Promise<void> {
   const provider = ctx.fsProvider
+  if (!provider || typeof provider.resolve !== 'function') return
   const raw = target.kind === 'subtree' ? target.root : target.kind === 'pattern' ? target.base : null
   if (typeof raw !== 'string' || raw === '') return
   try {
@@ -689,30 +705,34 @@ async function protectFsScope(state, operation, ctx, target) {
   } catch { /* the unknown reason above already covers the unprovable scope */ }
 }
 
-function displayPathOf(provider, target, raw) {
-  if (target && typeof target === 'object' && typeof target.displayPath === 'string' && target.displayPath !== '') return target.displayPath
+function displayPathOf(provider: { processPath?: (target: unknown) => unknown }, target: unknown, raw: unknown): string {
+  const value = target as { displayPath?: unknown } | null | undefined
+  if (value && typeof value === 'object' && typeof value.displayPath === 'string' && value.displayPath !== '') return value.displayPath
   try {
     const shown = provider.processPath?.(target)
     if (typeof shown === 'string' && shown !== '') return shown
   } catch { /* fall through to the raw spelling */ }
-  return raw
+  return raw as string
 }
 
-function stableKeyOf(target) {
-  return typeof target?.targetKey === 'string' && target.targetKey !== '' ? target.targetKey : undefined
+function stableKeyOf(target: unknown): string | undefined {
+  const value = target as { targetKey?: unknown } | null | undefined
+  return typeof value?.targetKey === 'string' && value.targetKey !== '' ? value.targetKey : undefined
 }
 
-function fsVersionOf(info) {
-  return info && typeof info === 'object' && info.version !== undefined ? String(info.version) : null
+function fsVersionOf(info: unknown): string | null {
+  const value = info as { version?: unknown } | null | undefined
+  return value && typeof value === 'object' && value.version !== undefined ? String(value.version) : null
 }
 
-function normalizeFsInfo(info) {
-  return info.type === 'file' || info.type === 'directory' ? info.type : 'other'
+function normalizeFsInfo(info: unknown): string {
+  const value = info as { type?: unknown }
+  return value.type === 'file' || value.type === 'directory' ? value.type : 'other'
 }
 
 // --- git operations ---------------------------------------------------------
 
-function detailArgs(operation) {
+function detailArgs(operation: EvidenceOperation): unknown[] {
   return Array.isArray(operation.details?.args) ? operation.details.args : []
 }
 
@@ -722,23 +742,23 @@ function detailArgs(operation) {
  * `--pathspec-from-file` makes the set unenumerable (null). `git checkout` positionals may
  * be a branch, so only pathspecs after an explicit `--` are provable; without it the caller
  * treats the operation as ambiguous (null). */
-function restorePathsFromDetails(operation) {
+function restorePathsFromDetails(operation: EvidenceOperation): string[] | null {
   const command = operation.details?.command
   const args = detailArgs(operation)
   if (command === 'restore') return restorePathspecsFromArgs(args)
   if (command !== 'checkout') return null
   const marker = args.indexOf('--')
   if (marker < 0) return null // checkout operands may be a branch: ambiguous
-  return args.slice(marker + 1).filter((value) => typeof value === 'string' && value !== '')
+  return args.slice(marker + 1).filter((value): value is string => typeof value === 'string' && value !== '')
 }
 
 /** Parse `git restore` positionals into pathspecs. Options are skipped; `--source`/`-s`
  * consume their value; `--source=...` is a single token; `--pathspec-from-file[...]` cannot
  * be enumerated so the set is ambiguous (null); everything after `--` is a pathspec. */
-function restorePathspecsFromArgs(args) {
+function restorePathspecsFromArgs(args: unknown[]): string[] | null {
   const separator = args.indexOf('--')
   const end = separator < 0 ? args.length : separator
-  const paths = []
+  const paths: string[] = []
   for (let i = 0; i < end; i++) {
     const value = args[i]
     if (typeof value !== 'string') return null // unresolved token: scope cannot be proven
@@ -756,23 +776,22 @@ function restorePathspecsFromArgs(args) {
   }
   return paths.filter((value) => value !== '')
 }
-
-/** First non-option operand after the `remove` token of `git worktree remove`. */
-function worktreeTargetFromDetails(operation) {
+function worktreeTargetFromDetails(operation: EvidenceOperation): string | null {
   const args = detailArgs(operation)
   const marker = args.indexOf('remove')
   if (marker < 0) return null
   const rest = args.slice(marker + 1)
   const separator = rest.indexOf('--')
-  const operands = separator >= 0
+  const operands: unknown[] = separator >= 0
     ? rest.slice(separator + 1)
     : rest.filter((value) => typeof value === 'string' && !String(value).startsWith('-'))
-  return operands.find((value) => typeof value === 'string' && value !== '') ?? null
+  const found = operands.find((value) => typeof value === 'string' && value !== '')
+  return typeof found === 'string' ? found : null
 }
 
 /** `git rebase|merge|cherry-pick|revert|am --abort` reaches the evidence layer as
  * `details.command: '<subcommand>-abort'` (DSR-031 决定 8). Nothing else is probed. */
-function abortCommandOf(operation) {
+function abortCommandOf(operation: EvidenceOperation): string | null {
   if (operation.action !== 'git-restore') return null
   const command = operation.details?.command
   return typeof command === 'string' && command.endsWith('-abort') ? command : null
@@ -783,7 +802,7 @@ function abortCommandOf(operation) {
  * unknown target without one would be judged unscoped and denied); this only adds the
  * probe's own finding (the in-progress marker set / an unverified reason) so the
  * confirmation block names what the read-only probe actually saw. */
-function noteAbortScope(operation, text) {
+function noteAbortScope(operation: EvidenceOperation, text: string): void {
   const target = operation.target
   if (!target || typeof target !== 'object' || target.kind !== 'unknown') return
   const list = Array.isArray(target.knownScope) ? target.knownScope : (target.knownScope = [])
@@ -797,7 +816,7 @@ function noteAbortScope(operation, text) {
  * reported through the inventory's own `unknown` list (both channels are copied verbatim
  * into the decision scope). No new state field is introduced.
  */
-function noteGitMetadataScope(state, operation, absolute) {
+function noteGitMetadataScope(state: InventoryState, operation: EvidenceOperation, absolute: string): void {
   const target = operation?.target
   if (!target || typeof target !== 'object') return
   const text = `git metadata (.git) at ${absolute} would also be destroyed`
@@ -816,7 +835,7 @@ const CHECKOUT_PROBE_MAX_BUFFER = 1 << 20
 /** Sanitized environment for the single `rev-parse` probe this module runs directly
  * (mirrors git-proof.js): no inherited GIT_* override, no prompt, no lazy fetch, no system
  * attributes, so the probe cannot be redirected or trigger hooks/filters. */
-function checkoutProbeEnvironment() {
+function checkoutProbeEnvironment(): Record<string, string | undefined> {
   const env = { ...process.env }
   for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key]
   env.GIT_OPTIONAL_LOCKS = '0'
@@ -830,7 +849,7 @@ function checkoutProbeEnvironment() {
  * Returns `{ state: 'ref' }` when the name resolves to a commit (exit 0 with output),
  * `{ state: 'not-ref' }` when it does not (exit 1 / empty output), and `{ state: 'unknown' }`
  * on a genuine probe failure or deadline miss (fail-closed). */
-async function checkoutRefState({ cwd, name, deadlineAt, signal, run }) {
+async function checkoutRefState({ cwd, name, deadlineAt, signal, run }: { cwd: string; name: string; deadlineAt: number; signal?: AbortSignal; run?: (argv: string[], options: { timeout: number }) => Promise<{ stdout?: unknown }> }): Promise<{ state: string; reason?: string }> {
   const remaining = Number.isFinite(deadlineAt) ? deadlineAt - Date.now() : CHECKOUT_PROBE_TIMEOUT_MS
   const timeout = remaining <= 0 ? 0 : Math.max(1, Math.min(CHECKOUT_PROBE_TIMEOUT_MS, remaining))
   if (timeout === 0) return { state: 'unknown', reason: 'deadline' }
@@ -849,8 +868,9 @@ async function checkoutRefState({ cwd, name, deadlineAt, signal, run }) {
     if (signal?.aborted) throw signal.reason ?? error
     // `rev-parse --verify --quiet` exits 1 when the name does not resolve to a ref: that is
     // a proven non-ref (a pathspec candidate), not a probe failure.
-    if (error?.code === 1) return { state: 'not-ref' }
-    return { state: 'unknown', reason: error?.code != null ? `rev-parse exit ${error.code}` : 'rev-parse failed' }
+    if (errorCode(error) === 1) return { state: 'not-ref' }
+    const code = errorCode(error)
+    return { state: 'unknown', reason: code != null ? `rev-parse exit ${String(code)}` : 'rev-parse failed' }
   }
 }
 
@@ -859,8 +879,8 @@ async function checkoutRefState({ cwd, name, deadlineAt, signal, run }) {
  * (nothing is overwritten), a non-ref operand is a pathspec whose modified files
  * (`git status --porcelain`) are counted. Once resolved, the evidence layer owns the scope,
  * so the operation reuses the standard `git-evidence` channel the count tiers read. */
-async function observeCheckoutAmbiguous(state, operation, ctx, cwd) {
-  const operands = detailArgs(operation).filter((value) => typeof value === 'string' && value !== '' && !value.startsWith('-'))
+async function observeCheckoutAmbiguous(state: InventoryState, operation: EvidenceOperation, ctx: EvidenceContext, cwd: string): Promise<void> {
+  const operands = detailArgs(operation).filter((value): value is string => typeof value === 'string' && value !== '' && !value.startsWith('-'))
   const name = operands[0]
   if (!name) { noteUnknown(state, 'git-checkout-operand-missing'); return }
   const ref = await checkoutRefState({ cwd, name, deadlineAt: ctx.deadlineAt, signal: ctx.signal, run: ctx.gitRun })
@@ -872,7 +892,7 @@ async function observeCheckoutAmbiguous(state, operation, ctx, cwd) {
     noteFailure(state, 'git-checkout-ref-unverified')
     return
   }
-  operation.target = { ...operation.target, reason: 'git-evidence' }
+  operation.target = { ...operation.target, reason: 'git-evidence' } as EvidenceTarget
   if (ref.state === 'ref') return // branch/commit switch: no path overwrite, exact count 0
   const proof = await proveRestore({ cwd, paths: operands, deadlineAt: ctx.deadlineAt, signal: ctx.signal, run: ctx.gitRun })
   if (proof.state !== 'known') {
@@ -880,14 +900,14 @@ async function observeCheckoutAmbiguous(state, operation, ctx, cwd) {
     noteFailure(state, proof.reason)
     return
   }
-  for (const value of proof.paths) {
+  for (const value of proof.paths!) {
     const absolute = path.isAbsolute(value) ? path.normalize(value) : path.resolve(cwd, value)
     ctx.noteProtected(absolute, operation.action)
     await countFile(state, absolute, operation.action, ctx)
   }
 }
 
-async function observeGitOperation(state, operation, ctx) {
+async function observeGitOperation(state: InventoryState, operation: EvidenceOperation, ctx: EvidenceContext): Promise<void> {
   if ((operation.context?.domain ?? 'unknown') !== 'host') { noteUnknown(state, 'domain-unprobed'); return }
   const action = operation.action
   const abortCommand = abortCommandOf(operation)
@@ -912,7 +932,7 @@ async function observeGitOperation(state, operation, ctx) {
       noteFailure(state, proof.reason)
       return
     }
-    for (const entry of proof.entries) {
+    for (const entry of proof.entries!) {
       const absolute = path.resolve(cwd, entry.path)
       ctx.noteProtected(absolute, action)
       if (entry.isDirectory) addDirectory(state, absolute) // clean -d removes untracked dirs
@@ -954,7 +974,7 @@ async function observeGitOperation(state, operation, ctx) {
       noteFailure(state, proof.reason)
       return
     }
-    for (const value of proof.paths) {
+    for (const value of proof.paths!) {
       const absolute = path.isAbsolute(value) ? path.normalize(value) : path.resolve(cwd, value)
       ctx.noteProtected(absolute, action)
       await countFile(state, absolute, action, ctx)
@@ -993,7 +1013,7 @@ async function observeGitOperation(state, operation, ctx) {
  * conclude records a deliberate unknown with the unverified range — never a stage issue
  * and never an inventory failure, so it can never become `execution.check-failed` (D1).
  */
-async function observeAbortProbe(state, operation, ctx, cwd, abortCommand) {
+async function observeAbortProbe(state: InventoryState, operation: EvidenceOperation, ctx: EvidenceContext, cwd: string, abortCommand: string): Promise<void> {
   const proof = await proveAbortState({
     cwd,
     deadlineAt: ctx.deadlineAt,
@@ -1008,5 +1028,5 @@ async function observeAbortProbe(state, operation, ctx, cwd, abortCommand) {
   }
   if (proof.inProgress !== true) return
   noteUnknown(state, 'git-abort-in-progress')
-  noteAbortScope(operation, `${abortCommand} --abort: working tree at ${cwd} (in-progress state: ${proof.markers.join(', ')}; uncommitted changes would be discarded)`)
+  noteAbortScope(operation, `${abortCommand} --abort: working tree at ${cwd} (in-progress state: ${proof.markers!.join(', ')}; uncommitted changes would be discarded)`)
 }

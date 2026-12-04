@@ -46,7 +46,8 @@ function runGroup(label, files) {
   return count
 }
 
-run(['--check', 'index.js'])
+// Root entry is TypeScript (index.ts) and is validated by `pnpm typecheck` (tsc);
+// `node --check` cannot parse it, so only the legacy JavaScript tree is checked here.
 await syntax('src')
 // The test suites import the compiled bundle from dist/; building it is a prerequisite
 // (the `verify` npm script runs `build` first). Fail closed rather than reporting a

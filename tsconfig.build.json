@@ -18,6 +18,6 @@
     "rootDir": ".",
     "sourceMap": true
   },
-  "include": ["index.js", "src/**/*.js", "src/**/*.mjs", "src/**/*.ts"],
+  "include": ["index.ts", "src/**/*.js", "src/**/*.mjs", "src/**/*.ts"],
   "exclude": ["node_modules", "dist", "tmp", "spike", "test", "verify", "reports", "src/client"]
 }

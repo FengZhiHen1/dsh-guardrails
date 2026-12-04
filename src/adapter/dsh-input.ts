@@ -40,8 +40,57 @@
 // analysis could not enumerate at all (patch parse unavailable/failed), which
 // routes through the unified failure semantics in the decision point.
 
+/** Official tool definition subset this module reads (structural boundary). */
+export interface ToolDefinition {
+  [key: string]: unknown
+  name?: unknown
+  execute?: unknown
+  parameters?: unknown
+}
+
+/** One official ToolExecution subset (structural; unknown fields tolerated). */
+export interface Execution {
+  [key: string]: unknown
+  name?: unknown
+  callId?: unknown
+  schema?: unknown
+  arguments?: Record<string, unknown>
+  signal?: AbortSignal
+  agent?: { session?: { header?: { cwd?: unknown } } } & Record<string, unknown>
+}
+
+/** Cordis plugin context subset used at the front door (structural boundary). */
+export interface DshCtx {
+  tools: { executable(name: unknown, agent?: unknown, toolSet?: unknown): ToolDefinition | undefined }
+  get(key: string): unknown
+}
+
+/** Injected parser/side services handed to planExecution. */
+interface PlanDeps {
+  parsePatch?: (patch: string) => unknown
+}
+
+/** The synthetic analysis shape shared with the analyzer members (structured faces). */
+type StructuredAnalysis = Record<string, unknown>
+
+/** One inline-source analysis unit for the shell/program analyzer. */
+interface InlineUnit {
+  [key: string]: unknown
+  source: { kind: 'inline'; text: string }
+  context: Record<string, unknown>
+  origin: Record<string, unknown>
+  language?: string
+}
+
+/** Final classification the gate runs. */
+type Plan =
+  | { kind: 'skip' }
+  | { kind: 'command'; unit: InlineUnit }
+  | { kind: 'structured'; analysis: StructuredAnalysis }
+  | { kind: 'fault'; code: string; reason: string }
+
 /** Official one-shot shell tools: tool name → command dialect/language. */
-const SHELL_TOOLS = new Map([
+const SHELL_TOOLS = new Map<string, string>([
   ['pwsh', 'powershell'],
   ['bash', 'bash'],
 ])
@@ -53,7 +102,7 @@ const STRUCTURED_TARGET_TOOLS = new Set(['read', 'read_image', 'write', 'edit', 
 const SEARCH_TOOLS = new Set(['grep', 'glob'])
 
 /** The one argument each classified official tool must declare as required. */
-const EXPECTED_PARAM = new Map([
+const EXPECTED_PARAM = new Map<string, string>([
   ['pwsh', 'command'],
   ['bash', 'command'],
   ['terminal_send', 'text'],
@@ -75,24 +124,24 @@ const RUN_CODE = 'run_code'
  * this execution, including scoped shadows and the step's admission set.
  * NOTE: `run_code` is a reserved transport, never a registration —
  * ctx.tools.executable returns undefined for it, so callers special-case it.
- * @returns {object|undefined} the definition, or undefined when the name is
- *   not executable here (the dispatcher then fails as UNKNOWN_TOOL).
+ * @returns the definition, or undefined when the name is not executable here
+ *   (the dispatcher then fails as UNKNOWN_TOOL).
  */
-export function resolveDefinition(ctx, execution) {
+export function resolveDefinition(ctx: DshCtx, execution: Execution): ToolDefinition | undefined {
   return ctx.tools.executable(execution.name, execution.agent, execution.toolSet)
 }
 
 /** Whether a PTC runtime is actually mounted for this context (run_code's carrier). */
-function ptcRuntimeActive(ctx) {
-  const runtime = ctx.get('ptcRuntime')
+function ptcRuntimeActive(ctx: DshCtx): boolean {
+  const runtime = ctx.get('ptcRuntime') as { language?: unknown } | null | undefined
   return Boolean(runtime && typeof runtime === 'object'
     && typeof runtime.language === 'string' && runtime.language.length > 0)
 }
 
 /** The declared parameter map of a ToolSchema/ToolDefinition, when inspectable. */
-function declaredParams(source) {
-  const params = source?.parameters
-  return params && typeof params === 'object' && !Array.isArray(params) ? params : undefined
+function declaredParams(source: unknown): Record<string, unknown> | undefined {
+  const params = (source as { parameters?: unknown } | null | undefined)?.parameters
+  return params && typeof params === 'object' && !Array.isArray(params) ? params as Record<string, unknown> : undefined
 }
 
 /**
@@ -102,9 +151,12 @@ function declaredParams(source) {
  * the expected key is missing, the registration does not have the official
  * shape and must not be classified by name alone.
  */
-function declaresParam(source, key) {
+function declaresParam(source: unknown, key: string): boolean {
   const params = declaredParams(source)
-  return params === undefined || (Object.hasOwn(params.properties ?? {}, key) && params.required?.includes(key))
+  if (params === undefined) return true
+  const properties = (params.properties ?? {}) as Record<string, unknown>
+  const required = params.required as unknown[] | undefined
+  return Object.hasOwn(properties, key) && Array.isArray(required) && required.includes(key)
 }
 
 /**
@@ -114,7 +166,7 @@ function declaresParam(source, key) {
  * the binding-time schema. A name match on an arbitrary scoped registration
  * with a different shape does NOT classify.
  */
-function definitionFor(ctx, execution) {
+function definitionFor(ctx: DshCtx, execution: Execution): ToolDefinition | undefined {
   if (!execution || typeof execution.name !== 'string') return undefined
   const name = execution.name
   if (name === RUN_CODE) {
@@ -133,7 +185,7 @@ function definitionFor(ctx, execution) {
 }
 
 /** The faces this gate analyzes end to end; membership is the first filter. */
-const ANALYZED_FACES = new Set([
+const ANALYZED_FACES = new Set<string>([
   ...SHELL_TOOLS.keys(),
   'terminal_send',
   RUN_CODE,
@@ -149,7 +201,7 @@ const ANALYZED_FACES = new Set([
  * check the official contract allows. Never performs IO or parsing.
  * @throws when the registry lookup itself fails (bounded fault upstream).
  */
-export function requiresAnalysis(ctx, execution) {
+export function requiresAnalysis(ctx: DshCtx, execution: Execution): boolean {
   if (!execution || typeof execution.name !== 'string') return false
   if (!ANALYZED_FACES.has(execution.name)) return false
   return definitionFor(ctx, execution) !== undefined
@@ -161,14 +213,15 @@ export function requiresAnalysis(ctx, execution) {
  * undefined — the caller records the target base as unknown instead of
  * substituting an unproven process cwd.
  */
-export function sessionCwd(ctx, execution) {
+export function sessionCwd(ctx: DshCtx, execution: Execution): string | undefined {
   const session = execution?.agent?.session
-  const directories = ctx.get('workingDirectory')
+  const directories = ctx.get('workingDirectory') as { get?: (session: unknown) => unknown } | null | undefined
   if (session && directories && typeof directories.get === 'function') {
     const cwd = directories.get(session)
     if (typeof cwd === 'string' && cwd.length > 0) return cwd
   }
-  return session?.header?.cwd
+  const cwd = session?.header?.cwd
+  return typeof cwd === 'string' && cwd.length > 0 ? cwd : undefined
 }
 
 /**
@@ -176,11 +229,12 @@ export function sessionCwd(ctx, execution) {
  * a hard analysis failure and is NOT swallowed: another directory could
  * misattribute relative targets.
  */
-export function workspaceRootOf(ctx, execution) {
-  const policy = ctx.get('sandboxPolicy')
+export function workspaceRootOf(ctx: DshCtx, execution: Execution): string | undefined {
+  const policy = ctx.get('sandboxPolicy') as { resolve?: (options: unknown) => unknown } | null | undefined
   if (!policy || typeof policy.resolve !== 'function') return undefined
   const resolved = policy.resolve(execution?.agent?.session ? { session: execution.agent.session } : {})
-  return typeof resolved?.workspaceRoot === 'string' ? resolved.workspaceRoot : undefined
+  const root = (resolved as { workspaceRoot?: unknown } | null | undefined)?.workspaceRoot
+  return typeof root === 'string' ? root : undefined
 }
 
 /**
@@ -190,8 +244,8 @@ export function workspaceRootOf(ctx, execution) {
  * the official session-workspace default; with neither, the base is unknown
  * and no directory is invented.
  */
-export function effectiveCwd(ctx, execution, args) {
-  const workdir = SHELL_TOOLS.has(execution.name) &&
+export function effectiveCwd(ctx: DshCtx, execution: Execution, args: Record<string, unknown> | undefined): string | undefined {
+  const workdir = SHELL_TOOLS.has(execution.name as string) &&
     args && typeof args.workdir === 'string' && args.workdir.length > 0
     ? args.workdir : undefined
   const base = sessionCwd(ctx, execution) ?? workspaceRootOf(ctx, execution)
@@ -207,11 +261,11 @@ export function effectiveCwd(ctx, execution, args) {
 
 // Bounded local path helpers: the gate resolves a `workdir` shell argument
 // only; every other path stays raw until the evidence adapter's fsProvider.
-function isAbsolute(value) {
+function isAbsolute(value: string): boolean {
   return /^[A-Za-z]:[\\/]/.test(value) || value.startsWith('/') || value.startsWith('\\\\')
 }
 
-function resolveRelative(base, value) {
+function resolveRelative(base: string, value: string): string {
   const separator = base.includes('\\') ? '\\' : '/'
   const trimmed = base.endsWith(separator) || base.endsWith('/') ? base : base + separator
   return trimmed + value
@@ -223,21 +277,29 @@ function resolveRelative(base, value) {
  * it names the terminal backend, not a shell dialect, so callers treat it as
  * optional context and fall back to nothing (no assumptions) when absent.
  */
-export function terminalSnapshotOf(ctx, execution, args) {
-  const terminals = ctx.get('terminals')
+export function terminalSnapshotOf(ctx: DshCtx, execution: Execution, args: Record<string, unknown> | undefined): { sessionId?: unknown; type?: unknown } | undefined {
+  const terminals = ctx.get('terminals') as { list?: (agent: unknown) => unknown } | null | undefined
   if (!terminals || typeof terminals.list !== 'function') return undefined
   if (!execution?.agent || !args || typeof args.sessionId !== 'string') return undefined
   try {
     const snapshots = terminals.list(execution.agent)
     if (!Array.isArray(snapshots)) return undefined
-    return snapshots.find((snapshot) => snapshot?.sessionId === args.sessionId)
+    return (snapshots as { sessionId?: unknown; type?: unknown }[]).find((snapshot) => snapshot?.sessionId === args.sessionId)
   } catch {
     return undefined
   }
 }
 
 /** Build one inline-source analysis unit for the shell/program analyzer. */
-function inlineUnit({ text, domain, cwd, platform, language, execution, terminal }) {
+function inlineUnit({ text, domain, cwd, platform, language, execution, terminal }: {
+  text: string
+  domain: string
+  cwd?: string
+  platform?: string
+  language?: string
+  execution: Execution
+  terminal?: Record<string, unknown>
+}): InlineUnit {
   return {
     source: { kind: 'inline', text },
     context: {
@@ -255,7 +317,13 @@ function inlineUnit({ text, domain, cwd, platform, language, execution, terminal
 }
 
 /** One structured target operation; the raw path stays unresolved until evidence. */
-function targetOperation({ action, execution, cwd, fsTarget, recursive = false }) {
+function targetOperation({ action, execution, cwd, fsTarget, recursive = false }: {
+  action: string
+  execution: Execution
+  cwd: string | undefined
+  fsTarget: string
+  recursive?: boolean
+}): Record<string, unknown> {
   return {
     action,
     context: { domain: 'fs', ...cwd !== undefined ? { cwd } : {} },
@@ -268,7 +336,7 @@ function targetOperation({ action, execution, cwd, fsTarget, recursive = false }
 }
 
 /** The single explicit file target of a structured tool, honoring both spellings. */
-function targetOf(args) {
+function targetOf(args: Record<string, unknown> | undefined): string | undefined {
   if (!args || typeof args !== 'object') return undefined
   const target = args.file_path ?? args.path
   return typeof target === 'string' && target.length > 0 ? target : undefined
@@ -280,14 +348,20 @@ function targetOf(args) {
  * qualifies: it is the one spelling that always names a real secret transport.
  * Variable references, placeholders, and query attributes are not judged here.
  */
-export function hasInlineHttpCredential(url) {
+export function hasInlineHttpCredential(url: unknown): boolean {
   if (typeof url !== 'string' || url.length === 0) return false
   const match = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/([^/:@\\\s]+):([^@\\\s]+)@/.exec(url)
   return match !== null && match[1].length > 0 && match[2].length > 0
 }
 
 /** Synthesize the analysis shape shared with the analyzer members (structured faces). */
-function structuredAnalysis({ status, operations, candidates = [], gaps = [], inlineCredential }) {
+function structuredAnalysis({ status, operations, candidates = [], gaps = [], inlineCredential }: {
+  status: string
+  operations: Record<string, unknown>[]
+  candidates?: Record<string, unknown>[]
+  gaps?: Record<string, unknown>[]
+  inlineCredential?: boolean
+}): StructuredAnalysis {
   return {
     status,
     operations,
@@ -298,7 +372,7 @@ function structuredAnalysis({ status, operations, candidates = [], gaps = [], in
 }
 
 /** Non-string command text is a bounded fault, never a guess. */
-function invalidUnitFault(code) {
+function invalidUnitFault(code: string): { kind: 'fault'; code: string; reason: string } {
   return {
     kind: 'fault',
     code,
@@ -314,7 +388,7 @@ function invalidUnitFault(code) {
  * Update with Move to separates into the source removal and a destination
  * write; every Add/Update content change is a content write.
  */
-async function planApplyPatch(ctx, execution, patch, deps) {
+async function planApplyPatch(ctx: DshCtx, execution: Execution, patch: string, deps: PlanDeps): Promise<Plan> {
   const cwd = sessionCwd(ctx, execution)
   const parsePatch = typeof deps.parsePatch === 'function' ? deps.parsePatch : undefined
   if (parsePatch === undefined) {
@@ -325,7 +399,7 @@ async function planApplyPatch(ctx, execution, patch, deps) {
       gaps: [{ code: 'GUARD_PATCH_PARSE_FAILED' }],
     }) }
   }
-  let parsed
+  let parsed: unknown
   try {
     parsed = await parsePatch(patch)
   } catch {
@@ -339,8 +413,8 @@ async function planApplyPatch(ctx, execution, patch, deps) {
       gaps: [{ code: 'GUARD_PATCH_PARSE_FAILED' }],
     }) }
   }
-  const operations = []
-  for (const operation of parsed) {
+  const operations: Record<string, unknown>[] = []
+  for (const operation of parsed as Record<string, unknown>[]) {
     if (!operation || typeof operation.path !== 'string' || operation.path.length === 0) continue
     if (operation.kind === 'delete') {
       operations.push(targetOperation({
@@ -361,12 +435,12 @@ async function planApplyPatch(ctx, execution, patch, deps) {
 }
 
 /** Content action of one structured face: write faces mutate, everything else reads. */
-function contentActionOf(name) {
+function contentActionOf(name: string): string {
   return name === 'write' || name === 'edit' ? 'write-content' : 'read-content'
 }
 
-async function planStructuredTool(ctx, execution, args, deps) {
-  const name = execution.name
+async function planStructuredTool(ctx: DshCtx, execution: Execution, args: Record<string, unknown> | undefined, deps: PlanDeps): Promise<Plan> {
+  const name = execution.name as string
   if (name === 'apply_patch') {
     if (typeof args?.input !== 'string') return { kind: 'skip' }
     return planApplyPatch(ctx, execution, args.input, deps)
@@ -409,7 +483,7 @@ async function planStructuredTool(ctx, execution, args, deps) {
  * directory. DESIGN_NOTE: with no `path` and no authoritative session cwd the base is
  * unknown; the gate records no query instead of inventing a base directory.
  */
-function planGlob(ctx, execution, args) {
+function planGlob(ctx: DshCtx, execution: Execution, args: Record<string, unknown> | undefined): Plan {
   const cwd = sessionCwd(ctx, execution)
   const base = typeof args?.path === 'string' && args.path.length > 0
     ? args.path
@@ -434,10 +508,8 @@ function planGlob(ctx, execution, args) {
  * Classify one execution into the plan the gate runs. Async only because the
  * injected patch parser may be async (it is awaited); all context resolution
  * here is synchronous registry/service reads.
- *
- * @returns {Promise<{kind:'skip'}|{kind:'command',unit}|{kind:'structured',analysis}|{kind:'fault',code,reason}>}
  */
-export async function planExecution(ctx, execution, deps = {}) {
+export async function planExecution(ctx: DshCtx, execution: Execution, deps: PlanDeps = {}): Promise<Plan> {
   if (!execution || typeof execution.name !== 'string') return { kind: 'skip' }
   // Same classification gate as requiresAnalysis: reserved PTC transport and
   // shape-verified definitions only, so a name match on an arbitrary scoped
@@ -449,7 +521,7 @@ export async function planExecution(ctx, execution, deps = {}) {
   // Command execution face: shell tools, terminal text, and the PTC program.
   if (SHELL_TOOLS.has(name)) {
     if (typeof args?.command !== 'string') return invalidUnitFault('GUARD_INVALID_SHELL_INPUT')
-    let cwd
+    let cwd: string | undefined
     try {
       cwd = effectiveCwd(ctx, execution, args)
     } catch {
@@ -484,12 +556,13 @@ export async function planExecution(ctx, execution, deps = {}) {
   if (name === RUN_CODE) {
     if (typeof args?.code !== 'string') return invalidUnitFault('GUARD_INVALID_SHELL_INPUT')
     // Official contract: each program starts in the Session's current directory.
+    const ptc = ctx.get('ptcRuntime') as { language?: unknown } | null | undefined
     return { kind: 'command', unit: inlineUnit({
       text: args.code,
       domain: 'host',
       cwd: sessionCwd(ctx, execution),
       platform: process.platform,
-      language: ctx.get('ptcRuntime')?.language,
+      language: typeof ptc?.language === 'string' ? ptc.language : undefined,
       execution,
     }) }
   }

@@ -1,4 +1,4 @@
-// index.js — evidence adapter entry: collectEvidence(analysis, options).
+// index.ts — evidence adapter entry: collectEvidence(analysis, options).
 //
 // Role (docs/technical-details/架构重构设计「证据适配器」): turn the unified analysis
 // result (status / operations / candidates / gaps) into the observation evidence a single
@@ -45,6 +45,18 @@ import {
   gitCommonDir,
 } from './identity.js'
 import { COUNT_THRESHOLD, createInventoryState, finalizeInventory, grantDirectoryExemptions, noteUnknown, observeOperation } from './inventory.js'
+import type {
+  DisposableAdapter,
+  EvidenceContext,
+  EvidenceGitRun,
+  EvidenceIssue,
+  EvidenceLimits,
+  EvidenceOperation,
+  FsProvider,
+  InventoryState,
+  MountBoundary,
+} from './types.js'
+import type { WindowsInventory } from '../windows-devices.js'
 
 const DEFAULT_LIMITS = Object.freeze({
   deadlineMs: 5_000,   // whole-collection deadline (shared with every probe and walk)
@@ -56,37 +68,74 @@ const DEFAULT_LIMITS = Object.freeze({
 
 const DESTRUCTIVE = new Set(['delete', 'move-source', 'git-clean', 'git-restore', 'git-worktree-remove'])
 
+/** The unified analysis result shape the evidence layer consumes. */
+interface AnalysisLike {
+  status: 'complete' | 'partial' | 'fault'
+  operations: EvidenceOperation[]
+  candidates: unknown[]
+  gaps: unknown[]
+  inlineCredential?: boolean
+  credentialTextMention?: boolean
+}
+
+/** Options accepted by collectEvidence (all optional; seams exist for tests). */
+interface CollectOptions {
+  policy?: unknown
+  signal?: AbortSignal
+  workspaceRoot?: string
+  limits?: Partial<EvidenceLimits>
+  fsProvider?: FsProvider
+  platform?: string
+  isProtectedPath?: (value: string, policy: unknown, platform: string) => boolean
+  gitRun?: EvidenceGitRun
+  _windowsInventory?: WindowsInventory
+  _evidence?: DisposableAdapter | null
+  _mount?: MountBoundary
+}
+
+/** Fully resolved arguments handed to the inner collect() (seams already defaulted). */
+interface CollectArgs extends CollectOptions {
+  analysis: AnalysisLike
+  limits: EvidenceLimits
+  platform: string
+  deadlineAt: number
+  policy: unknown
+  signal: AbortSignal
+}
+
+/** A disaster identity (ruleid + observed path + action). */
+interface Identity { ruleId: string; path: string; action: string }
+/** A protected-path hit. */
+interface ProtectedHit { path: string; action: string }
+/** One known-scope description for overlap checks. */
+interface ScopeLike { unknown: boolean; paths: string[]; roots: string[] }
+/** A git risk accumulation record. */
+interface GitRiskState { paths: string[]; reason: string }
+
+function errorField(error: unknown, key: 'code' | 'message'): unknown {
+  return (error as Record<string, unknown> | null | undefined)?.[key]
+}
+
 /**
  * Collect target evidence for one analyzed call.
  *
- * @param {object} analysis unified analysis result { status, operations, candidates, gaps }
- * @param {object} [options]
- * @param {object} [options.policy] evaluated policy handed to the injected protected matcher
- * @param {AbortSignal} [options.signal] caller cancellation
- * @param {string} [options.workspaceRoot] trusted workspace boundary for rebuildable evidence
- * @param {object} [options.limits] bounded overrides of the default resource envelope
- * @param {object} [options.fsProvider] `{ stat(target) }` for `domain: 'fs'` operations
- * @param {string} [options.platform] host platform (defaults to process.platform)
- * @param {Function} [options.isProtectedPath] `(path, policy, platform) => boolean` injection
- * @param {Function} [options.gitRun] test seam: `(argv, { timeout }) => { stdout }` git probes
- * @param {object} [options._windowsInventory] test seam: pre-observed Windows disk inventory
- * @param {object} [options._evidence] test seam: replaces the rebuildable-evidence adapter
- * @param {object} [options._mount] test seam: replaces the mount-boundary checker
- * @returns {Promise<object>} Evidence per 架构重构设计「取证结果形状」
+ * @param analysis unified analysis result { status, operations, candidates, gaps }
+ * @param options injected policy, signal, workspace boundary, limits and test seams
+ * @returns Evidence per 架构重构设计「取证结果形状」
  * @throws {TypeError|RangeError} malformed analysis or limits
  */
-export async function collectEvidence(analysis, {
+export async function collectEvidence(analysis: unknown, {
   policy = null, signal, workspaceRoot, limits: limitOverrides,
   fsProvider, platform = process.platform, isProtectedPath, gitRun,
   _windowsInventory, _evidence, _mount,
-} = {}) {
+}: CollectOptions = {}): Promise<Record<string, unknown>> {
   if (!analysis || typeof analysis !== 'object' || Array.isArray(analysis)) throw new TypeError('guardrails: analysis result object is required')
-  const { status, operations, candidates, gaps } = analysis
+  const { status, operations, candidates, gaps } = analysis as AnalysisLike
   if (!['complete', 'partial', 'fault'].includes(status)) throw new TypeError('guardrails: analysis status must be complete, partial or fault')
   for (const member of [operations, candidates, gaps]) {
     if (!Array.isArray(member)) throw new TypeError('guardrails: analysis operations, candidates and gaps must be arrays')
   }
-  const limits = { ...DEFAULT_LIMITS, ...limitOverrides }
+  const limits = { ...DEFAULT_LIMITS, ...limitOverrides } as EvidenceLimits
   for (const key of Object.keys(DEFAULT_LIMITS)) {
     if (!Number.isSafeInteger(limits[key]) || limits[key] <= 0) throw new RangeError(`guardrails: invalid evidence limit ${key}`)
   }
@@ -95,8 +144,8 @@ export async function collectEvidence(analysis, {
   // observeTargets — the whole collection settles within the budget via a rejected race.
   const controller = new AbortController()
   const merged = AbortSignal.any([controller.signal, ...(signal ? [signal] : [])])
-  let settle
-  const interrupted = new Promise((_, reject) => {
+  let settle!: () => void
+  const interrupted = new Promise<never>((_, reject) => {
     settle = () => reject(merged.reason ?? new Error('guardrails: evidence collection cancelled'))
     if (merged.aborted) settle()
     else merged.addEventListener('abort', settle, { once: true })
@@ -114,7 +163,7 @@ export async function collectEvidence(analysis, {
     merged.throwIfAborted()
     return await Promise.race([
       collect({
-        analysis, policy, signal: merged, workspaceRoot, limits, fsProvider, platform,
+        analysis: analysis as AnalysisLike, policy, signal: merged, workspaceRoot, limits, fsProvider, platform,
         isProtectedPath, gitRun, _windowsInventory, _evidence, _mount, deadlineAt,
       }),
       interrupted,
@@ -128,42 +177,42 @@ export async function collectEvidence(analysis, {
 async function collect({
   analysis, policy, signal, workspaceRoot, limits, fsProvider, platform,
   isProtectedPath, gitRun, _windowsInventory, _evidence, _mount, deadlineAt,
-}) {
+}: CollectArgs): Promise<Record<string, unknown>> {
   const windows = platform === 'win32'
-  const identities = []
-  const issues = []
-  const protectedHits = []
-  const protectedSeen = new Set()
-  const protectedPaths = new Set()
+  const identities: Identity[] = []
+  const issues: EvidenceIssue[] = []
+  const protectedHits: ProtectedHit[] = []
+  const protectedSeen = new Set<string>()
+  const protectedPaths = new Set<string>()
   const state = createInventoryState()
-  let gitRisk = null
+  let gitRisk: GitRiskState | null = null
   let matcherMissingNoted = false
   let scanned = 0
-  let systemTreesPromise = null
-  const commonDirs = new Map()
+  let systemTreesPromise: Promise<string[]> | null = null
+  const commonDirs = new Map<string, string | null>()
 
-  const noteIssue = (issue) => {
+  const noteIssue = (issue: EvidenceIssue): void => {
     if (issues.length < limits.maxOperations) issues.push(issue)
   }
 
   /** Deduped protected-path matching through the INJECTED matcher only. */
-  const noteProtected = (value, action) => {
-    if (typeof value !== 'string' || value === '') return
+  const noteProtected = (value: unknown, action: string): boolean | undefined => {
+    if (typeof value !== 'string' || value === '') return undefined
     if (typeof isProtectedPath !== 'function') {
       if (!matcherMissingNoted) {
         matcherMissingNoted = true
         noteIssue({ kind: 'protected-matcher-missing', reason: 'isProtectedPath was not injected; protected matching skipped' })
       }
-      return
+      return undefined
     }
     let hit = false
     try {
       hit = isProtectedPath(value, policy, platform) === true
     } catch (error) {
-      noteIssue({ kind: 'protected-matcher-failed', reason: error?.message ?? String(error), path: value })
-      return
+      noteIssue({ kind: 'protected-matcher-failed', reason: String(errorField(error, 'message') ?? String(error)), path: value })
+      return undefined
     }
-    if (!hit) return
+    if (!hit) return undefined
     protectedPaths.add(value)
     const key = `${action}\u0000${value}`
     if (!protectedSeen.has(key)) {
@@ -175,38 +224,38 @@ async function collect({
 
   // One shared observation counter across the walk, identity probes and evidence checks:
   // combined work cannot exceed maxEntries through any helper.
-  const consume = () => {
+  const consume = (): boolean => {
     if (Date.now() > deadlineAt) return false
     scanned += 1
     return scanned <= limits.maxEntries
   }
 
   /** Shared, lazily computed host system-tree observation (one walk per call). */
-  const getSystemTrees = () => {
+  const getSystemTrees = (): Promise<string[]> => {
     systemTreesPromise ??= observeSystemTrees({ signal, consume, deadlineAt })
     return systemTreesPromise
   }
 
   /** Shared, cached git common-dir probe (one bounded probe per distinct directory). */
-  const commonDirFor = async (dir) => {
+  const commonDirFor = async (dir: unknown): Promise<string | null> => {
     const key = path.normalize(String(dir))
-    if (commonDirs.has(key)) return commonDirs.get(key)
-    const value = await gitCommonDir({ cwd: dir, signal, deadlineAt, run: gitRun })
+    if (commonDirs.has(key)) return commonDirs.get(key) as string | null
+    const value = await gitCommonDir({ cwd: dir as string, signal, deadlineAt, run: gitRun })
     commonDirs.set(key, value)
     return value
   }
 
-  const noteGitRisk = (paths, reason) => {
+  const noteGitRisk = (paths: unknown[], reason: string): void => {
     if (!Array.isArray(paths) || paths.length === 0 || typeof reason !== 'string') return
     gitRisk = gitRisk
-      ? { paths: [...new Set([...gitRisk.paths, ...paths])], reason: `${gitRisk.reason}; ${reason}` }
-      : { paths: [...paths], reason }
+      ? { paths: [...new Set([...gitRisk.paths, ...(paths as string[])])], reason: `${gitRisk.reason}; ${reason}` }
+      : { paths: [...(paths as string[])], reason }
   }
 
   // The mount snapshot (Linux only; a no-op elsewhere) and the rebuildable-evidence
   // adapter are created once per call and share this call's budget and deadline.
   const boundaryAbs = typeof workspaceRoot === 'string' && path.isAbsolute(workspaceRoot) ? workspaceRoot : null
-  const ctx = {
+  const ctx: EvidenceContext = {
     platform,
     windows,
     workspaceRoot: boundaryAbs,
@@ -222,8 +271,8 @@ async function collect({
     windowsInventory: _windowsInventory,
     mount: _mount ?? createMountBoundary({ signal, deadlineAt, consume }),
     evidence: _evidence ?? (boundaryAbs ? createDisposableEvidence({ boundary: boundaryAbs, signal, deadlineAt, consume }) : null),
-    classify: classifyDisposable,
-    markers: new Set(PROJECT_MARKERS.map((name) => comparable(name, windows))),
+    classify: classifyDisposable as EvidenceContext['classify'],
+    markers: new Set(PROJECT_MARKERS.map((name: unknown) => comparable(name, windows))),
     rootCache: new Map(),
     commonDirFor,
     getSystemTrees,
@@ -246,16 +295,16 @@ async function collect({
   // the later inventory is marked unknown (deliberate, NOT an I/O failure) and each
   // affected operation records an issue (架构重构设计 stage 5: 记录受影响的操作和原因).
   const MUTATING = new Set(['write-content', 'truncate-content'])
-  const writeScopes = []
-  const knownScopeOf = (operation) => {
-    const target = operation.target ?? { kind: 'unknown' }
+  const writeScopes: ScopeLike[] = []
+  const knownScopeOf = (operation: EvidenceOperation): ScopeLike => {
+    const target = (operation.target ?? { kind: 'unknown' }) as Record<string, unknown>
     // An fs-domain scope is opaque host-side: whether it can overlap a later delete is
     // not provable here, so it fails closed like an unresolvable scope.
     if ((operation.context?.domain ?? 'unknown') === 'fs') return { unknown: true, paths: [], roots: [] }
     const cwd = absoluteCwd(operation.context?.cwd)
     if (target.kind === 'exact') {
       const paths = (Array.isArray(target.paths) ? target.paths : [])
-        .map((value) => resolveLocal(value, cwd)).filter(Boolean)
+        .map((value) => resolveLocal(value, cwd)).filter((value): value is string => Boolean(value))
       return paths.length ? { unknown: false, paths, roots: [] } : { unknown: true, paths: [], roots: [] }
     }
     if (target.kind === 'pattern' && typeof target.base === 'string') {
@@ -268,10 +317,10 @@ async function collect({
     }
     return { unknown: true, paths: [], roots: [] }
   }
-  const scopesOverlap = (write, del) => {
+  const scopesOverlap = (write: ScopeLike, del: ScopeLike): boolean => {
     if (write.unknown || del.unknown) return true
     // Folding case only on Windows: an alias must INvalidate (the safe direction).
-    const hit = (a, b) => withinExact(a, b, ctx.windows) || withinExact(b, a, ctx.windows)
+    const hit = (a: string, b: string): boolean => withinExact(a, b, ctx.windows) || withinExact(b, a, ctx.windows)
     const targets = [...del.paths, ...del.roots]
     const sources = [...write.paths, ...write.roots]
     return targets.some((t) => sources.some((s) => hit(s, t)))
@@ -293,7 +342,7 @@ async function collect({
         noteIssue({
           kind: 'invalidated-inventory',
           reason: 'a preceding write in the same call can change this target set before it executes',
-          path: firstExactPath(operation.target ?? {}) ?? undefined,
+          path: firstExactPath((operation.target ?? {}) as Record<string, unknown>) ?? undefined,
         })
         noteUnknown(state, 'preceding-mutation')
       }
@@ -303,7 +352,7 @@ async function collect({
       // Cancellation propagates (the deadline race rejects too); anything else is a stage
       // issue for THIS operation, never a silent drop of the collected evidence.
       if (signal.aborted) throw error
-      noteIssue({ kind: 'inventory-failed', reason: error?.code ?? error?.message ?? String(error) })
+      noteIssue({ kind: 'inventory-failed', reason: String(errorField(error, 'code') ?? errorField(error, 'message') ?? String(error)) })
       state.failed = true
     }
     if (MUTATING.has(operation.action) && operation.preview !== true) writeScopes.push(knownScopeOf(operation))
@@ -317,7 +366,7 @@ async function collect({
   // qualifying directories are reported once and cover their per-file records.
   grantDirectoryExemptions(state, ctx)
 
-  const result = {
+  const result: Record<string, unknown> = {
     analysisStatus: analysis.status,
     operations: analysis.operations,
     candidates: analysis.candidates,
@@ -352,10 +401,10 @@ async function collect({
  * - system-tree and git-metadata identities apply to destructive non-preview operations
  *   on ordinary paths only, by realpath equality against proven host observations.
  */
-async function collectIdentities(operation, state, ctx, identities) {
+async function collectIdentities(operation: EvidenceOperation, state: InventoryState, ctx: EvidenceContext, identities: Identity[]): Promise<void> {
   const { action } = operation
-  const target = operation.target ?? { kind: 'unknown' }
-  const details = operation.details ?? {}
+  const target = (operation.target ?? { kind: 'unknown' }) as Record<string, unknown>
+  const details = (operation.details ?? {}) as Record<string, unknown>
   const domain = operation.context?.domain ?? 'unknown'
   const hostProbes = domain === 'host' && (operation.context?.platform ?? ctx.platform) === ctx.platform
 
@@ -377,11 +426,11 @@ async function collectIdentities(operation, state, ctx, identities) {
   if (!mayMutate) return
   const selector = selectorFromDeviceMutation(details.deviceMutation)
   if (selector) {
-    const identity = await observeDeviceSelectorIdentity({ selector, windowsInventory: ctx.windowsInventory, signal: ctx.signal, deadlineAt: ctx.deadlineAt })
+    const identity = await observeDeviceSelectorIdentity({ selector, windowsInventory: ctx.windowsInventory as WindowsInventory | undefined, signal: ctx.signal, deadlineAt: ctx.deadlineAt })
     if (identity) identities.push({ ruleId: RULES.device, path: JSON.stringify(selector), action })
     else ctx.noteIssue({ kind: 'device-identity-unproven', reason: 'device selector could not be proven physical' })
   }
-  const devicePaths = new Set()
+  const devicePaths = new Set<string>()
   for (const declaredPath of deviceMutationPaths(details.deviceMutation)) {
     if (isDeviceNamespacePath(declaredPath, ctx.platform)) devicePaths.add(declaredPath)
   }
@@ -389,12 +438,12 @@ async function collectIdentities(operation, state, ctx, identities) {
     if (isDeviceNamespacePath(absolute, ctx.platform)) devicePaths.add(absolute)
   }
   for (const absolute of devicePaths) {
-    let identity = null
+    let identity: string | null = null
     if (ctx.windows) {
-      identity = await observeDeviceIdentity({ target: absolute, windowsInventory: ctx.windowsInventory, signal: ctx.signal, deadlineAt: ctx.deadlineAt })
+      identity = await observeDeviceIdentity({ target: absolute, windowsInventory: ctx.windowsInventory as WindowsInventory | undefined, signal: ctx.signal, deadlineAt: ctx.deadlineAt })
     } else if (ctx.platform === 'linux') {
       const metadata = await metadataProbe(absolute, { signal: ctx.signal })
-      if ((metadata.state === 'known' && !metadata.stat.isBlockDevice()) || metadata.code === 'ENOENT' || metadata.code === 'ENOTDIR') continue
+      if ((metadata.state === 'known' && !metadata.stat.isBlockDevice()) || (metadata.state === 'unknown' && (metadata.code === 'ENOENT' || metadata.code === 'ENOTDIR'))) continue
       identity = await observeLinuxBlockIdentity({ target: absolute, systemTrees: await ctx.getSystemTrees(), signal: ctx.signal, consume: ctx.consume, deadlineAt: ctx.deadlineAt })
     }
     if (identity) identities.push({ ruleId: RULES.device, path: absolute, action })
@@ -402,7 +451,7 @@ async function collectIdentities(operation, state, ctx, identities) {
   }
 
   // 3) Ordinary paths: host system tree identities only, destructive operations only.
-  if (!DESTRUCTIVE.has(action) || operation.preview === true) return
+  if (!DESTRUCTIVE.has(action)) return
   for (const absolute of identityPaths(target, operation.context?.cwd)) {
     if (isDeviceNamespacePath(absolute, ctx.platform)) continue // handled above
     const real = await knownRealPath(state, absolute, ctx)
@@ -421,36 +470,37 @@ async function collectIdentities(operation, state, ctx, identities) {
 }
 
 /** Selector-shaped deviceMutation ({diskNumber}|{driveLetter}); strings are paths instead. */
-function selectorFromDeviceMutation(declared) {
+function selectorFromDeviceMutation(declared: unknown): Record<string, unknown> | null {
   if (!declared || typeof declared !== 'object' || Array.isArray(declared)) return null
-  const selector = {}
-  if (Number.isSafeInteger(declared.diskNumber)) selector.diskNumber = declared.diskNumber
-  if (typeof declared.driveLetter === 'string') selector.driveLetter = declared.driveLetter
+  const source = declared as Record<string, unknown>
+  const selector: Record<string, unknown> = {}
+  if (Number.isSafeInteger(source.diskNumber)) selector.diskNumber = source.diskNumber
+  if (typeof source.driveLetter === 'string') selector.driveLetter = source.driveLetter
   return Object.keys(selector).length > 0 ? selector : null
 }
 
 /** Path-shaped deviceMutation: a string path, or an object carrying a `path` member. */
-function deviceMutationPaths(declared) {
+function deviceMutationPaths(declared: unknown): string[] {
   if (typeof declared === 'string' && declared !== '') return [declared]
-  if (declared && typeof declared === 'object' && !Array.isArray(declared) && typeof declared.path === 'string' && declared.path !== '') {
-    return [declared.path]
+  if (declared && typeof declared === 'object' && !Array.isArray(declared) && typeof (declared as Record<string, unknown>).path === 'string' && (declared as Record<string, unknown>).path !== '') {
+    return [(declared as Record<string, unknown>).path as string]
   }
   return []
 }
 
-async function gitHistoryIdentityPath(operation, ctx) {
+async function gitHistoryIdentityPath(operation: EvidenceOperation, ctx: EvidenceContext): Promise<string> {
   const cwd = absoluteCwd(operation.context?.cwd)
   const common = cwd ? await ctx.commonDirFor(cwd) : null
   return common ?? cwd ?? ''
 }
 
 /** Top-level identity paths: exact target paths and subtree roots, resolved against cwd. */
-function identityPaths(target, cwd) {
-  const resolve = (value) => {
+function identityPaths(target: Record<string, unknown>, cwd: unknown): string[] {
+  const resolve = (value: unknown): string | null => {
     if (typeof value !== 'string' || value === '' || value.includes('\u0000') || hasDotDot(value)) return null
-    return path.isAbsolute(value) ? path.normalize(value) : cwd ? path.resolve(cwd, value) : null
+    return path.isAbsolute(value) ? path.normalize(value) : cwd ? path.resolve(cwd as string, value) : null
   }
-  if (target.kind === 'exact') return (Array.isArray(target.paths) ? target.paths : []).map(resolve).filter(Boolean)
+  if (target.kind === 'exact') return (Array.isArray(target.paths) ? target.paths : []).map(resolve).filter((value): value is string => Boolean(value))
   if (target.kind === 'subtree') {
     const root = resolve(target.root)
     return root ? [root] : []
@@ -458,8 +508,8 @@ function identityPaths(target, cwd) {
   return []
 }
 
-function firstExactPath(target) {
-  if (target.kind === 'exact') return (Array.isArray(target.paths) ? target.paths : []).find((value) => typeof value === 'string' && value !== '') ?? null
+function firstExactPath(target: Record<string, unknown>): string | null {
+  if (target.kind === 'exact') return (Array.isArray(target.paths) ? target.paths : []).find((value) => typeof value === 'string' && value !== '') as string | undefined ?? null
   if (target.kind === 'subtree' && typeof target.root === 'string') return target.root
   return null
 }
@@ -469,9 +519,9 @@ function firstExactPath(target) {
  * entry is cached as null: removing a link never destroys the tree behind it, so no
  * identity may be resolved THROUGH it.
  */
-async function knownRealPath(state, absolute, ctx) {
+async function knownRealPath(state: InventoryState, absolute: string, ctx: EvidenceContext): Promise<string | null> {
   const key = path.normalize(absolute)
-  if (state.realPaths.has(key)) return state.realPaths.get(key)
+  if (state.realPaths.has(key)) return state.realPaths.get(key) as string | null
   try {
     const info = await fs.lstat(absolute)
     if (info.isSymbolicLink()) {
@@ -479,7 +529,8 @@ async function knownRealPath(state, absolute, ctx) {
       return null
     }
   } catch (error) {
-    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
+    const code = errorField(error, 'code')
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
       state.realPaths.set(key, null)
       return null
     }

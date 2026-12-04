@@ -20,7 +20,6 @@ export default tseslint.config(
       'docs/**',
       'test/**',
       'verify/**',
-      'index.js',
       // Legacy JavaScript, adopted in later stages.
       'src/**/*.js',
       'src/**/*.mjs',
@@ -28,7 +27,7 @@ export default tseslint.config(
     ],
   },
   {
-    files: ['spike/**/*.ts', 'src/**/*.ts'],
+    files: ['index.ts', 'spike/**/*.ts', 'src/**/*.ts'],
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     languageOptions: {
       ecmaVersion: 2023,

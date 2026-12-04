@@ -25,7 +25,27 @@
 //   functions containing registered sinks are reported as a gap
 
 import { createRequire } from 'node:module';
-import { isRuntimeSpawn, CONDITION } from './common.js';
+import { isRuntimeSpawn, CONDITION, type ProviderOutcome, type ProgramLimits } from './common.js';
+import type * as TS from 'typescript';
+
+/** The lazily-loaded TypeScript compiler module type. */
+type TypeScriptModule = typeof import('typescript');
+
+/** A local function binding node (declaration or expression). */
+type FunctionLikeNode = TS.FunctionDeclaration | TS.FunctionExpression | TS.ArrowFunction;
+
+/** One scope binding produced by the binder. */
+type Binding =
+  | { k: 'module'; module: string }
+  | { k: 'member'; module: string; member: string }
+  | { k: 'path'; value: string }
+  | { k: 'value'; value: string }
+  | { k: 'enum'; base: string | null }
+  | { k: 'func'; node: FunctionLikeNode; name: string }
+  | { k: 'unknown' };
+
+/** One emitted fact/gap record (shape defined in common.ts). */
+type Fact = Record<string, unknown>;
 
 const FS_MODULES = new Set(['fs', 'node:fs']);
 const FS_PROMISES_MODULES = new Set(['fs/promises', 'node:fs/promises']);
@@ -60,13 +80,17 @@ const SINK_MODULES = new Set([...FS_MODULES, ...FS_PROMISES_MODULES, ...FSX_MODU
 const MODELED_MODULES = new Set([...SINK_MODULES, ...PATH_MODULES]);
 
 class Unk extends Error {
-  constructor(reason, base = null) { super(reason); this.base = base; }
+  base: string | null;
+  constructor(reason: string, base: string | null = null) { super(reason); this.base = base; }
 }
 
 class Scope {
-  constructor(parent = null) { this.vars = new Map(); this.parent = parent; }
-  get(name) {
-    let scope = this;
+  vars: Map<string, Binding>;
+  parent: Scope | null;
+  constructor(parent: Scope | null = null) { this.vars = new Map(); this.parent = parent; }
+  get(name: string): Binding | null {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias -- walk the parent chain from this scope
+    let scope: Scope | null = this;
     while (scope) {
       const binding = scope.vars.get(name);
       if (binding !== undefined) return binding;
@@ -77,7 +101,26 @@ class Scope {
 }
 
 class Analyzer {
-  constructor(ts, sourceFile, cwd, platform, maxSteps, maxFacts, { signal, deadline } = {}) {
+  ts: TypeScriptModule;
+  sf: TS.SourceFile;
+  cwd: string | null;
+  sep: string;
+  maxSteps: number;
+  maxFacts: number;
+  signal: AbortSignal | undefined;
+  deadline: number | undefined;
+  steps: number;
+  facts: Fact[];
+  gaps: Fact[];
+  opaqueCalls: Set<string>;
+  functions: Map<string, FunctionLikeNode>;
+  classes: Map<string, TS.ClassDeclaration>;
+  callSites: Map<string, TS.CallExpression[]>;
+  referenced: Set<string>;
+  activeStack: string[];
+  inlined: Set<string>;
+
+  constructor(ts: TypeScriptModule, sourceFile: TS.SourceFile, cwd: string | null, platform: string | null, maxSteps: number, maxFacts: number, { signal, deadline }: { signal?: AbortSignal; deadline?: number } = {}) {
     this.ts = ts;
     this.sf = sourceFile;
     this.cwd = cwd;
@@ -98,23 +141,23 @@ class Analyzer {
     this.inlined = new Set();     // functions already inlined from a reachable call site
   }
 
-  line(node) { return this.sf.getLineAndCharacterOfPosition(node.getStart(this.sf)).line + 1; }
+  line(node: TS.Node): number { return this.sf.getLineAndCharacterOfPosition(node.getStart(this.sf)).line + 1; }
   // The walker debits steps and checks cancellation/deadline between
   // traversals; a timeout or cancel aborts as a signal, never as a result.
-  tick() {
+  tick(): void {
     if (this.signal?.aborted) throw 'cancelled';
     if (this.deadline !== undefined && Date.now() > this.deadline) throw 'timeout';
     if (++this.steps > this.maxSteps) throw 'steps';
   }
-  add(fact) { if (this.facts.length >= this.maxFacts) throw 'facts'; this.facts.push(fact); }
-  gap(kind, detail, node, fn) {
+  add(fact: Fact): void { if (this.facts.length >= this.maxFacts) throw 'facts'; this.facts.push(fact); }
+  gap(kind: string, detail?: unknown, node?: TS.Node | null, fn?: string | null): void {
     this.gaps.push({ t: 'gap', kind, ...(detail ? { detail } : {}), ...(node ? { line: this.line(node) } : {}), ...(fn ? { function: fn } : {}) });
   }
-  cond(depth) { return depth > 0 ? CONDITION.POSSIBLE : CONDITION.CERTAIN; }
+  cond(depth: number): string { return depth > 0 ? CONDITION.POSSIBLE : CONDITION.CERTAIN; }
 
   // ---------------- name resolution ----------------
 
-  dotted(node, scope) {
+  dotted(node: TS.Node, scope: Scope): string | null {
     this.tick();
     const ts = this.ts;
     if (ts.isIdentifier(node)) {
@@ -148,7 +191,7 @@ class Analyzer {
 
   // ---------------- bounded target evaluation ----------------
 
-  evalString(node, scope) {
+  evalString(node: TS.Node, scope: Scope): string {
     this.tick();
     const ts = this.ts;
     if (ts.isStringLiteral(node)) return node.text;
@@ -182,7 +225,7 @@ class Analyzer {
     throw new Unk(`expression ${this.ts.SyntaxKind[node.kind]} not evaluated`);
   }
 
-  evalPathMember(value, name) {
+  evalPathMember(value: string, name: string): string {
     const work = value.replace(/[\\/]+$/, '');
     const cut = Math.max(work.lastIndexOf('/'), work.lastIndexOf('\\'));
     if (name === 'parent') return cut > 0 ? work.slice(0, cut) : (cut === 0 ? work.slice(0, 1) : '.');
@@ -195,7 +238,7 @@ class Analyzer {
     throw new Unk(`path member '${name}' not evaluated`);
   }
 
-  evalCallString(node, scope) {
+  evalCallString(node: TS.CallExpression, scope: Scope): string {
     this.tick();
     const dotted = this.dotted(node.expression, scope);
     const args = node.arguments;
@@ -230,11 +273,11 @@ class Analyzer {
 
   // ---------------- bindings ----------------
 
-  bindModule(name, module, scope) {
+  bindModule(name: string, module: string, scope: Scope): void {
     scope.vars.set(name, { k: 'module', module });
   }
 
-  bindImports(sf, scope) {
+  bindImports(sf: TS.SourceFile, scope: Scope): void {
     const ts = this.ts;
     for (const statement of sf.statements) {
       if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier)) {
@@ -256,7 +299,7 @@ class Analyzer {
     }
   }
 
-  bindDeclaration(statement, scope) {
+  bindDeclaration(statement: TS.Statement, scope: Scope): boolean {
     const ts = this.ts;
     if (!ts.isVariableStatement(statement)) return false;
     let bound = false;
@@ -280,7 +323,7 @@ class Analyzer {
     return bound;
   }
 
-  bindInitializer(name, initializer, scope) {
+  bindInitializer(name: string, initializer: TS.Expression, scope: Scope): boolean {
     const ts = this.ts;
     this.tick();
     // const fs = require('node:fs') / const { rm } = require('node:fs/promises')
@@ -332,11 +375,11 @@ class Analyzer {
 
   // ---------------- statement walk ----------------
 
-  walkStatements(statements, scope, depth, fn) {
+  walkStatements(statements: readonly TS.Statement[], scope: Scope, depth: number, fn: string | null): void {
     for (const statement of statements) this.walkStatement(statement, scope, depth, fn);
   }
 
-  walkStatement(statement, scope, depth, fn) {
+  walkStatement(statement: TS.Statement, scope: Scope, depth: number, fn: string | null): void {
     this.tick();
     const ts = this.ts;
     if (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) return; // reachability phase
@@ -402,11 +445,11 @@ class Analyzer {
     this.walkNode(statement, scope, depth, fn);
   }
 
-  bindEnumeration(statement, scope) {
+  bindEnumeration(statement: TS.Statement, scope: Scope): void {
     // for (const f of fs.readdirSync(dir)) -> enum binding with verified base
     const ts = this.ts;
     if (!ts.isForOfStatement(statement)) return;
-    let boundName = null;
+    let boundName: string | null = null;
     if (ts.isIdentifier(statement.initializer)) boundName = statement.initializer.text;
     else if (ts.isVariableDeclarationList(statement.initializer) && statement.initializer.declarations.length === 1 && ts.isIdentifier(statement.initializer.declarations[0].name)) boundName = statement.initializer.declarations[0].name.text;
     if (!boundName) return;
@@ -427,7 +470,7 @@ class Analyzer {
     }
   }
 
-  walkExpression(node, scope, depth, fn) {
+  walkExpression(node: TS.Node, scope: Scope, depth: number, fn: string | null): void {
     this.tick();
     const ts = this.ts;
     if (ts.isCallExpression(node)) {
@@ -445,16 +488,16 @@ class Analyzer {
       return;
     }
     // Depth-first over children, excluding the dotted resolution noise.
-    ts.forEachChild(node, child => {
+    ts.forEachChild(node, (child: TS.Node) => {
       if (ts.isCallExpression(child) || ts.isNewExpression(child)) this.walkExpression(child, scope, depth, fn);
       else if (ts.isStatement(child)) this.walkStatement(child, scope, depth, fn);
       else this.walkExpression(child, scope, depth, fn);
     });
   }
 
-  walkNode(node, scope, depth, fn) {
+  walkNode(node: TS.Node, scope: Scope, depth: number, fn: string | null): void {
     const ts = this.ts;
-    ts.forEachChild(node, child => {
+    ts.forEachChild(node, (child: TS.Node) => {
       if (ts.isStatement(child)) this.walkStatement(child, scope, depth, fn);
       else this.walkExpression(child, scope, depth, fn);
     });
@@ -462,7 +505,7 @@ class Analyzer {
 
   // ---------------- call dispatch ----------------
 
-  handleCall(node, scope, depth, fn) {
+  handleCall(node: TS.CallExpression, scope: Scope, depth: number, fn: string | null): void {
     this.tick();
     const ts = this.ts;
     const line = this.line(node);
@@ -492,7 +535,7 @@ class Analyzer {
       }
       const binding = scope.get(name);
       if (binding && binding.k === 'func') {
-        this.inlineFunction(binding, node, scope, depth, fn);
+        this.inlineFunction(binding, node, scope, depth);
         return;
       }
       if (!binding) this.opaqueCalls.add(name);
@@ -589,27 +632,28 @@ class Analyzer {
   }
 
   // Walks a callee chain down to a root require(...) call, if any.
-  rootRequireCall(node) {
+  rootRequireCall(node: TS.Node): TS.CallExpression | null {
     const ts = this.ts;
-    let current = node;
+    let current: TS.Node = node;
     while (ts.isPropertyAccessExpression(current) || ts.isElementAccessExpression(current)) current = current.expression;
     if (ts.isCallExpression(current) && ts.isIdentifier(current.expression) && current.expression.text === 'require' && current.arguments.length === 1) return current;
     return null;
   }
 
-  handleValueMethod(node, scope, cond, line, fn) {
+  handleValueMethod(node: TS.CallExpression, scope: Scope, cond: string, line: number, fn: string | null): boolean {
     // Path binding method sinks: p.unlink(), p.rmdir(); also rimraf default-call shape
     // is handled through module bindings; only value receivers are covered here.
     const ts = this.ts;
-    const attr = node.expression.name.text;
+    const expression = node.expression as TS.PropertyAccessExpression;
+    const attr = expression.name.text;
     if (attr !== 'unlink' && attr !== 'rmdir') return false;
-    const binding = ts.isIdentifier(node.expression.expression) ? scope.get(node.expression.expression.text) : null;
+    const binding = ts.isIdentifier(expression.expression) ? scope.get(expression.expression.text) : null;
     if (!binding || (binding.k !== 'path' && binding.k !== 'value')) return false;
     this.add({ t: 'operation', action: 'delete', target: { kind: 'exact', paths: [binding.value] }, recursive: false, condition: cond, line, ...(fn ? { function: fn } : {}) });
     return true;
   }
 
-  resolveTarget(node, scope, fn) {
+  resolveTarget(node: TS.CallExpression, scope: Scope): { value?: string; candidateReason?: string; knownScope?: unknown } {
     // Returns {value} or {candidateReason, knownScope?}
     const args = node.arguments;
     if (args.length === 0) return { candidateReason: 'sink called without a positional target' };
@@ -617,7 +661,7 @@ class Analyzer {
       return { value: this.evalString(args[0], scope) };
     } catch (error) {
       if (!(error instanceof Unk)) throw error;
-      let receiver = null;
+      let receiver: string | null = null;
       if (this.ts.isIdentifier(args[0])) {
         const binding = scope.get(args[0].text);
         if (binding && binding.k === 'enum') receiver = binding.base;
@@ -626,7 +670,7 @@ class Analyzer {
     }
   }
 
-  reportContent(action, argument, scope, condition, line, fn) {
+  reportContent(action: string, argument: TS.Expression | undefined, scope: Scope, condition: string, line: number, fn: string | null): void {
     if (!argument) return;
     try {
       const value = this.evalString(argument, scope);
@@ -638,16 +682,16 @@ class Analyzer {
     }
   }
 
-  reportDelete(node, member, scope, cond, line, fn, { recursiveOption, alwaysRecursive = false, contentsOnly = false }) {
-    let recursive = alwaysRecursive;
-    let details = contentsOnly ? 'directory contents are removed, the directory itself is kept' : null;
+  reportDelete(node: TS.CallExpression, member: string, scope: Scope, cond: string, line: number, fn: string | null, { recursiveOption, alwaysRecursive = false, contentsOnly = false }: { recursiveOption: boolean; alwaysRecursive?: boolean; contentsOnly?: boolean }): void {
+    let recursive: boolean | 'unknown' = alwaysRecursive;
+    let details: string | null = contentsOnly ? 'directory contents are removed, the directory itself is kept' : null;
     if (recursiveOption) {
       const options = node.arguments[1];
       if (options && this.ts.isObjectLiteralExpression(options)) {
         for (const property of options.properties) {
           if (this.ts.isSpreadAssignment(property) || this.ts.isComputedPropertyName(property.name)) {
             recursive = 'unknown';
-          } else if (property.name?.text === 'recursive') {
+          } else if ((property.name as TS.Identifier | undefined)?.text === 'recursive') {
             const kind = this.ts.isPropertyAssignment(property) ? property.initializer.kind : undefined;
             recursive = kind === this.ts.SyntaxKind.TrueKeyword ? true
               : kind === this.ts.SyntaxKind.FalseKeyword ? false : 'unknown';
@@ -658,7 +702,7 @@ class Analyzer {
         details = 'options object is not statically known';
       }
     }
-    const target = this.resolveTarget(node, scope, fn);
+    const target = this.resolveTarget(node, scope);
     if (target.value !== undefined) {
       this.add({ t: 'operation', action: 'delete', target: { kind: 'exact', paths: [target.value] }, recursive, condition: cond, line, ...(details ? { details } : {}), ...(fn ? { function: fn } : {}) });
     } else {
@@ -666,15 +710,15 @@ class Analyzer {
     }
   }
 
-  reportMove(node, scope, cond, line, fn) {
+  reportMove(node: TS.CallExpression, scope: Scope, cond: string, line: number, fn: string | null): void {
     const args = node.arguments;
     if (args.length < 2) {
       this.add({ t: 'candidate', kind: 'unverified-effect', reason: 'move without statically known source or destination', condition: cond, line, ...(fn ? { function: fn } : {}) });
       return;
     }
-    let source;
-    let destination;
-    const issues = [];
+    let source: string | undefined;
+    let destination: string | undefined;
+    const issues: string[] = [];
     try { source = this.evalString(args[0], scope); } catch (error) { if (!(error instanceof Unk)) throw error; issues.push(`source (${error.message})`); }
     try { destination = this.evalString(args[1], scope); } catch (error) { if (!(error instanceof Unk)) throw error; issues.push(`destination (${error.message})`); }
     if (issues.length > 0) {
@@ -684,7 +728,7 @@ class Analyzer {
     this.add({ t: 'operation', action: 'move-source', target: { kind: 'exact', paths: [source] }, recursive: false, condition: cond, line, ...(destination ? { details: `destination: ${destination}` } : {}), ...(fn ? { function: fn } : {}) });
   }
 
-  reportShellExec(node, scope, cond, line, fn) {
+  reportShellExec(node: TS.CallExpression, scope: Scope, cond: string, line: number, fn: string | null): void {
     const command = node.arguments[0];
     try {
       const text = this.evalString(command, scope);
@@ -695,7 +739,7 @@ class Analyzer {
     }
   }
 
-  reportSpawn(node, scope, cond, line, fn) {
+  reportSpawn(node: TS.CallExpression, scope: Scope, cond: string, line: number, fn: string | null): void {
     const args = node.arguments;
     if (args.length === 0) {
       this.add({ t: 'candidate', kind: 'dynamic-execution', reason: 'spawn without a static command', condition: cond, line, ...(fn ? { function: fn } : {}) });
@@ -710,13 +754,13 @@ class Analyzer {
         }
       }
     }
-    let executable;
+    let executable: string;
     try { executable = this.evalString(args[0], scope); } catch (error) {
       if (!(error instanceof Unk)) throw error;
       this.add({ t: 'candidate', kind: 'dynamic-execution', reason: `spawn command is not statically known (${error.message})`, condition: cond, line, ...(error.base ? { knownScope: [error.base] } : {}), ...(fn ? { function: fn } : {}) });
       return;
     }
-    let argv = [];
+    const argv: (string | null)[] = [];
     let allStatic = true;
     if (args[1] && this.ts.isArrayLiteralExpression(args[1])) {
       for (const element of args[1].elements) {
@@ -746,19 +790,19 @@ class Analyzer {
     }
   }
 
-  reportFork(node, scope, cond, line, fn) {
+  reportFork(node: TS.CallExpression, scope: Scope, cond: string, line: number, fn: string | null): void {
     const args = node.arguments;
     if (args.length === 0) {
       this.add({ t: 'candidate', kind: 'dynamic-execution', reason: 'fork without a static module path', condition: cond, line, ...(fn ? { function: fn } : {}) });
       return;
     }
-    let script;
+    let script: string;
     try { script = this.evalString(args[0], scope); } catch (error) {
       if (!(error instanceof Unk)) throw error;
       this.add({ t: 'candidate', kind: 'dynamic-execution', reason: `fork module path is not statically known (${error.message})`, condition: cond, line, ...(fn ? { function: fn } : {}) });
       return;
     }
-    const argv = [script];
+    const argv: (string | null)[] = [script];
     if (args[1] && this.ts.isArrayLiteralExpression(args[1])) {
       for (const element of args[1].elements) {
         try { argv.push(this.evalString(element, scope)); } catch { argv.push(null); }
@@ -769,7 +813,7 @@ class Analyzer {
 
   // ---------------- local function inlining ----------------
 
-  inlineFunction(binding, callNode, scope, depth, fn) {
+  inlineFunction(binding: { k: 'func'; node: FunctionLikeNode; name: string }, callNode: TS.CallExpression, scope: Scope, depth: number): void {
     this.tick();
     const ts = this.ts;
     const name = binding.name ?? '<anonymous>';
@@ -798,14 +842,14 @@ class Analyzer {
     this.activeStack.push(name);
     try {
       const body = binding.node.body;
-      if (ts.isBlock(body)) this.walkStatements(body.statements, local, depth, name);
-      else this.walkExpression(body, local, depth, name);
+      if (body && ts.isBlock(body)) this.walkStatements(body.statements, local, depth, name);
+      else if (body) this.walkExpression(body, local, depth, name);
     } finally {
       this.activeStack.pop();
     }
   }
 
-  analyzeDetached(node, name) {
+  analyzeDetached(node: { parameters?: TS.NodeArray<TS.ParameterDeclaration>; body?: TS.ConciseBody }, name: string): void {
     const ts = this.ts;
     const local = new Scope();
     const { names, rest } = getParameterNames(ts, node);
@@ -823,7 +867,7 @@ class Analyzer {
 
   // ---------------- reachability ----------------
 
-  collectSymbols(sf, scope) {
+  collectSymbols(sf: TS.SourceFile, scope: Scope): void {
     const ts = this.ts;
     for (const statement of sf.statements) {
       if (ts.isFunctionDeclaration(statement) && statement.name) {
@@ -845,21 +889,20 @@ class Analyzer {
     for (const node of sf.statements) collectCallsAndReferences(ts, node, this.callSites, this.referenced, null);
   }
 
-  hasRegisteredSink(node, scope) {
+  hasRegisteredSink(node: TS.Node, scope: Scope): boolean {
     let found = false;
-    const visit = (current) => {
+    const visit = (current: TS.Node): void => {
       this.tick();
       const ts = this.ts;
       if (ts.isCallExpression(current)) {
         const dotted = this.dotted(current.expression, scope);
         if (dotted) {
           const [module, ...members] = dotted.split('.');
-          const member = members[members.length - 1];
           const chain = members.filter(m => m !== 'promises' && m !== 'posix' && m !== 'win32');
-          if ((FS_MODULES.has(module) || FS_PROMISES_MODULES.has(module) || FSX_MODULES.has(module) || RIMRAF_MODULES.has(module) || CP_MODULES.has(module)) && chain.length === 1) return found = true;
+          if ((FS_MODULES.has(module) || FS_PROMISES_MODULES.has(module) || FSX_MODULES.has(module) || RIMRAF_MODULES.has(module) || CP_MODULES.has(module)) && chain.length === 1) { found = true; return; }
         }
         const name = ts.isIdentifier(current.expression) ? current.expression.text : null;
-        if (name === 'eval' || name === 'exec' || name === 'compile') return found = true;
+        if (name === 'eval' || name === 'exec' || name === 'compile') { found = true; return; }
       }
       if (found) return;
       ts.forEachChild(current, visit);
@@ -868,7 +911,7 @@ class Analyzer {
     return found;
   }
 
-  run(sf) {
+  run(sf: TS.SourceFile): void {
     const moduleScope = new Scope();
     this.bindImports(sf, moduleScope);
     this.collectSymbols(sf, moduleScope);
@@ -881,8 +924,9 @@ class Analyzer {
         for (const member of classNode.members) {
           const method = this.ts.isMethodDeclaration(member) ? member : null;
           if (!method || !method.body) continue;
-          if (this.referenced.has(name)) this.analyzeDetached({ body: method.body, parameters: method.parameters }, `${name}.${method.name?.text ?? '<computed>'}`);
-          else if (this.hasRegisteredSink(method, moduleScope)) this.gap('unreached-sink-function', `method of never-referenced class '${name}'`, method, method.name?.text);
+          const methodName = (method.name as TS.Identifier | undefined)?.text ?? '<computed>';
+          if (this.referenced.has(name)) this.analyzeDetached({ body: method.body, parameters: method.parameters }, `${name}.${methodName}`);
+          else if (this.hasRegisteredSink(method, moduleScope)) this.gap('unreached-sink-function', `method of never-referenced class '${name}'`, method, methodName);
         }
       }
     }
@@ -893,14 +937,14 @@ class Analyzer {
     }
   }
 
-  finish(truncated) {
+  finish(truncated: string | null): { facts: Fact[]; truncated: string | null } {
     for (const entry of this.gaps) this.facts.push(entry);
     if (this.opaqueCalls.size > 0) {
       const sample = [...this.opaqueCalls].sort().slice(0, 8);
       this.facts.push({ t: 'gap', kind: 'opaque-calls', detail: `unmodeled calls (possible under-report): ${sample.join(', ')}${this.opaqueCalls.size > 8 ? ' …' : ''}` });
     }
-    const seen = new Set();
-    const unique = [];
+    const seen = new Set<string>();
+    const unique: Fact[] = [];
     for (const fact of this.facts) {
       const key = JSON.stringify(fact);
       if (seen.has(key)) continue;
@@ -911,9 +955,9 @@ class Analyzer {
   }
 }
 
-function getParameterNames(ts, node) {
-  const names = [];
-  let rest = null;
+function getParameterNames(ts: TypeScriptModule, node: { parameters?: TS.NodeArray<TS.ParameterDeclaration> }): { names: (string | null)[]; rest: string | null } {
+  const names: (string | null)[] = [];
+  let rest: string | null = null;
   for (const parameter of node.parameters ?? []) {
     if (parameter.dotDotDotToken) {
       if (ts.isIdentifier(parameter.name)) rest = parameter.name.text;
@@ -924,30 +968,32 @@ function getParameterNames(ts, node) {
   return { names, rest };
 }
 
-function collectCallsAndReferences(ts, node, callSites, referenced, skip) {
-  const visit = (current) => {
+function collectCallsAndReferences(ts: TypeScriptModule, node: TS.Node, callSites: Map<string, TS.CallExpression[]>, referenced: Set<string>, skip: TS.Node | null): void {
+  const visit = (current: TS.Node): void => {
     if (ts.isCallExpression(current) || ts.isNewExpression(current)) {
       if (ts.isIdentifier(current.expression)) {
         const list = callSites.get(current.expression.text) ?? [];
-        list.push(current);
+        list.push(current as TS.CallExpression);
         callSites.set(current.expression.text, list);
         visitArguments(ts, current.arguments, callSites, referenced);
         return;
       }
     } else if (ts.isIdentifier(current) && !ts.isPropertyName(current) && current !== skip) {
-      const parentIsCallTarget = current.parent && (ts.isCallExpression(current.parent) || ts.isNewExpression(current.parent)) && current.parent.expression === current;
-      if (!parentIsCallTarget && !isBindingContext(ts, current)) referenced.add(current.text);
+      const identifier = current as TS.Identifier;
+      const parent = identifier.parent;
+      const parentIsCallTarget = parent && (ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression === identifier;
+      if (!parentIsCallTarget && !isBindingContext(ts, identifier)) referenced.add(identifier.text);
     }
     ts.forEachChild(current, visit);
   };
   visit(node);
 }
 
-function visitArguments(ts, args, callSites, referenced) {
+function visitArguments(ts: TypeScriptModule, args: readonly TS.Expression[] | undefined, callSites: Map<string, TS.CallExpression[]>, referenced: Set<string>): void {
   for (const arg of args ?? []) collectCallsAndReferences(ts, arg, callSites, referenced, null);
 }
 
-function isBindingContext(ts, identifier) {
+function isBindingContext(ts: TypeScriptModule, identifier: TS.Identifier): boolean {
   const parent = identifier.parent;
   if (!parent) return true;
   if (ts.isVariableDeclaration(parent) && parent.name === identifier) return true;
@@ -962,15 +1008,15 @@ function isBindingContext(ts, identifier) {
   return false;
 }
 
-export function createJsProvider(options = {}) {
-  let ts = options.typescript ?? null;
+export function createJsProvider(options: { typescript?: unknown } = {}) {
+  let ts: TypeScriptModule | null = (options.typescript as TypeScriptModule | null | undefined) ?? null;
   let disposed = false;
-  function loadTs() {
+  function loadTs(): TypeScriptModule {
     if (ts) return ts;
     try {
-      ts = createRequire(import.meta.url)('typescript');
-    } catch (error) {
-      const missing = new Error('typescript dependency is not installed');
+      ts = createRequire(import.meta.url)('typescript') as TypeScriptModule;
+    } catch {
+      const missing = new Error('typescript dependency is not installed') as Error & { unavailable?: boolean };
       missing.unavailable = true;
       throw missing;
     }
@@ -979,20 +1025,21 @@ export function createJsProvider(options = {}) {
 
   return {
     /** Parse one inline JS/TS unit into fact objects. Throws on provider failure. */
-    analyze(source, { language, cwd, platform, limits, signal }) {
+    analyze(source: string, { language, cwd, platform, limits, signal }: { language: string; cwd?: unknown; platform?: unknown; limits: ProgramLimits; signal?: AbortSignal }): ProviderOutcome & { parseDiagnostics: boolean; stepsUsed: number } {
       if (disposed) throw new Error('provider disposed');
       const compiler = loadTs();
       const scriptKind = language === 'typescript' ? compiler.ScriptKind.TS : compiler.ScriptKind.JS;
       const sourceFile = compiler.createSourceFile(language === 'typescript' ? 'unit.ts' : 'unit.js', source, compiler.ScriptTarget.Latest, /* setParentNodes */ true, scriptKind);
-      const analyzer = new Analyzer(compiler, sourceFile, cwd ?? null, platform ?? null, limits.maxSteps, 4096, { signal, deadline: limits.deadline });
-      let truncated = null;
+      const analyzer = new Analyzer(compiler, sourceFile, typeof cwd === 'string' ? cwd : null, typeof platform === 'string' ? platform : null, limits.maxSteps, 4096, { signal, deadline: limits.deadline });
+      let truncated: string | null = null;
       try {
         analyzer.run(sourceFile);
       } catch (signal2) {
         if (signal2 === 'steps' || signal2 === 'facts') truncated = signal2;
         else throw signal2; // 'cancelled' | 'timeout' | real error: never a result
       }
-      return { ...analyzer.finish(truncated), parseDiagnostics: sourceFile.parseDiagnostics.length > 0, stepsUsed: analyzer.steps };
+      const parseDiagnostics = (sourceFile as unknown as { parseDiagnostics?: unknown[] }).parseDiagnostics;
+      return { ...analyzer.finish(truncated), parseDiagnostics: Array.isArray(parseDiagnostics) && parseDiagnostics.length > 0, stepsUsed: analyzer.steps };
     },
     dispose() { disposed = true; ts = null; },
   };

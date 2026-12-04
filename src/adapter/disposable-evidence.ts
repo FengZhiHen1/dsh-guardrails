@@ -22,6 +22,7 @@ import path from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { EXCLUDED_DISPOSABLE_SEGMENTS } from '../core/disposable.js'
+import type { DisposableAdapter } from './evidence/types.js'
 
 const runFile = promisify(execFile)
 
@@ -36,23 +37,34 @@ const MAX_SOURCE_BYTES = 64 * 1024 // bounded config/source existence reads are 
 
 const isWindows = process.platform === 'win32'
 
+/** One Git eligibility observation for a project root. */
+interface GitEligibility { kind: 'non-git' | 'tracked-set' | 'unknown'; tracked?: Set<string>; reason?: string; top?: string }
+/** Result of the ancestor `.git` search. */
+type GitMeta = { kind: 'found'; path: string; dir: string } | { kind: 'absent' } | { kind: 'unknown'; reason: string }
+/** The boolean/string option derivation helper sentinel. */
+type OptionValue<T> = T | 'invalid' | undefined
+
+function errorField(error: unknown, key: 'code' | 'message'): unknown {
+  return (error as Record<string, unknown> | null | undefined)?.[key]
+}
+
 /** Case-fold only on Windows, matching NTFS semantics; POSIX stays exact. */
-function foldSeg(value) {
+function foldSeg(value: unknown): string {
   return isWindows ? String(value).toLowerCase() : String(value)
 }
 
 // Excluded archive/dependency words are matched case-insensitively on EVERY platform
 // (the pure core does the same), independent of the OS path-case semantics.
-const EXCLUDED_SET = new Set(EXCLUDED_DISPOSABLE_SEGMENTS.map((seg) => seg.toLowerCase()))
+const EXCLUDED_SET = new Set((EXCLUDED_DISPOSABLE_SEGMENTS as unknown[]).map((seg) => String(seg).toLowerCase()))
 
 /** Normalize to native absolute form for comparison. */
-function normalizeAbs(value) {
+function normalizeAbs(value: string): string {
   return path.resolve(value)
 }
 
 /** Key form used ONLY for Git-index eligibility on Windows: casefolded absolute path.
  * The count-side dedupe must remain case-sensitive; this is just the VCS comparison. */
-function trackedKey(value) {
+function trackedKey(value: string): string {
   const abs = path.resolve(value)
   return isWindows ? abs.toLowerCase() : abs
 }
@@ -67,8 +79,8 @@ function trackedKey(value) {
  * mismatch simply yields "not contained" => ordinary count. (Git-index comparison still
  * folds case on Windows because it only ever REVOKES eligibility.)
  */
-function isWithin(parent, child) {
-  const norm = (value) => {
+function isWithin(parent: string, child: string): boolean {
+  const norm = (value: string): string => {
     let p = String(value).replace(/\\/g, '/')
     // Collapse duplicate separators and trailing slash, keep a drive root prefix intact.
     p = p.replace(/\/{2,}/g, '/')
@@ -84,7 +96,7 @@ function isWithin(parent, child) {
 }
 
 /** Split a native path into non-empty segments. */
-function segmentsOf(value) {
+function segmentsOf(value: string): string[] {
   return String(value).split(/[\\/]/).filter(Boolean)
 }
 
@@ -95,7 +107,7 @@ function segmentsOf(value) {
  * `.../target/classes/com/vendor/Foo.class` is judged by its real output layout, not by
  * an unrelated boundary path. `excludedWordsInSegments` is the shared predicate.
  */
-function segmentsIncludeExcluded(relativePath) {
+function segmentsIncludeExcluded(relativePath: string): boolean {
   return segmentsOf(relativePath).some((seg) => EXCLUDED_SET.has(seg.toLowerCase()))
 }
 
@@ -106,7 +118,7 @@ function segmentsIncludeExcluded(relativePath) {
  * target/classes), which must NOT be forbidden. When no anchor applies, the whole
  * relative path is checked.
  */
-function leadingSegmentsForRule(ruleId, relativePath) {
+function leadingSegmentsForRule(ruleId: string, relativePath: string): string {
   const segs = segmentsOf(relativePath)
   const lower = segs.map((seg) => seg.toLowerCase())
   let anchor = -1
@@ -129,14 +141,18 @@ function leadingSegmentsForRule(ruleId, relativePath) {
   return leading.join('/')
 }
 
+function assertNotAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw signal.reason ?? new Error('guardrails: evidence check cancelled')
+}
+
 /**
  * Resolve a real path and assert it stays inside `root`, following no symlink out.
  * Returns the real path, or null when the path escapes / cannot be resolved.
  */
-async function realWithin(root, target, signal) {
+async function realWithin(root: string, target: string, signal: AbortSignal | undefined): Promise<string | null> {
   assertNotAborted(signal)
-  let realRoot
-  let realTarget
+  let realRoot: string
+  let realTarget: string
   try {
     realRoot = await fs.realpath(root)
     realTarget = await fs.realpath(target)
@@ -146,27 +162,32 @@ async function realWithin(root, target, signal) {
   return isWithin(realRoot, realTarget) ? realTarget : null
 }
 
-function assertNotAborted(signal) {
-  if (signal?.aborted) throw signal.reason ?? new Error('guardrails: evidence check cancelled')
-}
-
 /** lstat; returns null on ENOENT/ENOTDIR (absent), throws otherwise. */
-async function lstatOrNull(target) {
+async function lstatOrNull(target: string): Promise<Awaited<ReturnType<typeof fs.lstat>> | null> {
   try {
     return await fs.lstat(target)
   } catch (error) {
-    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null
+    const code = errorField(error, 'code')
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null
     throw error
   }
 }
 
 /** True only for an existing regular, non-symlink file. */
-async function isRegularFile(target) {
+async function isRegularFile(target: string): Promise<boolean> {
   const info = await lstatOrNull(target)
   return Boolean(info && info.isFile() && !info.isSymbolicLink())
 }
 
-export function createDisposableEvidence({ boundary, signal, deadlineAt, consume } = {}) {
+/** Options accepted by the evidence factory (seams for the evidence orchestrator). */
+interface EvidenceOptions {
+  boundary?: unknown
+  signal?: AbortSignal
+  deadlineAt?: number
+  consume?: () => boolean
+}
+
+export function createDisposableEvidence({ boundary, signal, deadlineAt, consume }: EvidenceOptions = {}): DisposableAdapter {
   if (typeof boundary !== 'string' || !path.isAbsolute(boundary)) {
     throw new TypeError('guardrails: evidence boundary must be an absolute path')
   }
@@ -174,25 +195,26 @@ export function createDisposableEvidence({ boundary, signal, deadlineAt, consume
     throw new TypeError('guardrails: evidence consume() budget hook is required')
   }
   const boundaryAbs = normalizeAbs(boundary)
+  const consumeFn = consume
 
   // Per-plan caches: never spawn Git / re-read config per file.
-  const gitCache = new Map() // projectRoot -> { kind:'non-git'|'tracked-set'|'unknown', tracked:Set }
-  const tsConfigCache = new Map() // configDir|file -> derivation result
+  const gitCache = new Map<string, GitEligibility>() // projectRoot -> eligibility
+  const tsConfigCache = new Map<string, string | null>() // configDir|file -> derivation result
 
-  const atDeadline = () => typeof deadlineAt === 'number' && Date.now() > deadlineAt
+  const atDeadline = (): boolean => typeof deadlineAt === 'number' && Date.now() > deadlineAt
 
   /** Reserve a budget unit; returns false when exhausted (must not exempt). A throwing
    * consume() is a programming error and MUST surface, never be swallowed into "no budget". */
-  function reserve() {
+  function reserve(): boolean {
     if (atDeadline()) return false
-    return consume() === true
+    return consumeFn() === true
   }
 
   // --- Git tracking evidence ------------------------------------------------
   // A sanitized environment so GIT_* path/worktree overrides cannot redirect the
   // repository we inspect. Never print environment or config.
-  function gitEnv() {
-    const env = { ...process.env }
+  function gitEnv(): NodeJS.ProcessEnv {
+    const env: NodeJS.ProcessEnv = { ...process.env }
     for (const key of Object.keys(env)) {
       if (key.startsWith('GIT_')) delete env[key]
     }
@@ -208,7 +230,7 @@ export function createDisposableEvidence({ boundary, signal, deadlineAt, consume
   }
 
   /** Recompute a per-call git timeout from the remaining plan deadline. */
-  function gitTimeoutRemaining() {
+  function gitTimeoutRemaining(): number {
     const remaining = typeof deadlineAt === 'number' ? deadlineAt - Date.now() : GIT_TIMEOUT_MS
     return Math.max(1, Math.min(GIT_TIMEOUT_MS, remaining))
   }
@@ -221,7 +243,7 @@ export function createDisposableEvidence({ boundary, signal, deadlineAt, consume
    * without finding `.git` proves a non-Git project; a depth cap, permission error, or
    * budget exhaustion is `unknown` (ordinary count), never `absent`.
    */
-  async function findGitMetadata(start) {
+  async function findGitMetadata(start: string): Promise<GitMeta> {
     let dir = normalizeAbs(start)
     for (let depth = 0; depth < MAX_GIT_ANCESTORS; depth += 1) {
       if (!reserve()) return { kind: 'unknown', reason: 'budget' }
@@ -247,22 +269,23 @@ export function createDisposableEvidence({ boundary, signal, deadlineAt, consume
    * Returns { kind:'non-git' } | { kind:'tracked-set', tracked:Set(realpath) } |
    * { kind:'unknown', reason }. Unknown/unreadable/ambiguous must not exempt.
    */
-  async function trackedSetFor(projectRoot) {
+  async function trackedSetFor(projectRoot: string): Promise<GitEligibility> {
     const key = normalizeAbs(projectRoot)
-    if (gitCache.has(key)) return gitCache.get(key)
+    const cached = gitCache.get(key)
+    if (cached) return cached
     const result = await computeTracked(key)
     gitCache.set(key, result)
     return result
   }
 
-  async function computeTracked(projectRoot) {
+  async function computeTracked(projectRoot: string): Promise<GitEligibility> {
     const meta = await findGitMetadata(projectRoot)
     if (meta.kind === 'unknown') return meta
     if (meta.kind === 'absent') return { kind: 'non-git' }
     if (!reserve()) return { kind: 'unknown', reason: 'budget' }
 
     const timeout = gitTimeoutRemaining()
-    let top
+    let top: string
     try {
       const { stdout } = await runFile('git', ['-C', projectRoot, 'rev-parse', '--show-toplevel'], {
         shell: false, windowsHide: true, timeout, maxBuffer: 32768, signal, env: gitEnv(),
@@ -278,8 +301,8 @@ export function createDisposableEvidence({ boundary, signal, deadlineAt, consume
     }
     // Canonicalize both sides through realpath so a Windows 8.3 short name (e.g. from
     // os.tmpdir()) and the long name git reports compare equal.
-    let topAbs
-    let rootReal
+    let topAbs: string
+    let rootReal: string
     try {
       topAbs = await fs.realpath(topRaw)
       rootReal = await fs.realpath(projectRoot)
@@ -298,7 +321,7 @@ export function createDisposableEvidence({ boundary, signal, deadlineAt, consume
     // Scope the tracked listing to the project subtree (bounded, not the whole repo).
     const relProject = path.relative(topAbs, rootReal)
     const pathspec = relProject === '' ? '.' : relProject
-    let list
+    let list: string
     try {
       const { stdout } = await runFile('git', [
         '--literal-pathspecs', '-C', topAbs, 'ls-files', '-z', '--cached', '--recurse-submodules', '--', pathspec,
@@ -309,7 +332,7 @@ export function createDisposableEvidence({ boundary, signal, deadlineAt, consume
     } catch {
       return { kind: 'unknown', reason: 'git-tracked-unavailable' }
     }
-    const tracked = new Set()
+    const tracked = new Set<string>()
     let truncated = false
     if (list.length >= GIT_MAX_BUFFER) truncated = true // output capped: cannot prove untracked
     for (const entry of list.split('\u0000')) {
@@ -334,7 +357,7 @@ export function createDisposableEvidence({ boundary, signal, deadlineAt, consume
    * final realpath must stay within the project. Each IO reserves a budget unit. This
    * prevents a leaf-only lstat from accepting src/main/java -> symlink-out.
    */
-  async function safeSourceFile(candidate, projectRoot, signal) {
+  async function safeSourceFile(candidate: string, projectRoot: string, signal: AbortSignal | undefined): Promise<boolean> {
     assertNotAborted(signal)
     const rootAbs = normalizeAbs(projectRoot)
     const candidateAbs = normalizeAbs(candidate)
@@ -368,7 +391,7 @@ export function createDisposableEvidence({ boundary, signal, deadlineAt, consume
   }
 
   /** Python: <dir>/__pycache__/<stem>.<cpython-ver>[.opt-N].pyc => <dir>/<stem>.py */
-  async function pySourceEvidence(absolute, projectRoot, signal) {
+  async function pySourceEvidence(absolute: string, projectRoot: string, signal: AbortSignal | undefined): Promise<boolean> {
     const base = path.basename(absolute)
     if (!base.endsWith('.pyc')) return false
     let stem = base.slice(0, -'.pyc'.length)
@@ -396,7 +419,7 @@ export function createDisposableEvidence({ boundary, signal, deadlineAt, consume
    * test-classes->src/test/java (no cross-finding). Default package (parts.length===3,
    * e.g. target/classes/App.class) is supported.
    */
-  async function mavenSourceEvidence(absolute, projectRoot, signal) {
+  async function mavenSourceEvidence(absolute: string, projectRoot: string, signal: AbortSignal | undefined): Promise<boolean> {
     const rel = path.relative(normalizeAbs(projectRoot), normalizeAbs(absolute))
     if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false
     const parts = rel.split(path.sep)
@@ -424,11 +447,11 @@ export function createDisposableEvidence({ boundary, signal, deadlineAt, consume
    * extends/references, and string substitution. Non-regular / symlink / oversize reads
    * return null (unsupported => ordinary count). Each IO reserves a budget unit.
    */
-  async function readTsConfig(target, signal) {
+  async function readTsConfig(target: string, signal: AbortSignal | undefined): Promise<Record<string, unknown> | null> {
     assertNotAborted(signal)
     if (!reserve()) return null
     let handle
-    let raw
+    let raw: string
     try {
       handle = await fs.open(target, 'r')
       const buffer = Buffer.alloc(MAX_SOURCE_BYTES + 1)
@@ -440,23 +463,24 @@ export function createDisposableEvidence({ boundary, signal, deadlineAt, consume
     } finally {
       if (handle) { try { await handle.close() } catch { /* already closed */ } }
     }
-    let data
+    let data: unknown
     try {
       data = JSON.parse(raw) // strict JSON: comments/trailing-comma rejected
     } catch {
       return null
     }
     if (data === null || typeof data !== 'object' || Array.isArray(data)) return null
-    if ('extends' in data || 'references' in data) return null
-    const opts = data.compilerOptions
+    const record = data as Record<string, unknown>
+    if ('extends' in record || 'references' in record) return null
+    const opts = record.compilerOptions
     if (opts !== undefined) {
       if (opts === null || typeof opts !== 'object' || Array.isArray(opts)) return null
-      if ('extends' in opts) return null
-      for (const value of Object.values(opts)) {
+      if ('extends' in (opts as Record<string, unknown>)) return null
+      for (const value of Object.values(opts as Record<string, unknown>)) {
         if (typeof value === 'string' && value.includes('${')) return null
       }
     }
-    return data
+    return record
   }
 
   /**
@@ -478,14 +502,14 @@ export function createDisposableEvidence({ boundary, signal, deadlineAt, consume
    *   4. outDir only               -> <outDir>/<config name>.tsbuildinfo
    *   5. otherwise                 -> <configDir>/<config name>.tsbuildinfo
    */
-  function deriveTsBuildInfoPath(configDir, configName, data) {
-    const opts = (data && data.compilerOptions) || {}
+  function deriveTsBuildInfoPath(configDir: string, configName: string, data: Record<string, unknown> | null): string | null {
+    const opts = (data && (data.compilerOptions as Record<string, unknown> | undefined)) || {}
     // Strict type validation for options that influence the derivation.
-    const asBool = (v) => {
+    const asBool = (v: unknown): OptionValue<boolean> => {
       if (v === undefined) return undefined
       return typeof v === 'boolean' ? v : 'invalid'
     }
-    const asStr = (v) => {
+    const asStr = (v: unknown): OptionValue<string> => {
       if (v === undefined) return undefined
       if (typeof v !== 'string' || v === '') return 'invalid'
       if (v.includes('${')) return 'invalid'
@@ -539,7 +563,7 @@ export function createDisposableEvidence({ boundary, signal, deadlineAt, consume
    * project root (and the project root itself). Explicit tsBuildInfoFile anywhere else
    * inside the project is conservatively counted (ordinary count).
    */
-  async function tsEvidence(absolute, projectRoot, signal) {
+  async function tsEvidence(absolute: string, projectRoot: string, signal: AbortSignal | undefined): Promise<boolean> {
     if (!path.basename(absolute).endsWith('.tsbuildinfo')) return false
     const rootAbs = normalizeAbs(projectRoot)
     let dir = path.dirname(normalizeAbs(absolute))
@@ -547,10 +571,9 @@ export function createDisposableEvidence({ boundary, signal, deadlineAt, consume
       if (!isWithin(rootAbs, dir)) return false
       if (!reserve()) return false
       const configPath = path.join(dir, 'tsconfig.json')
-      const cached = tsConfigCache.get(configPath)
-      let derived
-      if (cached !== undefined) {
-        derived = cached
+      let derived: string | null
+      if (tsConfigCache.has(configPath)) {
+        derived = tsConfigCache.get(configPath) as string | null
       } else {
         const data = await readTsConfig(configPath, signal)
         derived = data ? deriveTsBuildInfoPath(dir, 'tsconfig.json', data) : null
@@ -569,12 +592,12 @@ export function createDisposableEvidence({ boundary, signal, deadlineAt, consume
 
   const CACHE_STATE_RULES = new Set(['pytest-cache-file', 'mypy-cache-file'])
 
-  async function verify({ absolute, projectRoot, projectMarkers, ruleId } = {}) {
+  async function verify({ absolute, projectRoot, projectMarkers, ruleId }: { absolute?: string; projectRoot?: string; projectMarkers?: string[]; ruleId?: string } = {}): Promise<{ eligible: boolean; reason?: string }> {
     // Unexpected programming errors surface; they are never converted into exemptions.
     return verifyInner({ absolute, projectRoot, projectMarkers, ruleId })
   }
 
-  async function verifyInner({ absolute, projectRoot, projectMarkers, ruleId }) {
+  async function verifyInner({ absolute, projectRoot, ruleId }: { absolute?: string; projectRoot?: string; projectMarkers?: string[]; ruleId?: string }): Promise<{ eligible: boolean; reason?: string }> {
     if (typeof absolute !== 'string' || typeof projectRoot !== 'string') {
       throw new TypeError('guardrails: evidence verify requires absolute and projectRoot')
     }
@@ -615,7 +638,7 @@ export function createDisposableEvidence({ boundary, signal, deadlineAt, consume
     // match. (Count dedupe elsewhere stays case-sensitive; this is only VCS eligibility.)
     const git = await trackedSetFor(rootAbs)
     if (git.kind === 'unknown') return { eligible: false, reason: 'git-unknown' }
-    if (git.kind === 'tracked-set' &&
+    if (git.kind === 'tracked-set' && git.tracked &&
         (git.tracked.has(trackedKey(artifactAbs)) || git.tracked.has(trackedKey(realArtifact)))) {
       return { eligible: false, reason: 'git-tracked' }
     }
@@ -623,7 +646,7 @@ export function createDisposableEvidence({ boundary, signal, deadlineAt, consume
     // evidence below (a complete bounded search found no Git metadata).
 
     let proven = false
-    let reason
+    let reason: string | undefined
     switch (ruleId) {
       case 'py-pyc-file':
         proven = await pySourceEvidence(artifactAbs, rootAbs, signal)
