@@ -70,5 +70,6 @@
 | [DSR-034](decisions/DSR-034-插件自有确认通道与never策略回退.md) | 插件自有确认通道与 `never` 策略回退 | 新增 `alwaysAsk`；`never`/缺审批 seam 时经问答 seam 弹问答卡；新增 `APPROVAL_POLICY_NEVER`、`APPROVAL_DELEGATED`，`APPROVAL_REJECTED` 仅表示真实拒绝 |
 | [DSR-035](decisions/DSR-035-确认卡外观与模型可见确认记录.md) | 确认卡外观与模型可见确认记录 | 客户端半区复用 `conversation.approval.card` 渲染标准审批卡；`intent.display` 中英；`additionalContexts` 注入一次性确认记录（字段见 DSR-036） |
 | [DSR-036](decisions/DSR-036-输出面契约与文案分层.md) | 输出面契约与文案分层 | 拒绝块/通知/拒绝码与用户文案按受众分层；真实 stage 码与 `STAGE_META`、`[REDACTED:<kind>]` 与 `value` 原位替换/withhold、`configIssues` 日志；确认卡 worktree/move 句式与 notes 渲染 |
+| [DSR-037](decisions/DSR-037-分级自保护设计边界与默认取值.md) | 分级自保护设计边界与默认取值 | Issue #9 阶段 A 设计基线：无人通道 fail-closed、human-by-channel、保护随插件存废（建议后续宿主强制面）、非 OS 沙箱 / 非抗同身份；宿主 `approveEscalation` 短路为已知边界 |
 
 其余历史 DSR 按当时语境阅读。DSR-010 与 DSR-012 引用的历史 Shell 章节可通过本页「历史章节索引」定位现行语法角色与数据位置。
