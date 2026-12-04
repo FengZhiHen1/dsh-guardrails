@@ -12,6 +12,7 @@ import type { HandlerInput, HandlerResult, NativeFact, NativeFinding } from '../
 import { resolveRemoteCommand } from '../../commands-remote.js'
 
 interface CaptureOptions {
+  readonly [key: string]: unknown
   readonly context: Readonly<Record<string, unknown>>
   readonly origin: Readonly<Record<string, unknown>>
   readonly condition: string
