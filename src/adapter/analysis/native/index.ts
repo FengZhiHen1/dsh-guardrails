@@ -1,8 +1,9 @@
-// Public surface of the native rule-pack infrastructure (Issue #6 stage 1).
+// Public surface of the native rule-pack infrastructure (Issue #6).
 //
-// This module is additive: it is not imported by analysis/index.ts, so the
-// production dispatcher is unchanged. Tests and future wiring build a registry
-// from the pilot packs with `createPilotRegistry()`.
+// Stage 1 built the registry and pilot packs as additive code. Stage 2 imports
+// this module through `./dispatch.js` from commands.ts, where the Terraform and
+// Pulumi pilot packs act as the production dispatcher's front door (a hit is
+// emitted directly; every other form falls back to commands-remote).
 
 export * from './types.js'
 export * from './declarative.js'
@@ -15,7 +16,8 @@ import { terraformPack, createTerraformAnalyzer } from './packs/terraform.js'
 import { pulumiPack, createPulumiAnalyzer } from './packs/pulumi.js'
 
 /** Build a registry with the Terraform and Pulumi pilot packs registered,
- * including their code handlers. Standalone: not wired into production. */
+ * including their code handlers. Used by the stage-2 production front door
+ * (`dispatch.ts`) and by the equivalence tests. */
 export function createPilotRegistry(): NativeRegistry {
   return new NativeRegistry({
     packs: [

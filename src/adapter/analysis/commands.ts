@@ -2,6 +2,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { resolveCmdText } from './cmd.js'
 import { resolveRemoteCommand } from './commands-remote.js'
+import { matchPilotCommand } from './native/dispatch.js'
 import type { Argv, CommandContext, CommandEnv, CommandOptions, Operand, ResolveUnit } from './command-types.js'
 
 const deleting = new Set(['rm', 'rmdir', 'unlink', 'mv'])
@@ -2787,6 +2788,33 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
   // subcommands (prune/rm/rmi/volume) stay with commands-remote.js. `docker` is an
   // external program in every dialect, PowerShell included.
   if (name === 'docker' && !unit.cmdDialect && dockerPayloadCommand(args, options, env)) return
+  // Issue #6 stage 2: Terraform/Pulumi take the native rule registry as their
+  // front door. A recognised simple subcommand is emitted directly from the
+  // declarative facts; every other form (dynamic/unmodeled/preview/`--`/no match)
+  // falls through to the legacy commands-remote handler, which stays authoritative
+  // and keeps the facts and decision identical.
+  if (name === 'terraform' || name === 'pulumi') {
+    const facts = matchPilotCommand({
+      program: name,
+      args,
+      dialect: unit.powershell ? 'powershell' : unit.cmdDialect === true ? 'cmd' : 'posix',
+      domain: unit.context?.domain,
+      context: unit.context,
+      origin: origin as Record<string, unknown> | undefined,
+      condition: unit.condition,
+    })
+    if (facts) {
+      for (const fact of facts) {
+        env.operation(fact.action, fact.target, {
+          recursive: fact.recursive,
+          preview: fact.preview,
+          condition: fact.condition,
+          ...(fact.details !== undefined ? { details: fact.details } : {}),
+        })
+      }
+      return
+    }
+  }
   if (resolveRemoteCommand(name, args, options, env)) return
   env.gap(unit.cmdDialect === true ? 'cmd-inline' : 'unmodeled-command', origin)
 }

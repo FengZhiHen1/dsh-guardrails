@@ -2,7 +2,9 @@
 // new native registry must produce the SAME structured operation facts as the
 // existing analyzer in commands-remote.js. Simple literal forms are recognised
 // declaratively; dynamic/complex forms are delegated to the existing handler.
-// The production dispatcher is untouched.
+// (Stage 2 wires this registry in as the production front door; this file keeps
+// the stage-1 fact-equivalence checks. See native-tf-pulumi-dispatch.test.mjs
+// for the dispatch-level integration equivalence.)
 
 import assert from 'node:assert/strict'
 import test from 'node:test'

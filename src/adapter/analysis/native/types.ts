@@ -1,6 +1,7 @@
-// Native rule-pack contract (Issue #6 stage 1): the stable interfaces a
-// guardrails *rule pack* uses to describe how a tool is recognised and what
-// structured facts it produces, WITHOUT switching the production dispatcher.
+// Native rule-pack contract (Issue #6): the stable interfaces a guardrails
+// *rule pack* uses to describe how a tool is recognised and what structured
+// facts it produces. The pack only returns facts; the single decision point in
+// src/core/decision.ts still owns every allow/confirm/deny outcome.
 //
 // Three responsibilities are kept on three distinct types and never mixed:
 //   - command-recognition rules (`CommandRule`): declarative, JSON-serialisable
