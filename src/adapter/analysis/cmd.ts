@@ -20,9 +20,16 @@ const MAX_CMD_TOKENS = 64
 // plain command — the whole segment stays a gap. Checked on the first token only.
 const CMD_KEYWORDS = new Set(['for', 'if', 'goto', 'call', 'set', 'setlocal', 'endlocal', 'shift', 'rem'])
 
+/** Minimal provider environment this module emits into (structural boundary). */
+export interface CmdEnv {
+  gap(kind: string, origin?: unknown): void
+  command(name: string, args: string[], options: Record<string, unknown>): void
+  step?(): void
+}
+
 /** Split cmd text on unquoted `&`, `|` and line breaks into bounded segments.
  * Both sides of `&`/`&&`/`||` and every line execute, so a split is exact. */
-function splitSegments(text) {
+function splitSegments(text: string): string[] | null {
   const segments = []
   let current = ''
   let quoted = false
@@ -48,7 +55,7 @@ function splitSegments(text) {
 
 /** Tokenize one segment on unquoted whitespace. Returns null for anything the
  * lexer cannot prove (see module header). */
-function tokenize(segment) {
+function tokenize(segment: string): string[] | null {
   const tokens = []
   let current = ''
   let quoted = false
@@ -76,12 +83,12 @@ function tokenize(segment) {
 }
 
 /** Analyze one inline cmd.exe text unit (provider-style entry for the pipeline). */
-export function analyzeCmdInline(unit, env) {
+export function analyzeCmdInline(unit: { source: { text: unknown }; origin?: unknown; condition?: string }, env: CmdEnv): void {
   resolveCmdText(unit.source.text, { origin: unit.origin, condition: unit.condition }, env)
 }
 
 /** Split and tokenize cmd text, re-emitting each segment as a command fact. */
-export function resolveCmdText(text, { origin, condition }, env) {
+export function resolveCmdText(text: unknown, { origin, condition }: { origin?: unknown; condition?: string }, env: CmdEnv): void {
   const segments = typeof text === 'string' ? splitSegments(text) : null
   if (segments === null) {
     env.gap('cmd-inline', origin)
@@ -102,7 +109,7 @@ export function resolveCmdText(text, { origin, condition }, env) {
     }
     const [name, ...rest] = tokens
     env.command(name, rest, {
-      origin: origin && typeof origin === 'object' ? { ...origin, commandIndex: index - 1, commandName: name } : origin,
+      origin: origin && typeof origin === 'object' ? { ...(origin as Record<string, unknown>), commandIndex: index - 1, commandName: name } : origin,
       condition: condition ?? 'certain',
       cmdDialect: true,
       // cmd.exe does not expand wildcards itself: the invoked program does, so a

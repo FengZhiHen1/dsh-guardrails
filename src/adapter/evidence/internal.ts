@@ -9,7 +9,7 @@ import path from 'node:path'
  * case-insensitive (Windows). Both sides are realpaths or proven spellings, so folding
  * can merge only spellings of the same directory, never distinct entries.
  */
-export function comparable(value, windows) {
+export function comparable(value: unknown, windows: boolean): string {
   return windows ? String(value).toLowerCase() : String(value)
 }
 
@@ -21,14 +21,14 @@ export function comparable(value, windows) {
  * case-folded containment check could wrongly grant an exemption to an outside project.
  * A case alias we cannot prove simply yields "not contained" (the safe direction).
  */
-export function withinExact(parent, child, foldCase = false) {
-  const norm = (value) => {
+export function withinExact(parent: unknown, child: unknown, foldCase = false): boolean {
+  const norm = (value: unknown): string => {
     let p = String(value).replace(/\\/g, '/')
     p = p.replace(/\/{2,}/g, '/')
     if (p.length > 1 && p.endsWith('/')) p = p.slice(0, -1)
     return p
   }
-  const fold = (value) => (foldCase ? value.toLowerCase() : value)
+  const fold = (value: string): string => (foldCase ? value.toLowerCase() : value)
   const a = fold(norm(parent))
   const b = fold(norm(child))
   if (b === a) return true
@@ -42,20 +42,21 @@ export function withinExact(parent, child, foldCase = false) {
  * surrogate means the JS string is not well-formed; a path built from either cannot
  * address the actual entry, so the caller must not claim it was observed.
  */
-export function isWellFormedName(name) {
+export function isWellFormedName(name: unknown): boolean {
   if (typeof name !== 'string' || name.length === 0) return false
   if (name.includes('\uFFFD')) return false
-  if (typeof name.isWellFormed === 'function' ? !name.isWellFormed() : /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(name)) return false
+  const candidate = name as string & { isWellFormed?: () => boolean }
+  if (typeof candidate.isWellFormed === 'function' ? !candidate.isWellFormed() : /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(name)) return false
   return true
 }
 
 /** True when any path segment is `..`: lexical resolution could hide a link escape. */
-export function hasDotDot(value) {
+export function hasDotDot(value: unknown): boolean {
   return String(value).split(/[\\/]/).some((segment) => segment === '..')
 }
 
 /** A usable execution cwd: absolute, no `..`, normalized. */
-export function absoluteCwd(raw) {
+export function absoluteCwd(raw: unknown): string | null {
   if (typeof raw !== 'string' || raw.length === 0 || !path.isAbsolute(raw) || hasDotDot(raw)) return null
   return path.normalize(raw)
 }
@@ -65,7 +66,7 @@ export function absoluteCwd(raw) {
  * `..` segments (lexical resolution could hide a link escape); returns null when the
  * relative target has no provable base.
  */
-export function resolveLocal(raw, cwd) {
+export function resolveLocal(raw: unknown, cwd?: string | null): string | null {
   if (typeof raw !== 'string' || raw === '' || raw.includes('\u0000') || hasDotDot(raw)) return null
   if (path.isAbsolute(raw)) return path.normalize(raw)
   return cwd ? path.resolve(cwd, raw) : null

@@ -37,7 +37,17 @@ const WRAPPER_BASENAMES = new Set([
  *   trailing `.exe` is stripped (real Windows behavior for a native command).
  * Returns `{ trusted, base, qualified? }`.
  */
-export function wrapperName(name, { posix = false } = {}) {
+/** Result of enumerating one interpreter invocation (see interpreterInlineScript). */
+export interface InlineScriptResult {
+  script: string | null
+  hasFileArg: boolean
+  dynamic: boolean
+  encoded?: boolean
+  unknownReason: string | null
+  scriptFile?: string
+}
+
+export function wrapperName(name: unknown, { posix = false }: { posix?: boolean } = {}): { trusted: boolean; base: string | null; qualified?: boolean } {
   if (typeof name !== 'string' || name.length === 0) return { trusted: false, base: null };
   if (name.includes('/') || name.includes('\\') || name.includes(':')) return { trusted: false, base: null, qualified: true };
   if (posix) return { trusted: true, base: name };
@@ -45,9 +55,9 @@ export function wrapperName(name, { posix = false } = {}) {
 }
 
 /** True when the path-qualified basename normalizes to a known interpreter name. */
-export function interpreterShapedName(name) {
+export function interpreterShapedName(name: unknown): boolean {
   if (typeof name !== 'string' || name.length === 0) return false;
-  const base = name.split(/[\\/]/).pop().toLowerCase().replace(/\.exe$/, '');
+  const base = (name.split(/[\\/]/).pop() ?? '').toLowerCase().replace(/\.exe$/, '');
   return WRAPPER_BASENAMES.has(base);
 }
 
@@ -56,7 +66,7 @@ export function interpreterShapedName(name) {
  * untrusted normalization (case fold or `.exe` strip). Such a name may be an
  * arbitrary external program, so it must never be unwrapped.
  */
-export function looksLikeOpaqueInterpreter(name, posix) {
+export function looksLikeOpaqueInterpreter(name: unknown, posix: unknown): boolean {
   if (typeof name !== 'string' || name.length === 0) return false;
   if (name.includes('/') || name.includes('\\') || name.includes(':')) return false;
   if (!posix) return false;
@@ -78,7 +88,7 @@ export function looksLikeOpaqueInterpreter(name, posix) {
  *   shells, missing -NoProfile, trailing args after -Command). The analyzer maps
  *   these to explicit gap kinds; nothing is silently dropped.
  */
-export function interpreterInlineScript(args, { powershell = false } = {}) {
+export function interpreterInlineScript(args: unknown[], { powershell = false }: { powershell?: boolean } = {}): InlineScriptResult {
   let i = 0;
   const valueOptions = new Set(['-o', '+o']);
   const startupOptions = new Set(['--rcfile', '--init-file', '--profile', '-profile']);
@@ -88,10 +98,10 @@ export function interpreterInlineScript(args, { powershell = false } = {}) {
   // their value is consumed the inner execution context is NOT proven: they yield a gap.
   const psUnsafeValueOptions = new Set(['-workingdirectory', '-wd', '-executionpolicy', '-ep', '-windowstyle', '-version', '-v', '-configurationname', '-inputformat', '-outputformat', '-psconsolefile', '-custompipename']);
   const psUnsafeSwitches = new Set(['-noexit']);
-  let optionUnknown = null;
-  const merge = (reason) => {
+  let optionUnknown: string | null = null;
+  const merge = (reason: unknown): string | null => {
     if (!reason) return optionUnknown;
-    return optionUnknown ? `${optionUnknown}; ${reason}` : reason;
+    return optionUnknown ? `${optionUnknown}; ${reason}` : String(reason);
   };
   let psNoProfile = false;
   while (i < args.length) {
@@ -201,7 +211,7 @@ export function interpreterInlineScript(args, { powershell = false } = {}) {
   return { script: null, hasFileArg: false, dynamic: false, unknownReason: 'Interactive shell (no inline script) may run startup/profile code' };
 }
 
-function fileOrRest(args, i) {
+function fileOrRest(args: unknown[], i: number): InlineScriptResult {
   const word = args[i];
   if (word === null || typeof word !== 'string') {
     return { script: null, hasFileArg: false, dynamic: true, unknownReason: null };
@@ -210,7 +220,7 @@ function fileOrRest(args, i) {
 }
 
 /** Attach an accumulated option-unknown reason to a result object. */
-function attach(result, extra) {
+function attach(result: InlineScriptResult, extra: string | null): InlineScriptResult {
   if (!extra) return result;
   return { ...result, unknownReason: result.unknownReason ? `${result.unknownReason}; ${extra}` : extra };
 }

@@ -30,6 +30,21 @@ import path from 'node:path'
 
 const runFile = promisify(execFile)
 
+/** Injected git runner (tests); the default runner spawns git. */
+type GitRun = (argv: string[], options: { timeout: number }) => Promise<{ stdout?: unknown }>
+
+/** One probe outcome: ok with stdout, or a failure with optional numeric code / deadline flag. */
+interface ProbeResult { ok: boolean; stdout?: string; code?: number | null; deadline?: boolean }
+
+/** Worktree-remove verdict consumed by the evidence layer. */
+export type WorktreeVerdict =
+  | { kind: 'count'; count: number }
+  | { kind: 'deny'; reason: string; count?: number }
+  | { kind: 'unknown'; reason?: string }
+
+/** One parsed `git worktree list --porcelain` entry. */
+interface WorktreeEntry { path: string; locked: boolean; bare: boolean; detached: boolean; branch: string | null }
+
 const GIT_TIMEOUT_MS = 10_000
 const GIT_MAX_BUFFER = 1 << 20 // 1 MiB of porcelain/clean output
 const IGNORED_COUNT_LIMIT = 20
@@ -72,7 +87,7 @@ const REBUILDABLE_EXTENSION = /\.(?:pyc|pyo|pyd|class|o|obj|pdb|tsbuildinfo)$/i
 
 // --- shared helpers --------------------------------------------------------
 
-function unknown(reason) {
+function unknown(reason: string): WorktreeVerdict {
   return { kind: 'unknown', reason }
 }
 
@@ -96,7 +111,7 @@ function gitEnv() {
  * Per-call timeout derived from the shared plan deadline. Returns 0 when the deadline
  * has already passed (the caller reports `unknown` without spawning git).
  */
-function callTimeout(deadlineAt) {
+function callTimeout(deadlineAt?: number): number {
   if (typeof deadlineAt !== 'number') return GIT_TIMEOUT_MS
   const remaining = deadlineAt - Date.now()
   if (remaining <= 0) return 0
@@ -109,7 +124,7 @@ function callTimeout(deadlineAt) {
  * repository answered with a non-zero status) and `deadline` marks a past deadline.
  * Injection: when `run` is a function it receives the git argv and supplies stdout.
  */
-async function probe(run, argv, deadlineAt) {
+async function probe(run: GitRun | undefined, argv: string[], deadlineAt?: number): Promise<ProbeResult> {
   const timeout = callTimeout(deadlineAt)
   if (timeout === 0) return { ok: false, code: null, deadline: true }
   try {
@@ -127,13 +142,14 @@ async function probe(run, argv, deadlineAt) {
     }
     return { ok: true, stdout: typeof stdout === 'string' ? stdout : String(stdout ?? '') }
   } catch (error) {
-    const code = error && typeof error.code === 'number' ? error.code : null
+    const err = error as { code?: unknown }
+    const code = typeof err.code === 'number' ? err.code : null
     return { ok: false, code, deadline: false }
   }
 }
 
 /** Non-empty output lines, WITHOUT modifying them (porcelain prefixes are significant). */
-function outputLines(stdout) {
+function outputLines(stdout: unknown): string[] {
   return String(stdout).split(/\r?\n/).filter((line) => line.trim() !== '')
 }
 
@@ -141,7 +157,7 @@ function outputLines(stdout) {
  * Canonicalize a path for identity comparison: real path when it exists (so a Windows
  * 8.3 short name and the long name compare equal), else the resolved lexical path.
  */
-async function canonical(value) {
+async function canonical(value: string): Promise<string> {
   const abs = path.resolve(value)
   try {
     return await fs.realpath(abs)
@@ -151,7 +167,7 @@ async function canonical(value) {
 }
 
 /** Normalize a canonical path to a comparison key (case-fold only on Windows). */
-function comparisonKey(canonicalPath) {
+function comparisonKey(canonicalPath: string): string {
   let p = String(canonicalPath).replace(/\\/g, '/')
   p = p.replace(/\/{2,}/g, '/')
   if (p.length > 1 && p.endsWith('/')) p = p.slice(0, -1)
@@ -159,7 +175,7 @@ function comparisonKey(canonicalPath) {
 }
 
 /** True when a rebuildable build-output/cache entry may be skipped from the ignored count. */
-function isRebuildableIgnored(relativePath) {
+function isRebuildableIgnored(relativePath: unknown): boolean {
   const cleaned = String(relativePath).replace(/\/+$/, '')
   const segments = cleaned.split('/').filter(Boolean)
   if (segments.length === 0) return false
@@ -171,9 +187,9 @@ function isRebuildableIgnored(relativePath) {
 }
 
 /** Parse `git worktree list --porcelain`. Returns null when the shape is unparseable. */
-function parseWorktreeList(stdout) {
-  const entries = []
-  let current = null
+function parseWorktreeList(stdout: unknown): WorktreeEntry[] | null {
+  const entries: WorktreeEntry[] = []
+  let current: WorktreeEntry | null = null
   for (const raw of String(stdout).split(/\r?\n/)) {
     if (raw === '') {
       if (current) {
@@ -224,7 +240,7 @@ function parseWorktreeList(stdout) {
  *   {kind:'deny', reason:string, count?:number} |
  *   {kind:'unknown', reason?:string}>}
  */
-export async function gitWorktreeRemoveDecision({ cwd, path: targetPath, deadlineAt, run } = {}) {
+export async function gitWorktreeRemoveDecision({ cwd, path: targetPath, deadlineAt, run }: { cwd?: string; path?: string; deadlineAt?: number; run?: GitRun } = {}): Promise<WorktreeVerdict> {
   if (typeof cwd !== 'string' || cwd.trim() === '') {
     throw new TypeError('guardrails: gitWorktreeRemoveDecision requires a cwd string')
   }
@@ -258,7 +274,7 @@ export async function gitWorktreeRemoveDecision({ cwd, path: targetPath, deadlin
 
   const ownTop = await probe(run, ['-C', cwd, 'rev-parse', '--show-toplevel'], deadlineAt)
   if (!ownTop.ok) return unknown(ownTop.deadline ? 'deadline' : 'worktree-toplevel-failed')
-  const ownTopRaw = ownTop.stdout.trim()
+  const ownTopRaw = (ownTop.stdout ?? '').trim()
   if (ownTopRaw === '') return unknown('worktree-toplevel-unavailable')
   const ownTopKey = comparisonKey(await canonical(ownTopRaw))
   // Refuse the worktree the command runs in, and refuse the primary (first) worktree.

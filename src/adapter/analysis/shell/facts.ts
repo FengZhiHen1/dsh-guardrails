@@ -11,7 +11,7 @@
 export const DATA_ALL_COMMANDS = new Set(['echo', 'printf', 'write', 'write-output', 'write-host']);
 
 // Options whose FOLLOWING value is a text payload (message / pattern / title).
-export const DATA_VALUE_OPTIONS = {
+export const DATA_VALUE_OPTIONS: Record<string, Set<string>> = {
   git: new Set(['-m', '--message']),
   grep: new Set(['-e', '--regexp']),
   egrep: new Set(['-e', '--regexp']),
@@ -21,7 +21,7 @@ export const DATA_VALUE_OPTIONS = {
 };
 
 /** Parallel-to-args boolean vector marking data positions. */
-export function computeDataArgs(name, args, { powershell = false } = {}) {
+export function computeDataArgs(name: unknown, args: unknown[], { powershell = false }: { powershell?: boolean } = {}): boolean[] {
   const flags = new Array(args.length).fill(false);
   if (typeof name !== 'string') return flags;
   const lower = name.toLowerCase();
@@ -44,11 +44,12 @@ export function computeDataArgs(name, args, { powershell = false } = {}) {
  * PowerShell: wildcards are expanded for path parameters, so any literal value
  * containing `*`, `?` or `[` is marked (conservative for literal brackets).
  */
-export function computePatterns(args, words, { powershell = false } = {}) {
+export function computePatterns(args: unknown[], words: unknown, { powershell = false }: { powershell?: boolean } = {}): boolean[] {
   const flags = new Array(args.length).fill(false);
   if (powershell) {
     for (let i = 0; i < args.length; i += 1) {
-      if (typeof args[i] === 'string' && /[*?[]/.test(args[i])) flags[i] = true;
+      const value = args[i];
+      if (typeof value === 'string' && /[*?[]/.test(value)) flags[i] = true;
     }
     return flags;
   }
@@ -67,7 +68,7 @@ export function computePatterns(args, words, { powershell = false } = {}) {
  * PowerShell helper output does not carry parameter/literal provenance
  * (documented limitation).
  */
-export function computeLiteralOperands(words) {
+export function computeLiteralOperands(words: unknown): boolean[] | undefined {
   if (!Array.isArray(words)) return undefined;
   return words.map((word) => Boolean(word?.quoted && typeof word?.text === 'string' &&
     (word.text.startsWith('-') || word.text.startsWith('~'))));
@@ -78,7 +79,7 @@ export function computeLiteralOperands(words) {
  * already fully represented by the emitted facts (e.g. dynamic words surface
  * as null arguments and must not fail the whole unit).
  */
-export function classifyParserUnknown(reason) {
+export function classifyParserUnknown(reason: unknown): string | null {
   const text = String(reason);
   if (/Dynamic command or argument/.test(text)) return null;
   if (/loop repeats execution|for loop repeats|conditional statement gates|case statement gates|try\/catch statement gates|switch statement gates|trap statement installs/.test(text)) return 'control-flow';
@@ -94,8 +95,8 @@ export function classifyParserUnknown(reason) {
  * Map an interpreter-invocation unknown reason (wrappers.js) to gap kinds.
  * The reason may merge several facts with '; '.
  */
-export function mapInterpreterUnknowns(reason) {
-  const kinds = new Set();
+export function mapInterpreterUnknowns(reason: unknown): string[] {
+  const kinds = new Set<string>();
   for (const segment of String(reason).split('; ')) {
     if (/NoProfile|profile startup/.test(segment)) kinds.add('pwsh-profile');
     else if (/extra arguments/.test(segment)) kinds.add('pwsh-trailing-args');
@@ -115,7 +116,7 @@ export function mapInterpreterUnknowns(reason) {
  * variable evaluation, not that the text executes in a stdin-fed interpreter.
  * Returns undefined when the command carries no extractable heredoc body.
  */
-export function collectHeredocs(redirects) {
+export function collectHeredocs(redirects: unknown): { operator: string; body: string }[] | undefined {
   if (!Array.isArray(redirects)) return undefined;
   const bodies = redirects
     .filter((redirect) => (redirect?.operator === '<<' || redirect?.operator === '<<-') &&
@@ -134,7 +135,7 @@ export const CD_FAMILY = new Set(['cd', 'set-location', 'sl', 'chdir']);
 const CD_PATH_OPTIONS = new Set(['-path', '-literalpath']);
 
 /** True when the command mutates state and is not a trackable literal cd. */
-export function isStateMutator(name, dialect) {
+export function isStateMutator(name: unknown, dialect: unknown): boolean {
   if (typeof name !== 'string') return false;
   const lower = name.toLowerCase();
   if (CD_FAMILY.has(lower)) return false;
@@ -142,7 +143,7 @@ export function isStateMutator(name, dialect) {
 }
 
 /** Return the literal directory argument of a simple `cd`/`Set-Location`, or null. */
-function literalCdArgument(args) {
+function literalCdArgument(args: unknown[]): string | null {
   if (args.length === 1 && typeof args[0] === 'string') return args[0];
   if (args.length === 2 && typeof args[0] === 'string' && CD_PATH_OPTIONS.has(args[0].toLowerCase()) && typeof args[1] === 'string') return args[1];
   return null;
@@ -153,7 +154,7 @@ function literalCdArgument(args) {
  * glob, tilde, NUL or `..` segment, whose resolution could differ from the
  * shell's real path). Returns the literal directory text or null.
  */
-export function trackableCdArgument(args) {
+export function trackableCdArgument(args: unknown[]): string | null {
   const arg = literalCdArgument(args);
   if (arg === null || arg.length === 0) return null;
   if (/[*?[\]{}]/.test(arg) || arg.includes('\u0000')) return null;

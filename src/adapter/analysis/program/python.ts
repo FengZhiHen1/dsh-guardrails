@@ -26,18 +26,24 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
+import type { ProgramLimits, ProviderOutcome } from './common.js';
 
 const HELPER_PATH = fileURLToPath(new URL('./python-ast-helper.py', import.meta.url));
 const PROBE_TIMEOUT_MS = 3000;
 
+/** A resolved Python interpreter candidate (executable + leading argv). */
+export interface PythonCandidate { executable: string; args: string[] }
+
 export class RuntimeAbsent extends Error {
-  constructor(detail) { super(detail); this.name = 'RuntimeAbsent'; this.absent = true; }
+  absent: boolean;
+  constructor(detail: string) { super(detail); this.name = 'RuntimeAbsent'; this.absent = true; }
 }
 export class RuntimeFailed extends Error {
-  constructor(detail) { super(detail); this.name = 'RuntimeFailed'; this.failed = true; }
+  failed: boolean;
+  constructor(detail: string) { super(detail); this.name = 'RuntimeFailed'; this.failed = true; }
 }
 
-function parseExecutable(value) {
+function parseExecutable(value: unknown): PythonCandidate {
   if (Array.isArray(value)) {
     if (value.length === 0 || value.some(part => typeof part !== 'string')) throw new TypeError('pythonExecutable array must be non-empty strings');
     return { executable: value[0], args: value.slice(1) };
@@ -46,13 +52,15 @@ function parseExecutable(value) {
   return { executable: value, args: [] };
 }
 
-function runOnce(executable, args, input, timeoutMs, maxOutputBytes, signal) {
-  return new Promise((resolve, reject) => {
+function runOnce(executable: string, args: string[], input: string, timeoutMs: number, maxOutputBytes: number, signal?: AbortSignal): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
     const child = spawn(executable, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = Buffer.alloc(0);
     let err = Buffer.alloc(0);
     let settled = false;
-    const done = (fn, value) => { if (!settled) { settled = true; clearTimeout(timer); signal?.removeEventListener('abort', abort); fn(value); } };
+    // Promise settle helper: resolve and reject share one guarded call path.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const done = (fn: (value: any) => void, value: any): void => { if (!settled) { settled = true; clearTimeout(timer); signal?.removeEventListener('abort', abort); fn(value); } };
     const abort = () => { child.kill(); done(reject, new RuntimeFailed('cancelled')); };
     const timer = setTimeout(() => { child.kill(); done(reject, new RuntimeFailed('deadline exceeded')); }, timeoutMs);
     signal?.addEventListener('abort', abort, { once: true });
@@ -62,8 +70,9 @@ function runOnce(executable, args, input, timeoutMs, maxOutputBytes, signal) {
     });
     child.stderr.on('data', chunk => { err = Buffer.concat([err, chunk]); if (err.length > maxOutputBytes) { child.kill(); done(reject, new RuntimeFailed('diagnostics exceeded budget')); } });
     child.on('error', error => {
-      if (error.code === 'ENOENT' || error.code === 'EACCES') done(reject, new RuntimeAbsent(`${executable}: ${error.code}`));
-      else done(reject, new RuntimeFailed(`${error.code || error.name}`));
+      const err2 = error as NodeJS.ErrnoException;
+      if (err2.code === 'ENOENT' || err2.code === 'EACCES') done(reject, new RuntimeAbsent(`${executable}: ${err2.code}`));
+      else done(reject, new RuntimeFailed(`${err2.code || err2.name}`));
     });
     child.on('close', code => {
       if (code !== 0) return done(reject, new RuntimeFailed(`exit ${code}${err.length ? ': ' + err.toString('utf8').slice(0, 200) : ''}`));
@@ -74,7 +83,7 @@ function runOnce(executable, args, input, timeoutMs, maxOutputBytes, signal) {
   });
 }
 
-async function probe(candidate, signal) {
+async function probe(candidate: PythonCandidate, signal?: AbortSignal): Promise<boolean> {
   try {
     await runOnce(candidate.executable, [...candidate.args, '-I', '--version'], '', PROBE_TIMEOUT_MS, 65536, signal);
     return true;
@@ -84,16 +93,16 @@ async function probe(candidate, signal) {
   }
 }
 
-async function uvCandidates() {
+async function uvCandidates(): Promise<PythonCandidate[]> {
   const roots = process.platform === 'win32'
     ? [path.join(process.env.APPDATA ?? '', 'uv', 'python')]
     : [path.join(process.env.XDG_DATA_HOME ?? path.join(os.homedir(), '.local', 'share'), 'uv', 'python')];
-  const found = [];
+  const found: PythonCandidate[] = [];
   for (const root of roots) {
     if (!root || path.parse(root).name === '' || !existsSync(root)) continue;
-    let entries;
+    let entries: string[];
     try { entries = await readdir(root); } catch { continue; }
-    const versions = [];
+    const versions: { major: number; minor: number; patch: number; entry: string }[] = [];
     for (const entry of entries) {
       const match = /^cpython-(\d+)\.(\d+)\.(\d+)/.exec(entry);
       if (!match) continue;
@@ -110,17 +119,17 @@ async function uvCandidates() {
   return found;
 }
 
-export function createPythonProvider(options = {}) {
+export function createPythonProvider(options: { pythonExecutable?: unknown } = {}) {
   const explicit = options.pythonExecutable ?? process.env.DSH_GUARDRAILS_PYTHON ?? null;
-  let cached = null;
-  let cachedPromise = null;
+  let cached: PythonCandidate | null = null;
+  let cachedPromise: Promise<PythonCandidate> | null = null;
   let disposed = false;
 
-  async function resolveRuntime(signal) {
+  async function resolveRuntime(signal?: AbortSignal): Promise<PythonCandidate> {
     if (cached) return cached;
     if (!cachedPromise) {
       cachedPromise = (async () => {
-        const candidates = [];
+        const candidates: PythonCandidate[] = [];
         if (explicit) candidates.push(parseExecutable(explicit));
         candidates.push({ executable: 'python3', args: [] });
         if (process.platform === 'win32') candidates.push({ executable: 'py', args: ['-3'] });
@@ -135,7 +144,7 @@ export function createPythonProvider(options = {}) {
         return cached;
       } catch (error) {
         if (error instanceof RuntimeAbsent) throw error;
-        throw new RuntimeFailed(String(error?.message ?? error));
+        throw new RuntimeFailed(String((error as { message?: unknown } | null | undefined)?.message ?? error));
       }
     }
     return cachedPromise;
@@ -143,7 +152,7 @@ export function createPythonProvider(options = {}) {
 
   return {
     /** Parse one inline Python unit into fact objects; throws RuntimeAbsent/RuntimeFailed. */
-    async analyze(source, { cwd, platform, limits, signal }) {
+    async analyze(source: string, { cwd, platform, limits, signal }: { cwd?: unknown; platform?: unknown; limits: ProgramLimits; signal?: AbortSignal }): Promise<ProviderOutcome> {
       if (disposed) throw new RuntimeFailed('provider disposed');
       const runtime = await resolveRuntime(signal);
       const request = JSON.stringify({
@@ -155,14 +164,16 @@ export function createPythonProvider(options = {}) {
         limits: { maxNodes: Math.min(200000, Math.max(1, limits.maxSteps)), maxFacts: 4096 },
       });
       if (signal?.aborted) throw new RuntimeFailed('cancelled');
-      let output;
+      let output: string;
       try {
         output = await runOnce(runtime.executable, [...runtime.args, '-I', '-B', HELPER_PATH], request, limits.timeoutMs, limits.maxOutputBytes, signal);
       } catch (error) {
         if (error instanceof RuntimeAbsent) throw new RuntimeAbsent(error.message);
-        throw new RuntimeFailed(error instanceof RuntimeFailed ? error.message : String(error?.message ?? error));
+        throw new RuntimeFailed(error instanceof RuntimeFailed ? error.message : String((error as { message?: unknown } | null | undefined)?.message ?? error));
       }
-      let result;
+      // Helper stdout is a dynamic JSON protocol boundary; its shape is validated below.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      let result: any;
       try {
         const newline = output.indexOf('\n');
         if (newline < 0) throw new TypeError('no JSON line');

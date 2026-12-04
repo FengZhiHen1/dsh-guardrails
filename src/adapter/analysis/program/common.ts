@@ -25,7 +25,23 @@ export const CONDITION = Object.freeze({ CERTAIN: 'certain', POSSIBLE: 'possible
 
 // Resource defaults; env.limits (timeoutMs, maxInputBytes, maxOutputBytes, maxSteps)
 // overrides them per call.
-export const DEFAULT_LIMITS = Object.freeze({
+export interface ProgramLimits {
+  timeoutMs: number
+  maxInputBytes: number
+  maxOutputBytes: number
+  maxSteps: number
+  deadline?: number
+}
+
+/** Objective facts one provider returns after one pass (internal pipeline contract). */
+export interface ProviderOutcome {
+  facts: unknown[]
+  truncated?: unknown
+  stepsUsed: number
+  parseDiagnostics?: unknown
+}
+
+export const DEFAULT_LIMITS: ProgramLimits = Object.freeze({
   timeoutMs: 5000,
   maxInputBytes: 1 << 20, // 1 MiB, same bound as external script files
   maxOutputBytes: 8388608,
@@ -48,7 +64,7 @@ const RUNTIME_BARE_NAMES = new Set([
  *   name may be an arbitrary program and is reported as a command fact.
  * - `uv run ...` / `npm|pnpm|yarn run|exec ...` count as runtime spawns.
  */
-export function isRuntimeSpawn(executable, args) {
+export function isRuntimeSpawn(executable: unknown, args: unknown): boolean {
   if (typeof executable !== 'string' || executable.length === 0) return false;
   if (executable.includes('/') || executable.includes('\\') || executable.includes(':')) return false;
   const base = executable.toLowerCase().replace(/\.exe$/, '');
@@ -61,7 +77,7 @@ export function isRuntimeSpawn(executable, args) {
 // Shell dialect for an embedded shell text (os.system / child_process.exec …).
 // POSIX /bin/sh is the `posix` dialect; Windows runs these through cmd.exe,
 // which no provider models, so the dialect is honestly `unknown` there.
-export function shellLanguageForPlatform(platform) {
+export function shellLanguageForPlatform(platform: unknown): 'unknown' | 'posix' {
   return platform === 'win32' ? 'unknown' : 'posix';
 }
 
@@ -71,9 +87,11 @@ export function shellLanguageForPlatform(platform) {
  * any other origin shape is passed through unchanged (the location is then
  * only available in diagnostics of the pipeline, not lost at the fact level).
  */
-export function factOrigin(unitOrigin, fact) {
+export interface FactLocation { line?: unknown; function?: unknown }
+
+export function factOrigin(unitOrigin: unknown, fact: FactLocation | null | undefined): unknown {
   if (unitOrigin && typeof unitOrigin === 'object' && !Array.isArray(unitOrigin)) {
-    const origin = { ...unitOrigin };
+    const origin: Record<string, unknown> = { ...(unitOrigin as Record<string, unknown>) };
     if (fact && Number.isInteger(fact.line)) origin.line = fact.line;
     if (fact && typeof fact.function === 'string') origin.function = fact.function;
     return origin;
@@ -81,17 +99,25 @@ export function factOrigin(unitOrigin, fact) {
   return unitOrigin;
 }
 
+/** Normalized provider target (AbstractPath subset that fact emission consumes). */
+export type NormalizedTarget =
+  | { kind: 'exact'; paths: string[] }
+  | { kind: 'subtree'; root: string }
+  | { kind: 'pattern'; base: string; glob: string }
+  | { kind: 'unknown'; reason: string }
+
 /** Validate a target emitted by a provider; anything malformed becomes unknown. */
-export function normalizeTarget(target) {
+export function normalizeTarget(target: unknown): NormalizedTarget {
   if (!target || typeof target !== 'object') return { kind: 'unknown', reason: 'malformed target' };
-  if (target.kind === 'exact') {
-    if (Array.isArray(target.paths) && target.paths.length > 0 && target.paths.every(p => typeof p === 'string' && p.length > 0)) {
-      return { kind: 'exact', paths: [...new Set(target.paths)] };
+  const t = target as Record<string, unknown>;
+  if (t.kind === 'exact') {
+    if (Array.isArray(t.paths) && t.paths.length > 0 && t.paths.every((p) => typeof p === 'string' && p.length > 0)) {
+      return { kind: 'exact', paths: [...new Set(t.paths as string[])] };
     }
     return { kind: 'unknown', reason: 'unresolved target path' };
   }
-  if (target.kind === 'subtree' && typeof target.root === 'string' && target.root.length > 0) return { kind: 'subtree', root: target.root };
-  if (target.kind === 'pattern' && typeof target.base === 'string' && typeof target.glob === 'string') return { kind: 'pattern', base: target.base, glob: target.glob };
-  if (target.kind === 'unknown' && typeof target.reason === 'string') return { kind: 'unknown', reason: target.reason };
+  if (t.kind === 'subtree' && typeof t.root === 'string' && t.root.length > 0) return { kind: 'subtree', root: t.root };
+  if (t.kind === 'pattern' && typeof t.base === 'string' && typeof t.glob === 'string') return { kind: 'pattern', base: t.base, glob: t.glob };
+  if (t.kind === 'unknown' && typeof t.reason === 'string') return { kind: 'unknown', reason: t.reason };
   return { kind: 'unknown', reason: 'unresolved target path' };
 }

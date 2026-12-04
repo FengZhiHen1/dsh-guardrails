@@ -19,6 +19,27 @@
 
 import fs from 'node:fs/promises'
 
+/** One parsed /proc/self/mountinfo record. */
+export interface MountRecord { id: number; parentId: number; majorMinor: string; root: string; mountPoint: string; fsType: string }
+
+/** A safe/unsafe crossing verdict. */
+export interface CrossingResult { safe: boolean; reason?: string }
+
+/** Pre-IO gate result. */
+export type GateResult = { ok: true } | { ok: false; reason: string }
+
+/** Cached mount snapshot (success or a proof failure). */
+type SnapshotResult = { ok: true; mounts: MountRecord[] } | { ok: false; reason: string }
+
+/** Injected stream reader for readChunksToEof. */
+interface ReadChunksOptions {
+  read: (buffer: Buffer, length: number, position: number) => Promise<{ bytesRead: number }>
+  consume?: () => boolean
+  deadlineAt?: number
+  signal?: AbortSignal
+  maxBytes?: number
+}
+
 // Bound the read: /proc/self/mountinfo is small; refuse to trust an oversized body.
 const MAX_MOUNTINFO_BYTES = 1 << 20 // 1 MiB
 const MOUNTINFO_PATH = '/proc/self/mountinfo'
@@ -32,7 +53,7 @@ const SEPARATOR = ' - '
  * @param {string} field
  * @returns {string | null}
  */
-function decodeOctalEscapes(field) {
+function decodeOctalEscapes(field: unknown): string | null {
   if (typeof field !== 'string') return null
   let out = ''
   for (let index = 0; index < field.length; index += 1) {
@@ -67,7 +88,7 @@ function decodeOctalEscapes(field) {
  * @param {string} text
  * @returns {Array<{id:number,parentId:number,majorMinor:string,root:string,mountPoint:string,fsType:string}> | null}
  */
-export function parseMountInfo(text) {
+export function parseMountInfo(text: unknown): MountRecord[] | null {
   if (typeof text !== 'string' || text.trim() === '') return null
   const mounts = []
   let sawRoot = false
@@ -117,16 +138,16 @@ export function parseMountInfo(text) {
  * @param {{sep?:string, normalize?:(p:string)=>string}} [input.pathStyle]
  * @returns {{safe:boolean, reason?:string}}
  */
-export function crossingDecision({ target, boundary, mounts, pathStyle }) {
+export function crossingDecision({ target, boundary, mounts, pathStyle }: { target: unknown; boundary?: unknown; mounts: unknown; pathStyle?: { sep?: string; normalize?: (p: string) => string } }): CrossingResult {
   const sep = pathStyle?.sep ?? '/'
-  const normalize = pathStyle?.normalize ?? ((value) => value)
+  const normalize = pathStyle?.normalize ?? ((value: string): string => value)
   if (typeof target !== 'string' || target === '') return { safe: false, reason: 'mount-boundary: empty target' }
   if (!Array.isArray(mounts)) return { safe: false, reason: 'mount-boundary: mount inventory unavailable' }
 
   const absTarget = normalize(target)
   // Join/normalize a mountpoint with a path separator using the supplied style.
-  const join = (base, child) => normalize(base === sep ? `${sep}${child}` : `${base}${sep}${child}`)
-  const isInside = (parent, child) => {
+  const join = (base: string, child: string): string => normalize(base === sep ? `${sep}${child}` : `${base}${sep}${child}`)
+  const isInside = (parent: string, child: string): boolean => {
     if (child === parent) return true
     const prefix = parent === sep ? sep : `${parent}${sep}`
     return child.startsWith(prefix)
@@ -159,7 +180,7 @@ export function crossingDecision({ target, boundary, mounts, pathStyle }) {
     const mountPoints = new Set(mounts.map((m) => normalize(m.mountPoint)))
     // Ancestors strictly between boundary (exclusive) and target (inclusive).
     const relative = absTarget.slice(absBoundary === sep ? sep.length : absBoundary.length + sep.length)
-    const segments = relative.split(sep).filter((part) => part !== '' && part !== '.')
+    const segments = relative.split(sep).filter((part: string) => part !== '' && part !== '.')
     let current = absBoundary
     for (const segment of segments) {
       current = join(current, segment)
@@ -183,7 +204,7 @@ export function crossingDecision({ target, boundary, mounts, pathStyle }) {
  * @param {{consume?:() => boolean, deadlineAt?:number, signal?:AbortSignal}} [options]
  * @returns {{ok:true} | {ok:false, reason:string}}
  */
-export function evaluateSnapshotGate({ consume, deadlineAt, signal } = {}) {
+export function evaluateSnapshotGate({ consume, deadlineAt, signal }: { consume?: () => boolean; deadlineAt?: number; signal?: AbortSignal } = {}): GateResult {
   if (typeof consume === 'function') {
     // A budget function that throws is a PROGRAMMING error, not an exhausted budget: it
     // must surface (unknown semantics) rather than be silently converted to a deny, so a
@@ -191,7 +212,7 @@ export function evaluateSnapshotGate({ consume, deadlineAt, signal } = {}) {
     const ok = consume()
     if (ok !== true) return { ok: false, reason: 'mount-boundary: shared observation budget exhausted; mount inventory unavailable' }
   }
-  if (Number.isFinite(deadlineAt) && Date.now() > deadlineAt) {
+  if (Number.isFinite(deadlineAt) && Date.now() > (deadlineAt as number)) {
     return { ok: false, reason: 'mount-boundary: deadline exceeded before mount inventory read' }
   }
   if (signal?.aborted) return { ok: false, reason: 'mount-boundary: cancelled before mount inventory read' }
@@ -222,16 +243,16 @@ export function evaluateSnapshotGate({ consume, deadlineAt, signal } = {}) {
  * @param {number} [options.maxBytes]
  * @returns {Promise<string | null>}
  */
-export async function readChunksToEof({ read, consume, deadlineAt, signal, maxBytes = MAX_MOUNTINFO_BYTES } = {}) {
+export async function readChunksToEof({ read, consume, deadlineAt, signal, maxBytes = MAX_MOUNTINFO_BYTES }: ReadChunksOptions): Promise<string | null> {
   if (signal?.aborted) return null
-  const chunks = []
+  const chunks: Buffer[] = []
   let total = 0
   let position = 0
   const chunk = Buffer.alloc(64 * 1024)
   for (;;) {
     // NOTE: a throwing consume is a programming error and is NOT caught here — it surfaces.
     if (typeof consume === 'function' && consume() !== true) return null
-    if (Number.isFinite(deadlineAt) && Date.now() > deadlineAt) return null
+    if (Number.isFinite(deadlineAt) && Date.now() > (deadlineAt as number)) return null
     if (signal?.aborted) return null
     const { bytesRead } = await read(chunk, chunk.length, position)
     if (bytesRead === 0) break // EOF
@@ -250,7 +271,7 @@ export async function readChunksToEof({ read, consume, deadlineAt, signal, maxBy
  * @param {{consume?:() => boolean, deadlineAt?:number, signal?:AbortSignal}} [options]
  * @returns {Promise<Array | null>}
  */
-async function readMountInfo({ consume, deadlineAt, signal } = {}) {
+async function readMountInfo({ consume, deadlineAt, signal }: { consume?: () => boolean; deadlineAt?: number; signal?: AbortSignal } = {}): Promise<MountRecord[] | null> {
   if (signal?.aborted) return null
   let handle
   try {
@@ -273,7 +294,8 @@ async function readMountInfo({ consume, deadlineAt, signal } = {}) {
         await handle.close()
       } catch (error) {
         // Tolerate only an already-closed handle; any other close error is real.
-        if (error?.code !== 'EBADF') throw error
+        // eslint-disable-next-line no-unsafe-finally
+        if ((error as { code?: unknown })?.code !== 'EBADF') throw error
       }
     }
   }
@@ -287,7 +309,7 @@ async function readMountInfo({ consume, deadlineAt, signal } = {}) {
  * @param {() => boolean} [options.consume] shared inventory budget; called before IO
  * @returns {{ check: (absoluteTarget: string, boundary?: string) => Promise<{safe:boolean, reason?:string}> }}
  */
-export function createMountBoundary({ signal, deadlineAt, consume } = {}) {
+export function createMountBoundary({ signal, deadlineAt, consume }: { signal?: AbortSignal; deadlineAt?: number; consume?: () => boolean } = {}) {
   // Windows (and any non-Linux host): keep existing metadata/junction behavior; never
   // read Linux-only files. Nothing to prove here.
   if (process.platform !== 'linux') {
@@ -298,9 +320,9 @@ export function createMountBoundary({ signal, deadlineAt, consume } = {}) {
     }
   }
 
-  let snapshotPromise = null
+  let snapshotPromise: Promise<SnapshotResult> | null = null
 
-  async function snapshot() {
+  async function snapshot(): Promise<SnapshotResult> {
     if (snapshotPromise) return snapshotPromise
     snapshotPromise = (async () => {
       // Honor the shared budget / deadline / cancellation BEFORE any IO; an exhausted
@@ -316,20 +338,20 @@ export function createMountBoundary({ signal, deadlineAt, consume } = {}) {
   }
 
   return {
-    async check(absoluteTarget, boundary) {
+    async check(absoluteTarget: string, boundary?: string): Promise<CrossingResult> {
       // Re-check the CURRENT deadline and cancellation on EVERY check (even when the mount
       // snapshot is already cached): a stale snapshot must never yield `safe` after the
       // plan deadline passed or the invocation was aborted. Budget is consumed only on the
       // first (real read) snapshot; ongoing checks must not re-charge it.
       if (signal?.aborted) return { safe: false, reason: 'mount-boundary: cancelled before mount-boundary check' }
-      if (Number.isFinite(deadlineAt) && Date.now() > deadlineAt) {
+      if (Number.isFinite(deadlineAt) && Date.now() > (deadlineAt as number)) {
         return { safe: false, reason: 'mount-boundary: deadline exceeded before mount-boundary check' }
       }
       const snap = await snapshot()
       if (!snap.ok) return { safe: false, reason: snap.reason }
       // Re-check after awaiting the (possibly cached) snapshot too.
       if (signal?.aborted) return { safe: false, reason: 'mount-boundary: cancelled during mount-boundary check' }
-      if (Number.isFinite(deadlineAt) && Date.now() > deadlineAt) {
+      if (Number.isFinite(deadlineAt) && Date.now() > (deadlineAt as number)) {
         return { safe: false, reason: 'mount-boundary: deadline exceeded during mount-boundary check' }
       }
       return crossingDecision({ target: absoluteTarget, boundary, mounts: snap.mounts })
