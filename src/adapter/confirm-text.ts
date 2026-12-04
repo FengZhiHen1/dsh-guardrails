@@ -20,14 +20,20 @@
 // it never changes a decision.
 
 import { redactText } from '../core/redaction.js'
-import { scopeCountText } from '../core/decision.js'
+import { scopeCountText, type Scope } from '../core/decision.js'
 
+/** One display segment derived from a structured Scope. */
+interface Segment { key: string; label: string; value: string; items?: string[] }
+/** Shrinking list caps for one render pass. */
+interface Limits { targets: number; dirs: number }
+
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 const LIST_KEYS = new Set([
   'entries', 'files', 'links', 'directories', 'roots', 'known scope', 'unknown',
   'unobserved', 'protected files', 'identities', 'failed checks', 'non-exempt entries', 'notes',
 ])
 
-const ZH_KEY = {
+const ZH_KEY: Record<string, string> = {
   'non-exempt entries': '非豁免条目',
   'entries': '目标',
   'files': '文件',
@@ -43,7 +49,7 @@ const ZH_KEY = {
   'failed checks': '失败检查',
 }
 
-const EN_KEY = {
+const EN_KEY: Record<string, string> = {
   'non-exempt entries': 'non-exempt entries',
   'entries': 'targets',
   'files': 'files',
@@ -59,7 +65,7 @@ const EN_KEY = {
   'failed checks': 'failed checks',
 }
 
-const ACTION_ZH = {
+const ACTION_ZH: Record<string, string> = {
   'read-content': '读取内容',
   'copy-content': '复制内容',
   'write-content': '写入内容',
@@ -72,7 +78,7 @@ const ACTION_ZH = {
   'git-worktree-remove': '移除工作树',
 }
 
-const ACTION_EN = {
+const ACTION_EN: Record<string, string> = {
   'read-content': 'read',
   'copy-content': 'copy',
   'write-content': 'write',
@@ -87,7 +93,7 @@ const ACTION_EN = {
 
 /** Known scope notes translated for the card; unknown notes keep their raw text
  * but are labelled as original wording so a user can still tell what they are. */
-const ZH_NOTE = {
+const ZH_NOTE: Record<string, string> = {
   'unresolved dynamic operand; credential name referenced in text': '动态操作数无法解析；文本中出现凭据名',
   'recursion unproven for an otherwise known target': '已知目标未能证明递归范围',
   'a preceding write in the same call can change this target set before it executes': '同一次调用中前置写入可能改变目标集',
@@ -96,7 +102,7 @@ const ZH_NOTE = {
 }
 
 /** Redact one scope-derived string before display (shared credential redactor). */
-function redactValue(value) {
+function redactValue(value: unknown): string {
   const text = typeof value === 'string' ? value : String(value ?? '')
   if (text === '') return ''
   try {
@@ -109,7 +115,7 @@ function redactValue(value) {
 }
 
 /** Redact every element of a scope list; non-strings are stringified then redacted. */
-function redactList(value) {
+function redactList(value: unknown): string[] {
   if (!Array.isArray(value)) return []
   return value.map((entry) => redactValue(typeof entry === 'string' ? entry : String(entry ?? '')))
 }
@@ -121,10 +127,11 @@ function redactList(value) {
  * drop or misclassify a target.
  * @returns {{key:string,label:string,value:string}[]}
  */
-function scopeSegmentsFromStructure(scope) {
-  const segments = []
+function scopeSegmentsFromStructure(scope: unknown): Segment[] {
+  const segments: Segment[] = []
   if (!scope || typeof scope !== 'object' || Array.isArray(scope)) return segments
-  const pushList = (key, label, values) => {
+  const s = scope as Record<string, unknown>
+  const pushList = (key: string, label: string, values: unknown): void => {
     if (Array.isArray(values) && values.length > 0) {
       const items = redactList(values)
       // `items` keeps the exact structured members (a path may itself contain
@@ -133,57 +140,57 @@ function scopeSegmentsFromStructure(scope) {
       segments.push({ key, label, value: items.join('; '), items })
     }
   }
-  if (Array.isArray(scope.identities) && scope.identities.length > 0) {
-    const value = scope.identities.map((hit) => {
+  if (Array.isArray(s.identities) && s.identities.length > 0) {
+    const value = s.identities.map((hit) => {
       const path = redactValue(hit?.path || '(unresolved)')
       return `${redactValue(hit?.ruleId)} at ${path} (${redactValue(hit?.action || 'operation')})`
     }).join('; ')
     segments.push({ key: 'identities', label: 'identities', value })
   }
-  if (Array.isArray(scope.protected) && scope.protected.length > 0) {
-    const value = scope.protected.map((hit) => `${redactValue(hit?.path)} (${redactValue(hit?.action)})`).join('; ')
+  if (Array.isArray(s.protected) && s.protected.length > 0) {
+    const value = s.protected.map((hit) => `${redactValue(hit?.path)} (${redactValue(hit?.action)})`).join('; ')
     segments.push({ key: 'protected files', label: 'protected files', value })
   }
-  const countText = scopeCountText(scope)
+  const countText = scopeCountText(scope as Scope | null | undefined)
   if (countText !== undefined) {
     segments.push({ key: 'non-exempt entries', label: 'non-exempt entries', value: countText })
   }
-  pushList('entries', 'entries', scope.files)
-  pushList('links', 'links', scope.links)
-  pushList('directories', 'directories', scope.directories)
-  pushList('roots', 'roots', scope.roots)
-  pushList('known scope', 'known scope', scope.knownScope)
-  pushList('unobserved', 'unobserved', scope.unknown)
-  pushList('notes', 'notes', scope.notes)
-  if (Array.isArray(scope.issues) && scope.issues.length > 0) {
-    const value = scope.issues.map((issue) => redactValue(issue?.kind || issue?.reason || 'unspecified stage')).join('; ')
+  pushList('entries', 'entries', s.files)
+  pushList('links', 'links', s.links)
+  pushList('directories', 'directories', s.directories)
+  pushList('roots', 'roots', s.roots)
+  pushList('known scope', 'known scope', s.knownScope)
+  pushList('unobserved', 'unobserved', s.unknown)
+  pushList('notes', 'notes', s.notes)
+  if (Array.isArray(s.issues) && s.issues.length > 0) {
+    const value = s.issues.map((issue) => redactValue(issue?.kind || issue?.reason || 'unspecified stage')).join('; ')
     segments.push({ key: 'failed checks', label: 'failed checks', value })
   }
-  if (scope.exemptCount !== undefined) {
-    segments.push({ key: 'rebuildable-exempt entries observed', label: 'rebuildable-exempt entries observed', value: String(scope.exemptCount) })
+  if (s.exemptCount !== undefined) {
+    segments.push({ key: 'rebuildable-exempt entries observed', label: 'rebuildable-exempt entries observed', value: String(s.exemptCount) })
   }
   return segments
 }
 
-const splitList = value => String(value ?? '')
+const splitList = (value: unknown): string[] => String(value ?? '')
   .split('; ')
   .map((entry) => entry.trim())
   .filter((entry) => entry && entry !== '…' && entry !== '...')
 
 /** Structured list members for one segment. Prefers the exact array captured from the
  * domain object; falls back to splitting a joined string only for any legacy shape. */
-function segmentItems(segment) {
+function segmentItems(segment: Segment): string[] {
   return Array.isArray(segment.items) ? segment.items : splitList(segment.value)
 }
 
-function unique(items) {
-  const out = []
+function unique(items: string[]): string[] {
+  const out: string[] = []
   for (const item of items) if (item && !out.includes(item)) out.push(item)
   return out
 }
 
 /** The numeric total from a count value (`21` or `at least 21`), else undefined. */
-function numericCount(countRaw) {
+function numericCount(countRaw: unknown): number | undefined {
   const text = String(countRaw ?? '').trim()
   if (!text) return undefined
   const atLeast = /at least\s+(\d+)/i.exec(text)
@@ -194,25 +201,25 @@ function numericCount(countRaw) {
 
 /** Render a list. `totalOverride` (a real count) wins over the shown length so a
  * truncated `renderList` (`a; b; …`) still reports the true total, never the ellipsis. */
-function formatZhList(items, max, totalOverride) {
+function formatZhList(items: string[], max: number, totalOverride?: number): string {
   const list = unique(items)
-  const total = Number.isFinite(totalOverride) && totalOverride > list.length ? totalOverride : list.length
+  const total = Number.isFinite(totalOverride) && (totalOverride as number) > list.length ? totalOverride : list.length
   if (total === 0) return ''
   if (total === list.length && list.length <= max) return list.join('、')
   const shown = list.slice(0, max)
   return `${shown.join('、')}${shown.length > 0 ? ' ' : ''}等共 ${total} 项`
 }
 
-function formatEnList(items, max, totalOverride) {
+function formatEnList(items: string[], max: number, totalOverride?: number): string {
   const list = unique(items)
-  const total = Number.isFinite(totalOverride) && totalOverride > list.length ? totalOverride : list.length
+  const total = Number.isFinite(totalOverride) && (totalOverride as number) > list.length ? totalOverride : list.length
   if (total === 0) return ''
   if (total === list.length && list.length <= max) return list.join(', ')
   const shown = list.slice(0, max)
   return `${shown.join(', ')}${shown.length > 0 ? ', ' : ''}and ${total} total`
 }
 
-function countEn(value) {
+function countEn(value: unknown): string {
   const text = String(value ?? '').trim()
   const atLeast = /at least\s+(\d+)/i.exec(text)
   if (atLeast) return `at least ${atLeast[1]}`
@@ -221,7 +228,7 @@ function countEn(value) {
 }
 
 /** English singular/plural for the entry noun based on the leading count. */
-function entryWordEn(value) {
+function entryWordEn(value: unknown): string {
   const text = String(value ?? '').trim()
   const atLeast = /at least\s+(\d+)/i.exec(text)
   const leading = /^\d+/.exec(text)
@@ -230,7 +237,7 @@ function entryWordEn(value) {
 }
 
 /** Entry-count phrase for the dedicated move/worktree cards (empty when absent). */
-function countPhraseZh(countRaw) {
+function countPhraseZh(countRaw: unknown): string {
   const text = String(countRaw ?? '').trim()
   if (!text) return ''
   const atLeast = /at least\s+(\d+)/i.exec(text)
@@ -239,7 +246,7 @@ function countPhraseZh(countRaw) {
   return leading ? `${leading[0]} 个条目` : ''
 }
 
-function countPhraseEn(countRaw) {
+function countPhraseEn(countRaw: unknown): string {
   const text = String(countRaw ?? '').trim()
   if (!text) return ''
   const atLeast = /at least\s+(\d+)/i.exec(text)
@@ -249,7 +256,7 @@ function countPhraseEn(countRaw) {
 }
 
 /** Chinese delete head without stray spaces: 若干 / 至少 N / N. */
-function deleteHeadZh(countRaw) {
+function deleteHeadZh(countRaw: unknown): string {
   const text = String(countRaw ?? '').trim()
   if (!text) return '将删除若干条目'
   const atLeast = /at least\s+(\d+)/i.exec(text)
@@ -259,7 +266,7 @@ function deleteHeadZh(countRaw) {
 }
 
 /** Extract the `.git` path from an unobserved "would also be destroyed" note. */
-function gitDestroyPath(value) {
+function gitDestroyPath(value: unknown): string {
   if (typeof value !== 'string' || !/\.git|git metadata/i.test(value)) return ''
   const cleaned = value.replace(/\s*would also be destroyed.*$/i, '').trim()
   const at = /\bat\s+(.+)$/i.exec(cleaned)
@@ -269,7 +276,7 @@ function gitDestroyPath(value) {
 }
 
 /** Drop the English boilerplate but keep meaning for a non-git unobserved note. */
-function unobservedZh(value) {
+function unobservedZh(value: unknown): string {
   return String(value)
     .replace(/\s*would also be destroyed\s*/i, ' ')
     .replace(/\bgit metadata\b/gi, 'Git 元数据')
@@ -277,26 +284,26 @@ function unobservedZh(value) {
     .trim()
 }
 
-function translateActionsZh(value) {
+function translateActionsZh(value: unknown): string {
   return String(value).replace(/\s*\(([a-z][a-z-]*)\)/g, (match, action) => (
     ACTION_ZH[action] ? `（${ACTION_ZH[action]}）` : match
   ))
 }
 
-function translateActionsEn(value) {
+function translateActionsEn(value: unknown): string {
   return String(value).replace(/\s*\(([a-z][a-z-]*)\)/g, (match, action) => (
     ACTION_EN[action] ? ` (${ACTION_EN[action]})` : match
   ))
 }
 
 /** One note translated for Chinese display (known map first). */
-function noteZhValue(note) {
+function noteZhValue(note: string): string | undefined {
   return ZH_NOTE[note] ?? ZH_NOTE[note.trim()] ?? undefined
 }
 
 /** Split a notes value into known notes using greedy longest matching, so a
  * compound known note (`a; b`) is never broken into two unknown fragments. */
-function splitNotes(value) {
+function splitNotes(value: unknown): string[] {
   const whole = String(value ?? '').trim()
   if (!whole) return []
   const parts = whole.split('; ').map((note) => note.trim()).filter(Boolean)
@@ -321,7 +328,7 @@ function splitNotes(value) {
   return notes
 }
 
-function renderNotesZh(notes) {
+function renderNotesZh(notes: string[]): string {
   const mapped = []
   const unknown = []
   for (const note of notes) {
@@ -335,12 +342,12 @@ function renderNotesZh(notes) {
   return parts.join('；')
 }
 
-function renderNotesEn(notes) {
+function renderNotesEn(notes: string[]): string {
   const list = unique(notes)
   return list.length > 0 ? `Note: ${list.join('; ')}` : ''
 }
 
-function humanScopeZh(segments) {
+function humanScopeZh(segments: Segment[]): string {
   const parts = []
   for (const segment of segments) {
     if (!segment.key) {
@@ -359,7 +366,7 @@ function humanScopeZh(segments) {
   return parts.join('；')
 }
 
-function humanScopeEn(segments) {
+function humanScopeEn(segments: Segment[]): string {
   const parts = []
   for (const segment of segments) {
     if (!segment.key) {
@@ -380,7 +387,7 @@ function humanScopeEn(segments) {
 
 /** Shared extraction for delete-family scopes. Unknown flags/keys stay out of the
  * card (they remain in the audit reason); `notes` are carried for the card. */
-function deleteClauses(segments) {
+function deleteClauses(segments: Segment[]): { countRaw: string; gitPath: string; includesGitMetadata: boolean; targets: string[]; dirs: string[]; unenumerable: string[]; notes: string[] } {
   let countRaw = ''
   let gitPath = ''
   const targets = []
@@ -446,13 +453,13 @@ function deleteClauses(segments) {
 }
 
 /** One non-enumerable part for Chinese: token-like values get an "原文" marker. */
-function unenumerableEntryZh(item) {
+function unenumerableEntryZh(item: unknown): string {
   const text = String(item ?? '').trim()
   if (!text) return ''
   return /[\s*]/.test(text) ? text : `原文：${text}`
 }
 
-function renderDeleteZh(segments, ruleIds, limits) {
+function renderDeleteZh(segments: Segment[], ruleIds: string[], limits: Limits): string {
   const { countRaw, gitPath, includesGitMetadata, targets, dirs, unenumerable, notes } = deleteClauses(segments)
   const head = `${deleteHeadZh(countRaw)}（规则 ${ruleIds.join(',')}）`
   const clauses = []
@@ -470,7 +477,7 @@ function renderDeleteZh(segments, ruleIds, limits) {
   return `需要你确认（仅本次）：${tail}。批准只对本次调用有效。`
 }
 
-function renderDeleteEn(segments, ruleIds, limits) {
+function renderDeleteEn(segments: Segment[], ruleIds: string[], limits: Limits): string {
   const { countRaw, gitPath, includesGitMetadata, targets, dirs, unenumerable, notes } = deleteClauses(segments)
   const head = `it will delete ${countEn(countRaw)} ${entryWordEn(countRaw)} (rule ${ruleIds.join(',')})`
   const clauses = []
@@ -488,16 +495,16 @@ function renderDeleteEn(segments, ruleIds, limits) {
   return `Confirmation needed (this call only): ${tail}. The approval applies to this call only.`
 }
 
-function worktreeNoteZh(notes) {
+function worktreeNoteZh(notes: string[]): string {
   const mapped = notes.map((note) => noteZhValue(note) ?? `原文：${note}`)
   return mapped.join('；')
 }
 
-function worktreeNoteEn(notes) {
+function worktreeNoteEn(notes: string[]): string {
   return notes.join('; ')
 }
 
-function renderWorktreeZh(segments, ruleIds, limits) {
+function renderWorktreeZh(segments: Segment[], ruleIds: string[], limits: Limits): string {
   const { countRaw, targets, dirs, notes } = deleteClauses(segments)
   const noteText = worktreeNoteZh(notes)
   const countText = countPhraseZh(countRaw)
@@ -510,7 +517,7 @@ function renderWorktreeZh(segments, ruleIds, limits) {
   return `需要你确认（仅本次）：将移除 Git 工作树${noteText ? `（${noteText}）` : ''}${countText ? `，涉及 ${countText}` : ''}。${listText}批准只对本次调用有效。`
 }
 
-function renderWorktreeEn(segments, ruleIds, limits) {
+function renderWorktreeEn(segments: Segment[], ruleIds: string[], limits: Limits): string {
   const { countRaw, targets, dirs, notes } = deleteClauses(segments)
   const noteText = worktreeNoteEn(notes)
   const countText = countPhraseEn(countRaw)
@@ -523,7 +530,7 @@ function renderWorktreeEn(segments, ruleIds, limits) {
   return `Confirmation needed (this call only): it will remove a Git worktree${noteText ? ` (${noteText})` : ''}${countText ? `, affecting ${countText}` : ''}. ${listText}The approval applies to this call only.`
 }
 
-function renderMoveZh(segments, ruleIds, limits) {
+function renderMoveZh(segments: Segment[], ruleIds: string[], limits: Limits): string {
   const { countRaw, targets, dirs, notes } = deleteClauses(segments)
   const countText = countPhraseZh(countRaw)
   const noteText = renderNotesZh(notes)
@@ -536,7 +543,7 @@ function renderMoveZh(segments, ruleIds, limits) {
   return `需要你确认（仅本次）：将移动这些来源（原位置不再保留）${countText ? `，涉及 ${countText}` : ''}。${listText}${noteText ? `${noteText}。` : ''}批准只对本次调用有效。`
 }
 
-function renderMoveEn(segments, ruleIds, limits) {
+function renderMoveEn(segments: Segment[], ruleIds: string[], limits: Limits): string {
   const { countRaw, targets, dirs, notes } = deleteClauses(segments)
   const countText = countPhraseEn(countRaw)
   const noteText = renderNotesEn(notes)
@@ -549,11 +556,11 @@ function renderMoveEn(segments, ruleIds, limits) {
   return `Confirmation needed (this call only): it will move these sources (the original locations will not remain)${countText ? `, affecting ${countText}` : ''}. ${listText}${noteText ? `${noteText}. ` : ''}The approval applies to this call only.`
 }
 
-const LIMIT_START = { targets: 6, dirs: 3 }
+const LIMIT_START: Limits = { targets: 6, dirs: 3 }
 const MAX_LENGTH = 600
 
 /** Build with shrinking list caps until it fits, then hard-cap as a last resort. */
-function renderLimited(render, segments, ruleIds) {
+function renderLimited(render: (segments: Segment[], ruleIds: string[], limits: Limits) => string, segments: Segment[], ruleIds: string[]): string {
   let limits = { ...LIMIT_START }
   let out = render(segments, ruleIds, limits)
   while (out.length > MAX_LENGTH && (limits.targets > 1 || limits.dirs > 1)) {
@@ -575,7 +582,7 @@ const DELETE_PREFIXES = ['data.delete.', 'data.git.', 'data.move.']
  * @param {string[]} ruleIds
  * @returns {{ en: string, zh: string }} never throws, never empty.
  */
-export function confirmSummary(scope, ruleIds) {
+export function confirmSummary(scope: unknown, ruleIds: unknown): { en: string; zh: string } {
   const ids = Array.isArray(ruleIds) ? ruleIds.map(String).filter(Boolean) : []
   const segments = scopeSegmentsFromStructure(scope)
   if (segments.length === 0) {

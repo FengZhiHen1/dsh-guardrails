@@ -21,20 +21,26 @@ export const Config = z.object({
   tightenOnly: z.const(true).default(true).loose().volatile(),
 }).default({}).loose()
 
-function snapshotConfig(config) {
+function snapshotConfig(config: unknown): unknown {
   if (!config || typeof config !== 'object' || Array.isArray(config)) return config
   return Object.fromEntries(Object.entries(config).map(([key, value]) => [key,
-    value && typeof value.get === 'function' ? value.get() : value]))
+    value && typeof (value as { get?: unknown }).get === 'function' ? (value as { get: () => unknown }).get() : value]))
 }
+
+/** Logger shape used by this entry (structural; a subset of the Cordis logger). */
+interface Logger { warn?: (message: string) => void; debug?: (...args: unknown[]) => void }
+
+/** Config-issue policy snapshot shape consumed by the warner. */
+interface IssuePolicy { configIssues?: { code?: unknown }[] }
 
 /**
  * Deduplicated config-issue warning: one line per distinct set of issue codes, so a
  * volatile config read on every call does not repeat the same warning. A changed
  * configuration (a new signature) warns again; only codes are printed, never values.
  */
-export function createConfigIssueWarner(logger) {
-  let lastSignature
-  return function warnConfigIssues(policy) {
+export function createConfigIssueWarner(logger: Logger | undefined) {
+  let lastSignature: string | undefined
+  return function warnConfigIssues(policy: IssuePolicy | null | undefined): void {
     const codes = [...new Set((policy?.configIssues ?? [])
       .map((issue) => issue?.code)
       .filter((code) => typeof code === 'string' && code !== ''))]
@@ -46,7 +52,17 @@ export function createConfigIssueWarner(logger) {
   }
 }
 
-export function apply(ctx, config = {}) {
+/** Minimal cordis-like host context used by this entry (structural boundary). */
+interface HostCtx {
+  logger?: (name: string) => Logger
+  tools: { executable: (...args: unknown[]) => unknown }
+  effect: (fn: () => unknown) => unknown
+  inject: (names: string[], fn: (ctx: HostCtx) => unknown) => unknown
+  fiber?: unknown
+  settings: { configure: (options: unknown, fiber: unknown) => unknown }
+}
+
+export function apply(ctx: HostCtx, config: unknown = {}) {
   const logger = ctx.logger?.('guardrails')
   const analyzer = createExecutionAnalyzer()
   const warnConfigIssues = createConfigIssueWarner(logger)
@@ -61,15 +77,15 @@ export function apply(ctx, config = {}) {
       const policy = snapshotConfig(config)
       // An invocation grant comes from ApprovalService. Reading one from a persistent
       // profile on every call would make that grant reusable.
-      if (policy && typeof policy === 'object') delete policy.allowOnce
+      if (policy && typeof policy === 'object') delete (policy as { allowOnce?: unknown }).allowOnce
       const normalized = normalizePolicy(policy)
       warnConfigIssues(normalized)
       return normalized
     },
-    diagnose(gaps) {
+    diagnose(gaps: { kind?: unknown; code?: unknown }[]) {
       // Logs identify the missing capability without repeating submitted source or paths.
       const kinds = [...new Set(gaps.map((gap) => gap.kind ?? gap.code).filter(Boolean))]
-      if (kinds.length) logger?.debug('Execution analysis coverage: %s', kinds.join(', '))
+      if (kinds.length) logger?.debug?.('Execution analysis coverage: %s', kinds.join(', '))
     },
   })
   installRedaction(ctx)

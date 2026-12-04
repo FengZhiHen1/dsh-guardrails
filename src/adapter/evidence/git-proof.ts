@@ -15,11 +15,28 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { gitWorktreeRemoveDecision } from '../git-evidence.js'
+import { gitWorktreeRemoveDecision, type WorktreeVerdict } from '../git-evidence.js'
 
 const runFile = promisify(execFile)
 const GIT_TIMEOUT_MS = 10_000
 const GIT_MAX_BUFFER = 1 << 20 // 1 MiB of porcelain/clean output
+
+/** Injected git runner (tests); the default runner spawns git. */
+type GitRun = (argv: string[], options: { timeout: number }) => Promise<{ stdout?: unknown }>
+
+/** One probe outcome: ok with stdout, or failure with optional numeric code / deadline flag. */
+interface ProbeResult { ok: boolean; stdout?: string; code?: number | null; deadline?: boolean }
+
+/** Parsed proof result for a bounded dry-run git probe. */
+interface ProofResult {
+  state: 'known' | 'unknown'
+  reason?: string
+  entries?: { path: string; isDirectory: boolean }[]
+  paths?: string[]
+  inProgress?: boolean
+  markers?: string[]
+  gitDir?: string
+}
 
 function gitEnvironment() {
   const env = { ...process.env }
@@ -35,9 +52,9 @@ function gitEnvironment() {
   return env
 }
 
-function callTimeout(deadlineAt) {
+function callTimeout(deadlineAt?: number): number {
   if (!Number.isFinite(deadlineAt)) return GIT_TIMEOUT_MS
-  const remaining = deadlineAt - Date.now()
+  const remaining = (deadlineAt as number) - Date.now()
   return remaining <= 0 ? 0 : Math.max(1, Math.min(GIT_TIMEOUT_MS, remaining))
 }
 
@@ -45,7 +62,7 @@ function callTimeout(deadlineAt) {
  * Run one git probe. `run` (tests) receives the argv and supplies stdout; the default
  * runner spawns `git` with a sanitized environment, bounded timeout and bounded buffer.
  */
-async function probe(argv, { deadlineAt, signal, run }) {
+async function probe(argv: string[], { deadlineAt, signal, run }: { deadlineAt?: number; signal?: AbortSignal; run?: GitRun }): Promise<ProbeResult> {
   const timeout = callTimeout(deadlineAt)
   if (timeout === 0) return { ok: false, deadline: true }
   try {
@@ -60,7 +77,8 @@ async function probe(argv, { deadlineAt, signal, run }) {
     return { ok: true, stdout: typeof stdout === 'string' ? stdout : String(stdout ?? '') }
   } catch (error) {
     if (signal?.aborted) throw signal.reason ?? error
-    return { ok: false, code: typeof error?.code === 'number' ? error.code : null }
+    const err = error as { code?: unknown }
+    return { ok: false, code: typeof err.code === 'number' ? err.code : null }
   }
 }
 
@@ -70,7 +88,7 @@ async function probe(argv, { deadlineAt, signal, run }) {
  * "Would skip repository" lines are accepted. A `-z`-quoted path or any other line makes
  * the output unparseable => unknown (never a partial count).
  */
-export function parseCleanProof(stdout) {
+export function parseCleanProof(stdout: unknown): ProofResult {
   const entries = []
   for (const line of String(stdout).split(/\r?\n/)) {
     if (line.trim() === '') continue
@@ -86,8 +104,8 @@ export function parseCleanProof(stdout) {
 }
 
 /** Probe what a real `git clean -d [-x]` in `cwd` would remove (always a dry run). */
-export async function proveClean({ cwd, ignored = false, deadlineAt, signal, run } = {}) {
-  const argv = ['-C', cwd, 'clean', '-n', '-d']
+export async function proveClean({ cwd, ignored = false, deadlineAt, signal, run }: { cwd?: string; ignored?: boolean; deadlineAt?: number; signal?: AbortSignal; run?: GitRun } = {}): Promise<ProofResult> {
+  const argv = ['-C', cwd as string, 'clean', '-n', '-d']
   if (ignored === true) argv.push('-x')
   const result = await probe(argv, { deadlineAt, signal, run })
   if (!result.ok) return { state: 'unknown', reason: result.deadline ? 'deadline' : 'git-clean-failed' }
@@ -99,7 +117,7 @@ export async function proveClean({ cwd, ignored = false, deadlineAt, signal, run
  * "XY <path>", renames "R  old -> new" (both sides affected). C-quoted paths and
  * unrepresentable names are refused (unknown), never silently decoded.
  */
-export function parseRestoreProof(stdout) {
+export function parseRestoreProof(stdout: unknown): ProofResult {
   const paths = []
   for (const line of String(stdout).split(/\r?\n/)) {
     if (line.trim() === '') continue
@@ -121,9 +139,9 @@ export function parseRestoreProof(stdout) {
  * branch, so only an explicit `--` makes them provable. The caller owns the ambiguity
  * decision: the provided `paths` are already the resolved pathspec set.
  */
-export async function proveRestore({ cwd, paths, deadlineAt, signal, run } = {}) {
+export async function proveRestore({ cwd, paths, deadlineAt, signal, run }: { cwd?: string; paths?: string[]; deadlineAt?: number; signal?: AbortSignal; run?: GitRun } = {}): Promise<ProofResult> {
   if (!Array.isArray(paths) || paths.length === 0) return { state: 'known', paths: [] }
-  const result = await probe(['-C', cwd, 'status', '--porcelain', '-uno', '--', ...paths], { deadlineAt, signal, run })
+  const result = await probe(['-C', cwd as string, 'status', '--porcelain', '-uno', '--', ...paths], { deadlineAt, signal, run })
   if (!result.ok) return { state: 'unknown', reason: result.deadline ? 'deadline' : 'git-restore-failed' }
   return parseRestoreProof(result.stdout)
 }
@@ -134,7 +152,7 @@ export async function proveRestore({ cwd, paths, deadlineAt, signal, run } = {})
  * `run` injection is forwarded so tests stay deterministic. Verdicts are
  * { kind: 'count' | 'deny' | 'unknown', ... } and every failure stays fail-closed.
  */
-export async function proveWorktreeRemove({ cwd, path: targetPath, deadlineAt, run } = {}) {
+export async function proveWorktreeRemove({ cwd, path: targetPath, deadlineAt, run }: { cwd?: string; path?: string; deadlineAt?: number; run?: GitRun } = {}): Promise<WorktreeVerdict> {
   // The decision module bounds every probe with deadlineAt and its own sanitized
   // environment; a past deadline yields `unknown` without spawning git.
   return gitWorktreeRemoveDecision({ cwd, path: targetPath, deadlineAt, run })
@@ -170,7 +188,7 @@ const ABORT_STATE_MARKERS = Object.freeze([
  * `consume` (shared evidence budget) is optional; each marker lstat consumes one unit.
  * The shared deadline bounds the git call AND the marker checks; cancellation rethrows.
  */
-export async function proveAbortState({ cwd, deadlineAt, signal, run, consume } = {}) {
+export async function proveAbortState({ cwd, deadlineAt, signal, run, consume }: { cwd?: string; deadlineAt?: number; signal?: AbortSignal; run?: GitRun; consume?: () => boolean } = {}): Promise<ProofResult> {
   if (typeof cwd !== 'string' || cwd === '') return { state: 'unknown', reason: 'git-cwd-unresolved' }
   if (signal?.aborted) throw signal.reason ?? new Error('guardrails: evidence cancelled')
   const directory = await probe(['-C', cwd, 'rev-parse', '--absolute-git-dir'], { deadlineAt, signal, run })
@@ -184,13 +202,14 @@ export async function proveAbortState({ cwd, deadlineAt, signal, run, consume } 
   const markers = []
   for (const marker of ABORT_STATE_MARKERS) {
     if (signal?.aborted) throw signal.reason ?? new Error('guardrails: evidence cancelled')
-    if (Number.isFinite(deadlineAt) && Date.now() > deadlineAt) return { state: 'unknown', reason: 'deadline' }
+    if (Number.isFinite(deadlineAt) && Date.now() > (deadlineAt as number)) return { state: 'unknown', reason: 'deadline' }
     if (typeof consume === 'function' && !consume()) return { state: 'unknown', reason: 'budget' }
     let info
     try {
       info = await fs.lstat(path.join(gitDir, marker.name))
     } catch (error) {
-      if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') continue // proven absent
+      const err = error as { code?: unknown }
+      if (err.code === 'ENOENT' || err.code === 'ENOTDIR') continue // proven absent
       return { state: 'unknown', reason: 'abort-state-unreadable' }
     }
     if (marker.kind === 'directory' ? info.isDirectory() : info.isFile()) markers.push(marker.name)

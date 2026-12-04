@@ -18,7 +18,8 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 export class PosixParseError extends Error {
-  constructor(code, message, options) { super(message, options); this.name = 'PosixParseError'; this.code = code; }
+  code: string;
+  constructor(code: string, message: string, options?: ErrorOptions) { super(message, options); this.name = 'PosixParseError'; this.code = code; }
 }
 
 // Node types the official typed JSON may contain; anything else is refused
@@ -27,21 +28,39 @@ const STRUCTURAL_TYPES = new Set(['File', 'CallExpr', 'Block', 'Subshell', 'Bina
 const REDIRECT_OPERATORS = ['>', '>>', '<', '<>', '<&', '>&', '>|', '<<', '<<-', '<<<', '&>', '&>>'];
 const AST_NODE_BUDGET = 200000;
 
-// Verified vendored binary, resolved and checksum-checked once per process.
-let verifiedBinary = null;
+// shfmt emits a typed-JSON AST from an external binary; no TypeScript types exist for it,
+// so nodes are an explicit dynamic seam, re-validated structurally at every access below.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type ShfmtNode = any
 
-async function verifiedShfmt() {
+/** One reduced shell word (provable facts only). */
+type WordInfo = { dynamic: true } | { dynamic: false; text: string; quoted: boolean; glob: boolean }
+
+/** One redirect fact attached to a command. */
+interface ShellRedirect { operator: string; target: string | null; heredoc: boolean; heredocBody?: string }
+
+/** One command fact emitted from the AST. */
+interface ShellCommand { name: string | null; args: (string | null)[]; words: WordInfo[]; redirects: ShellRedirect[]; scope: string; condition: string }
+
+/** One pending iterative-traversal frame. */
+interface PendingFrame { node: ShfmtNode; scope: string; redirects: ShellRedirect[]; gated: boolean }
+
+// Verified vendored binary, resolved and checksum-checked once per process.
+let verifiedBinary: string | null = null;
+
+async function verifiedShfmt(): Promise<string> {
   if (verifiedBinary) return verifiedBinary;
-  const manifest = JSON.parse(await readFile(new URL('../../../../vendor/shfmt/manifest.json', import.meta.url), 'utf8'));
+  const manifest = JSON.parse(await readFile(fileURLToPath(new URL('../../../../vendor/shfmt/manifest.json', import.meta.url)), 'utf8'));
   const entry = manifest.binaries[`${process.platform}-${process.arch}`];
   if (!entry) throw new PosixParseError('UNAVAILABLE', 'Unsupported shfmt platform');
   const url = new URL(`../../../../vendor/shfmt/${entry.file}`, import.meta.url);
+  const binPath = fileURLToPath(url);
   let binary;
-  try { binary = await readFile(url); } catch (error) { throw new PosixParseError('UNAVAILABLE', 'Local shfmt binary unavailable', { cause: error }); }
+  try { binary = await readFile(binPath); } catch (error) { throw new PosixParseError('UNAVAILABLE', 'Local shfmt binary unavailable', { cause: error }); }
   if (createHash('sha256').update(binary).digest('hex') !== entry.sha256) throw new PosixParseError('INTEGRITY', 'shfmt SHA256 mismatch');
   // npm packing on Windows drops Unix executable bits; restore only the verified binary.
-  if (process.platform !== 'win32') await chmod(url, 0o755);
-  verifiedBinary = fileURLToPath(url);
+  if (process.platform !== 'win32') await chmod(binPath, 0o755);
+  verifiedBinary = binPath;
   return verifiedBinary;
 }
 
@@ -53,7 +72,7 @@ async function verifiedShfmt() {
  * flag) and `glob` means an UNQUOTED glob metacharacter stays in the word (the
  * shell will expand it into a pattern target at run time).
  */
-function wordInfo(parts, quoted = false) {
+function wordInfo(parts: unknown, quoted = false): WordInfo {
   if (!Array.isArray(parts)) throw new TypeError('Missing shell word parts');
   let text = '';
   let quotedAny = quoted;
@@ -95,13 +114,13 @@ function wordInfo(parts, quoted = false) {
  * Unavailable positions leave the body unextractable (undefined), which keeps
  * the existing coverage-gap behavior instead of guessing.
  */
-function heredocBodyText(redir, sourceBytes) {
+function heredocBodyText(redir: ShfmtNode, sourceBytes: Buffer): string | undefined {
   const hdoc = redir.Hdoc
   if (!hdoc || !Array.isArray(hdoc.Parts) || !hdoc.Pos || !hdoc.End) return undefined
   const start = hdoc.Pos.Offset
   const end = hdoc.End.Offset
   if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start || end > sourceBytes.length) return undefined
-  const delimiter = redir.Word ? wordInfo(redir.Word.Parts) : { dynamic: true };
+  const delimiter: WordInfo = redir.Word ? wordInfo(redir.Word.Parts) : { dynamic: true };
   const delimiterStart = !delimiter.dynamic && delimiter.text.length > 0 && end - delimiter.text.length >= start
     ? end - delimiter.text.length
     : end;
@@ -127,17 +146,17 @@ function heredocBodyText(redir, sourceBytes) {
  * @throws {TypeError} If AST structure or operators are unsupported.
  * @throws {RangeError} If the AST exceeds the traversal budget.
  */
-export function posixCommands(ast, sourceBytes) {
+export function posixCommands(ast: ShfmtNode, sourceBytes: Buffer): { commands: ShellCommand[]; unknown: string[] } {
   if (ast?.Type !== 'File' || (ast.Stmts !== undefined && !Array.isArray(ast.Stmts))) throw new TypeError('Not a shfmt File');
-  const commands = [];
-  const unknown = new Set();
-  const functions = new Set();
+  const commands: ShellCommand[] = [];
+  const unknown = new Set<string>();
+  const functions = new Set<string>();
   // Iterative traversal bounds JS stack use even for deeply nested valid ASTs.
-  const pending = [{ node: ast, scope: 'script', redirects: [], gated: false }];
+  const pending: PendingFrame[] = [{ node: ast, scope: 'script', redirects: [], gated: false }];
   let nodes = 0;
   while (pending.length) {
     if (++nodes > AST_NODE_BUDGET) throw new RangeError('Shell AST node budget exceeded');
-    const { node, scope, redirects, gated } = pending.pop();
+    const { node, scope, redirects, gated } = pending.pop() as PendingFrame;
     if (!node || typeof node !== 'object') continue;
     if (Array.isArray(node)) { for (let i = node.length - 1; i >= 0; i--) pending.push({ node: node[i], scope, redirects, gated }); continue; }
     if (node.Type === 'FuncDecl') { functions.add(node.Name?.Value); continue; }
@@ -152,23 +171,24 @@ export function posixCommands(ast, sourceBytes) {
     if (node.Type === 'IfClause') { unknown.add('Bash conditional statement gates execution'); childGated = true; }
     if (node.Type === 'CaseClause') { unknown.add('Bash case statement gates execution'); childGated = true; }
     const nextScope = ['CmdSubst', 'ProcSubst', 'Subshell'].includes(node.Type) ? node.Type : scope;
-    const nextRedirects = node.Redirs ? node.Redirs.map((redir) => {
+    const nextRedirects: ShellRedirect[] = node.Redirs ? node.Redirs.map((redir: ShfmtNode) => {
       if (!Number.isInteger(redir.Op)) throw new TypeError('Malformed shell redirection');
       const operator = REDIRECT_OPERATORS[redir.Op - 54];
       if (!operator) throw new TypeError('Unknown shfmt redirection');
-      const target = redir.Word ? wordInfo(redir.Word.Parts) : { dynamic: true };
+      const target = redir.Word ? wordInfo(redir.Word.Parts) : { dynamic: true as const };
       const body = (operator === '<<' || operator === '<<-') && sourceBytes instanceof Uint8Array
         ? heredocBodyText(redir, sourceBytes)
         : undefined;
-      return {
+      const fact: ShellRedirect = {
         operator,
         target: target.dynamic ? null : target.text,
         heredoc: Boolean(redir.Hdoc),
-        ...(body !== undefined && { heredocBody: body }),
       };
+      if (body !== undefined) fact.heredocBody = body;
+      return fact;
     }) : nextScope !== scope ? [] : redirects;
     if (node.Type === 'CallExpr' && node.Args?.length) {
-      const words = node.Args.map((word) => wordInfo(word.Parts));
+      const words = node.Args.map((word: ShfmtNode) => wordInfo(word.Parts)) as WordInfo[];
       if (words.some((word) => word.dynamic)) unknown.add('Dynamic command or argument');
       commands.push({
         name: words[0].dynamic ? null : words[0].text,
@@ -186,7 +206,7 @@ export function posixCommands(ast, sourceBytes) {
       if (value && typeof value === 'object' && !['Pos', 'End', 'Position', 'Comments', 'Last'].includes(key)) pending.push({ node: value, scope: nextScope, redirects: nextRedirects, gated: childGated });
     }
   }
-  for (const command of commands) if (functions.has(command.name)) unknown.add('Invocation of locally defined Bash function');
+  for (const command of commands) if (functions.has(command.name as string)) unknown.add('Invocation of locally defined Bash function');
   return { commands, unknown: [...unknown] };
 }
 
@@ -197,7 +217,7 @@ export function posixCommands(ast, sourceBytes) {
  * @param {AbortSignal=} signal
  * @returns {Promise<{commands:Array,unknown:string[]}>}
  */
-export async function parsePosix(source, dialect, limits, signal) {
+export async function parsePosix(source: string, dialect: unknown, limits: { timeoutMs: number; maxInputBytes: number; maxOutputBytes: number }, signal?: AbortSignal): Promise<{ commands: ShellCommand[]; unknown: string[] }> {
   if (typeof source !== 'string' || Buffer.byteLength(source) > limits.maxInputBytes) {
     throw new PosixParseError('INPUT_LIMIT', 'Shell input exceeded budget or is not text');
   }
@@ -205,13 +225,15 @@ export async function parsePosix(source, dialect, limits, signal) {
   const binary = await verifiedShfmt();
   // `-ln` selects the language dialect: bash or posix (shfmt's POSIX mode). Never guess.
   const languageDialect = dialect === 'posix' ? 'posix' : 'bash';
-  const text = await new Promise((resolve, reject) => {
+  const text = await new Promise<string>((resolve, reject) => {
     const child = spawn(binary, ['-ln', languageDialect, '--to-json'], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
-    const chunks = [];
+    const chunks: Buffer[] = [];
     let size = 0;
     let diagnostics = 0;
     let settled = false;
-    const finish = (fn) => (value) => {
+    // Promise settle helper: resolve and reject share one guarded call path.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const finish = (fn: (value: any) => void) => (value: any): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -237,7 +259,7 @@ export async function parsePosix(source, dialect, limits, signal) {
     });
     child.stdin.end(source);
   });
-  let ast;
+  let ast: ShfmtNode;
   try { ast = JSON.parse(text); } catch (error) { throw new PosixParseError('PROTOCOL', 'Invalid shfmt AST', { cause: error }); }
   try { return posixCommands(ast, Buffer.from(source, 'utf8')); } catch (error) {
     if (error instanceof PosixParseError) throw error;
