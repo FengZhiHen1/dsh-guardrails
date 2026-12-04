@@ -5,7 +5,7 @@
  * Ordinary (unmarked) `.env` files are deliberately absent: only a Profile
  * `sensitiveFiles` mark protects them (需求 R-05, DSR-015 C+A); the template
  * names `.env.example`/`.env.sample`/`.env.template` were never carriers. */
-export const CRED_BASENAMES = new Set([
+export const CRED_BASENAMES: Set<string> = new Set([
   'id_rsa', 'id_ed25519', 'id_ecdsa', 'id_dsa', 'id_ed25519_sk', 'id_ecdsa_sk',
   '.npmrc', '.pypirc', '.netrc', '.pgpass', '.git-credentials', '.my.cnf',
   '.credentials.yaml', '.auteur-media-secret',
@@ -15,7 +15,7 @@ export const CRED_BASENAMES = new Set([
  * The 2026-11 additions are the confirmed core CLI/cloud credential carriers
  * (kubectl, docker, gh, gcloud, azure, MariaDB/MySQL option file); extension
  * classes (`.pem`/`.key`) and directory-level entries stay excluded (R-04). */
-export const CRED_COMBOS = [
+export const CRED_COMBOS: string[][] = [
   ['.aws', 'credentials'], ['system32', 'config', 'sam'],
   ['system32', 'config', 'security'], ['system32', 'config', 'system'],
   ['.kube', 'config'], ['.docker', 'config.json'],
@@ -31,12 +31,12 @@ export const CRED_COMBOS = [
   ['.azure', 'accessTokens.json'], ['.azure', 'accessToken.json'],
 ]
 /** Hive transaction logs retain the inherited protection. */
-export const CRED_BASENAME_PREFIXES = ['ntuser.dat', 'usrclass.dat']
+export const CRED_BASENAME_PREFIXES: string[] = ['ntuser.dat', 'usrclass.dat']
 /** Public key suffix excluded from credential-carrier matching. */
 export const PUBLIC_KEY_SUFFIX = '.pub'
 
 /** Lower-cased basenames for a case-insensitive credential-name text scan. */
-const CRED_BASENAME_SET = new Set([...CRED_BASENAMES].map((name) => name.toLowerCase()))
+const CRED_BASENAME_SET: Set<string> = new Set([...CRED_BASENAMES].map((name) => name.toLowerCase()))
 /** A PEM/DER private-key header in free command text. */
 const PRIVATE_KEY_HEADER = /-----\s*BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/i
 
@@ -47,9 +47,10 @@ const PRIVATE_KEY_HEADER = /-----\s*BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/i
  * and never match (R-05). It answers "does this text reference a credential-bearing file
  * name or a private key header?"; it can only raise a confirmation, never grant one.
  */
-export function textMentionsCredential(text) {
+export function textMentionsCredential(text: string): boolean {
   if (typeof text !== 'string' || text.length === 0) return false
   if (PRIVATE_KEY_HEADER.test(text)) return true
+  // eslint-disable-next-line no-useless-escape -- regex preserved verbatim from the hardened tokenizer.
   const tokens = text.split(/[\s"'`=:;,,()\[\]{}<>|&]+/)
   for (const token of tokens) {
     if (!token) continue

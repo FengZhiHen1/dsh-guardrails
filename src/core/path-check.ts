@@ -4,8 +4,9 @@
 import path from 'node:path'
 
 /** Normalize Windows separators while retaining POSIX filename semantics. */
-export const slash = (value) => String(value).replace(/\\/g, '/')
+export const slash = (value: string): string => String(value).replace(/\\/g, '/')
 /** Recognize drive, UNC and POSIX absolute paths. */
-export const isAbsolutePath = (value) => path.win32.isAbsolute(value) || path.posix.isAbsolute(value)
+export const isAbsolutePath = (value: string): boolean => path.win32.isAbsolute(value) || path.posix.isAbsolute(value)
 /** Split a display path into nonempty lexical segments. */
-export const segmentsOf = (value) => slash(value).split('/').filter((segment) => segment && segment !== '.')
+export const segmentsOf = (value: string): string[] =>
+  slash(value).split('/').filter((segment) => segment && segment !== '.')
