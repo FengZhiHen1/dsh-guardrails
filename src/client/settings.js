@@ -30,6 +30,14 @@ window.__ModuleLoader__.load({
         alwaysAskHint: '当宿主以关闭审批的方式运行（例如完全访问）时，改经交互问答通道弹确认，而不是静默拒绝。没有客户端应答的无人值守会话，以及委派给子代理的会话，仍会拒绝（子代理无法询问用户，请回到父会话执行）。',
         timeout: '审批等待时间', seconds: '秒', timeoutShort: '默认 120 秒，最长 3600 秒。', timeoutHelpLabel: '审批等待时间说明',
         timeoutHint: '超时或取消后拒绝本次操作，迟到的批准不再生效。',
+        preset: '防护预设', presetHint: '标准为当前出厂默认；最小仅保留强制底线；扩展在标准上启用领域识别包。',
+        presetHelpLabel: '关于防护预设',
+        presetHelp: '标准：全部可配置检测启用，等于当前默认。最小：仅保留灾难性拒绝、必检故障与受保护凭据，关闭其余检测与领域包；不推荐用于可能发生不可逆破坏的环境。扩展：标准并启用全部领域识别包。任何预设都不能关闭灾难性拒绝、必检故障与受保护凭据。',
+        presetMinimal: '最小', presetStandard: '标准（默认）', presetExtended: '扩展',
+        domainPacks: '领域识别包', domainPacksHint: '为特定工具域补充命令识别；启用只会增加识别，不改变强制保护。实际识别随规则包分析接入后生效。',
+        domainPacksHelpLabel: '关于领域识别包',
+        domainPacksHelp: '领域包为 Terraform、Pulumi 等工具域补充命令识别与语义事实，命中只产出结构化风险证据，不会关闭其他规则或强制保护。',
+        packTerraform: 'Terraform', packPulumi: 'Pulumi',
         loading: '正在读取配置…', unavailable: '当前无法读取此插件配置。请确认插件已启用并重新打开此页。',
         readOnly: '当前连接只允许查看配置。', save: '保存', saving: '保存中…',
         approvalAllow: '允许一次', approvalReject: '拒绝',
@@ -51,6 +59,14 @@ window.__ModuleLoader__.load({
         alwaysAskHint: 'When the host runs with approvals disabled (for example full access), ask through the interactive question channel instead of refusing silently. Headless sessions without a client, and delegated subagent sessions, still refuse (a child cannot ask you; run it from the parent session).',
         timeout: 'Approval wait', seconds: 'seconds', timeoutShort: 'Default: 120 seconds. Maximum: 3600 seconds.', timeoutHelpLabel: 'About the approval wait',
         timeoutHint: 'Timeout or cancellation refuses the operation; late approval cannot authorize it.',
+        preset: 'Protection preset', presetHint: 'Standard is the current default; Minimal keeps only forced safety; Extended adds domain-recognition packs to Standard.',
+        presetHelpLabel: 'About protection presets',
+        presetHelp: 'Standard: every configurable detection enabled, equal to the current default. Minimal: keeps only catastrophic denies, check failures and protected credentials; every other detection and domain pack is off, and it is not recommended where irreversible damage is possible. Extended: Standard plus every domain-recognition pack. No preset can disable catastrophic denies, check failures or protected credentials.',
+        presetMinimal: 'Minimal', presetStandard: 'Standard (default)', presetExtended: 'Extended',
+        domainPacks: 'Domain-recognition packs', domainPacksHint: 'Adds command recognition for specific tool domains; enabling one only adds recognition and never changes forced protections. Recognition takes effect once rule-pack analysis is wired in.',
+        domainPacksHelpLabel: 'About domain-recognition packs',
+        domainPacksHelp: 'Domain packs add command recognition and semantic facts for tool domains such as Terraform and Pulumi. A hit only produces structured risk evidence; it never disables another rule or a forced protection.',
+        packTerraform: 'Terraform', packPulumi: 'Pulumi',
         loading: 'Loading settings…', unavailable: 'Settings are unavailable. Confirm the plugin is enabled and reopen this page.',
         readOnly: 'This connection can only view settings.', save: 'Save', saving: 'Saving…',
         approvalAllow: 'Allow once', approvalReject: 'Reject',
@@ -67,8 +83,20 @@ window.__ModuleLoader__.load({
       builtin: ['builtinHelpLabel', 'builtinHint'],
       alwaysAsk: ['alwaysAskHelpLabel', 'alwaysAskHint'],
       timeout: ['timeoutHelpLabel', 'timeoutHint'],
+      preset: ['presetHelpLabel', 'presetHelp'],
+      domainPacks: ['domainPacksHelpLabel', 'domainPacksHelp'],
       scope: ['scopeHelpLabel', 'scopeBody'],
     }
+    // The shipped preset names and their default domain-pack sets. Kept in sync with
+    // src/core/presets.ts by hand: this browser bundle is copied verbatim and cannot
+    // import the TypeScript core, so the small stable list is duplicated here.
+    const PRESET_NAMES = ['minimal', 'standard', 'extended']
+    const PRESET_PACK_DEFAULTS = { minimal: [], standard: [], extended: ['native.terraform', 'native.pulumi'] }
+    const PRESET_LABEL_KEYS = { minimal: 'presetMinimal', standard: 'presetStandard', extended: 'presetExtended' }
+    const DOMAIN_PACKS = [
+      { id: 'native.terraform', labelKey: 'packTerraform' },
+      { id: 'native.pulumi', labelKey: 'packPulumi' },
+    ]
     const css = `
 .gr-settings{box-sizing:border-box;display:flex;flex-direction:column;width:100%;min-width:0;color:var(--dsw-alias-label-primary);font:inherit}
 .gr-settings .gr-note{margin:0 0 12px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}
@@ -95,6 +123,8 @@ window.__ModuleLoader__.load({
 .gr-settings .gr-check input{flex:0 0 auto;width:16px;height:16px;margin:0;accent-color:var(--dsw-alias-brand-primary);cursor:inherit}
 .gr-settings .gr-check input:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}
 .gr-settings .gr-check:has(input:disabled){cursor:default;opacity:.5}
+.gr-settings .gr-check-list{display:flex;flex-direction:column;gap:6px}
+.gr-settings .gr-select{width:100%;max-width:320px;cursor:pointer}
 .gr-settings .gr-number{display:flex;align-items:center;gap:8px}
 .gr-settings .gr-number .gr-input{width:120px}
 .gr-settings .gr-suffix{font-size:13px;color:var(--dsw-alias-label-secondary)}
@@ -118,7 +148,14 @@ window.__ModuleLoader__.load({
       const builtin = typeof value?.builtinSensitiveAsk === 'boolean' ? value.builtinSensitiveAsk : true
       const alwaysAsk = typeof value?.alwaysAsk === 'boolean' ? value.alwaysAsk : true
       const timeout = Number.isInteger(value?.askTimeoutMs) && value.askTimeoutMs > 0 ? value.askTimeoutMs : 120000
-      return { files: files.join('\n'), builtin, alwaysAsk, seconds: String(timeout / 1000) }
+      const preset = PRESET_NAMES.includes(value?.preset) ? value.preset : 'standard'
+      const served = value?.domainPacks && typeof value.domainPacks === 'object' && !Array.isArray(value.domainPacks) ? value.domainPacks : {}
+      const defaults = PRESET_PACK_DEFAULTS[preset]
+      const domainPacks = {}
+      for (const pack of DOMAIN_PACKS) {
+        domainPacks[pack.id] = typeof served[pack.id] === 'boolean' ? served[pack.id] : defaults.includes(pack.id)
+      }
+      return { files: files.join('\n'), builtin, alwaysAsk, seconds: String(timeout / 1000), preset, domainPacks }
     }
     function parseDraft(draft) {
       const sensitiveFiles = draft.files.split(/\r?\n/).filter(line => line.trim() !== '')
@@ -126,7 +163,13 @@ window.__ModuleLoader__.load({
       const milliseconds = Math.round(seconds * 1000)
       if (!draft.seconds.trim() || !Number.isFinite(seconds) || seconds <= 0 || seconds > 3600 || Math.abs(milliseconds - seconds * 1000) > 0.000001) return { error: 'timeoutError' }
       if (sensitiveFiles.length > 1024 || sensitiveFiles.some(path => path.length > 32768 || /[\0*?]/.test(path) || !(/^[A-Za-z]:[\\/]/.test(path) || path.startsWith('/') || path.startsWith('\\\\')))) return { error: 'pathError' }
-      return { value: { sensitiveFiles, builtinSensitiveAsk: draft.builtin, alwaysAsk: draft.alwaysAsk !== false, askTimeoutMs: milliseconds } }
+      const preset = PRESET_NAMES.includes(draft.preset) ? draft.preset : 'standard'
+      const defaults = PRESET_PACK_DEFAULTS[preset]
+      const domainPacks = {}
+      for (const pack of DOMAIN_PACKS) {
+        domainPacks[pack.id] = typeof draft.domainPacks?.[pack.id] === 'boolean' ? draft.domainPacks[pack.id] : defaults.includes(pack.id)
+      }
+      return { value: { sensitiveFiles, builtinSensitiveAsk: draft.builtin, alwaysAsk: draft.alwaysAsk !== false, askTimeoutMs: milliseconds, preset, domainPacks } }
     }
     function Editor({ form, t }) {
       const snapshot = form?.state
@@ -146,10 +189,30 @@ window.__ModuleLoader__.load({
       const baseline = toDraft(snapshot.value)
       const draft = edit?.draft ?? baseline
       const parsed = parseDraft(draft)
-      const dirty = edit !== null && (draft.files !== baseline.files || draft.builtin !== baseline.builtin || draft.alwaysAsk !== baseline.alwaysAsk || draft.seconds !== baseline.seconds)
+      const packsEqual = DOMAIN_PACKS.every(pack => draft.domainPacks[pack.id] === baseline.domainPacks[pack.id])
+      const dirty = edit !== null && (draft.files !== baseline.files || draft.builtin !== baseline.builtin || draft.alwaysAsk !== baseline.alwaysAsk || draft.seconds !== baseline.seconds || draft.preset !== baseline.preset || !packsEqual)
       const locked = !snapshot.writable || outcome === 'saving'
       function change(key, value) {
         setEdit(previous => ({ revision: previous?.revision ?? snapshot.revision, draft: { ...(previous?.draft ?? baseline), [key]: value } }))
+        setOutcome('idle')
+      }
+      // Selecting a preset resets the pack toggles to that preset's own defaults; the
+      // user may then toggle individual packs.
+      function changePreset(preset) {
+        const defaults = PRESET_PACK_DEFAULTS[preset] ?? []
+        setEdit(previous => {
+          const current = previous?.draft ?? baseline
+          const domainPacks = {}
+          for (const pack of DOMAIN_PACKS) domainPacks[pack.id] = defaults.includes(pack.id)
+          return { revision: previous?.revision ?? snapshot.revision, draft: { ...current, preset, domainPacks } }
+        })
+        setOutcome('idle')
+      }
+      function changePack(id, on) {
+        setEdit(previous => {
+          const current = previous?.draft ?? baseline
+          return { revision: previous?.revision ?? snapshot.revision, draft: { ...current, domainPacks: { ...current.domainPacks, [id]: on } } }
+        })
         setOutcome('idle')
       }
       async function save(event) {
@@ -179,6 +242,22 @@ window.__ModuleLoader__.load({
       return h('form', { className: 'gr-settings', onSubmit: save, 'aria-busy': outcome === 'saving' },
         h('style', null, css),
         !snapshot.writable ? h('p', { role: 'status', className: 'gr-note' }, t('readOnly')) : null,
+        h('div', { className: 'gr-field' },
+          h('div', { className: 'gr-label-row' }, h('label', { htmlFor: uid + '-preset' }, t('preset')), helpButton('preset')),
+          h('select', { id: uid + '-preset', className: 'gr-input gr-select', value: draft.preset, disabled: locked,
+            'aria-describedby': describedBy(uid + '-preset-short', openHelp === 'preset' ? helpId('preset') : ''),
+            onChange: event => changePreset(event.target.value) },
+            ...PRESET_NAMES.map(name => h('option', { key: name, value: name }, t(PRESET_LABEL_KEYS[name])))),
+          h('p', { id: uid + '-preset-short', className: 'gr-hint' }, t('presetHint')),
+          helpRegion('preset')),
+        h('div', { className: 'gr-field' },
+          h('div', { className: 'gr-label-row' }, h('label', null, t('domainPacks')), helpButton('domainPacks')),
+          h('div', { className: 'gr-check-list' },
+            ...DOMAIN_PACKS.map(pack => h('label', { key: pack.id, className: 'gr-check' },
+              h('input', { type: 'checkbox', checked: draft.domainPacks[pack.id] === true, disabled: locked, onChange: event => changePack(pack.id, event.target.checked) }),
+              t(pack.labelKey)))),
+          h('p', { className: 'gr-hint' }, t('domainPacksHint')),
+          helpRegion('domainPacks')),
         h('div', { className: 'gr-field' },
           h('div', { className: 'gr-label-row' }, h('label', { htmlFor: uid + '-files' }, t('files')), helpButton('files')),
           h('textarea', { id: uid + '-files', className: 'gr-textarea', rows: 5, value: draft.files, disabled: locked, spellCheck: false,
