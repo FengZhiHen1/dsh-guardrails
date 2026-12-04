@@ -19,5 +19,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["spike/**/*.ts", "src/**/*.ts"]
+  "include": ["index.ts", "spike/**/*.ts", "src/**/*.ts"]
 }

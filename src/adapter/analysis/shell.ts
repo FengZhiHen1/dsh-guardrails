@@ -94,16 +94,153 @@ const DEFAULT_PARSER_LIMITS = Object.freeze({ timeoutMs: 5000, maxInputBytes: 26
 const PARSER_LIMIT_KEYS = ['timeoutMs', 'maxInputBytes', 'maxOutputBytes', 'maxConcurrent', 'maxQueue', 'pwshPath', 'spawnProcess'];
 const SUPPORTED_LANGUAGES = new Set(['bash', 'posix', 'powershell']);
 
+/** Target context carried by a shell unit (structural; all fields optional). */
+interface ShellContext {
+  [key: string]: unknown
+  domain?: string
+  cwd?: string
+  platform?: string
+  distribution?: string
+  user?: string
+}
+
+/** One shell unit submitted for analysis. */
+interface ShellUnit {
+  [key: string]: unknown
+  unitId: string
+  source: { kind: string; text: unknown }
+  language?: string
+  context?: ShellContext
+  origin?: unknown
+  scriptArgs?: unknown
+}
+
+/** Structural view of one command produced by the shared parser. */
+interface ShellCommand {
+  name: string | null
+  args: (string | null)[]
+  words?: unknown
+  redirects?: unknown
+  scope?: string
+  condition?: string
+  pipelineIndex?: unknown
+  pipelineSource?: unknown
+}
+
+interface ParsedShell { commands: ShellCommand[]; unknown?: unknown[] }
+
+type GapFn = (kind: string, origin?: unknown) => void
+type StepFn = (count?: number) => void
+type ChildFn = (input: unknown) => void
+type OriginFn = (index: number, name: string | null) => Record<string, unknown>
+type ContextFn = (cmd: ShellCommand) => Record<string, unknown>
+type ConditionFn = (cmd: ShellCommand) => string
+type CandidateFn = (kind: string, reason: string, knownScope?: unknown, origin?: unknown) => void
+
+/** Options object handed to env.command / env.operation (parallel fact channels). */
+interface EmitPayload {
+  [key: string]: unknown
+  origin: Record<string, unknown>
+  context: Record<string, unknown>
+  condition: string
+  powershell?: true
+  patterns?: boolean[]
+  dataArgs?: boolean[]
+  literalOperands?: boolean[]
+  pipeline?: { index: number; source: string | null }
+  heredocs?: { operator: string; body: string }[]
+}
+type EmitCommandFn = (name: string | null, args: unknown[], payload: EmitPayload) => void
+type EmitOperationFn = (action: string, target: unknown, options: EmitPayload) => void
+
+/** Environment handed to analyze (structural; an absent emitter drops its channel). */
+interface ShellEnv {
+  [key: string]: unknown
+  signal?: AbortSignal
+  command?: EmitCommandFn
+  operation?: EmitOperationFn
+  child?: ChildFn
+  gap?: GapFn
+  candidate?: CandidateFn
+  step?: StepFn
+  limits?: unknown
+}
+
+interface ShellAnalyzerLimits {
+  [key: string]: unknown
+  maxCommands?: number
+  maxChildren?: number
+  parser?: unknown
+  timeoutMs?: number
+  maxInputBytes?: number
+  maxOutputBytes?: number
+  maxConcurrent?: number
+  maxQueue?: number
+}
+interface ParserPool {
+  parse(kind: string, text: string, options: { signal?: AbortSignal }): Promise<unknown>
+  dispose?(): Promise<void> | void
+}
+interface ShellAnalyzerOptions { parsers?: ParserPool; limits?: ShellAnalyzerLimits }
+interface ShellArgLimits { maxCommands: number; maxChildren: number }
+interface ShellState { commands: number; children: number }
+
+interface EmitCommandArgs {
+  cmd: ShellCommand
+  index: number
+  name: string | null
+  args: (string | null)[]
+  language: string
+  command: EmitCommandFn
+  step: StepFn
+  state: ShellState
+  limits: ShellArgLimits
+  emitGap: (kind: string) => void
+  emitContext: ContextFn
+  commandOrigin: OriginFn
+}
+interface EmitRedirectsArgs {
+  operation: EmitOperationFn
+  commandOrigin: OriginFn
+  emitContext: ContextFn
+  conditionOf: ConditionFn
+  step: StepFn
+  state: ShellState
+  limits: ShellArgLimits
+  emitGap: (kind: string) => void
+  name: string | null
+}
+interface HandleWrapperArgs {
+  cmd: ShellCommand
+  index: number
+  name: string
+  posix: boolean
+  args: (string | null)[]
+  language: string
+  context: ShellContext
+  state: ShellState
+  limits: ShellArgLimits
+  emitGap: (kind: string) => void
+  child: ChildFn
+  step: StepFn
+  operation: EmitOperationFn
+  emitRedirects: (cmd: ShellCommand, index: number, args: EmitRedirectsArgs) => void
+  emitContext: ContextFn
+  commandOrigin: OriginFn
+  conditionOf: ConditionFn
+}
+
 /** PowerShell pipeline provenance for one parsed command (DSR-031 decision 9).
  * `index` is the command's 0-based slot in its PipelineAst; `source` is the text
  * of the IMMEDIATELY PRECEDING element only, as produced by the parser (literal
  * words only, bounded, no guessed dynamic content). Returns undefined when the
  * parser supplied no pipeline information (non-PowerShell dialect, injected
  * pool, or an older helper), so payload semantics stay unchanged there. */
-function pipelineOf(cmd) {
-  if (!Number.isSafeInteger(cmd?.pipelineIndex) || cmd.pipelineIndex < 0) return undefined;
+function pipelineOf(cmd: ShellCommand): { index: number; source: string | null } | undefined {
+  const index = cmd.pipelineIndex;
+  if (!Number.isSafeInteger(index) || (index as number) < 0) return undefined;
   const source = typeof cmd.pipelineSource === 'string' && cmd.pipelineSource.length > 0 ? cmd.pipelineSource : null;
-  return { index: cmd.pipelineIndex, source };
+  return { index: index as number, source };
 }
 
 /**
@@ -115,22 +252,22 @@ function pipelineOf(cmd) {
  *   timeoutMs?:number, maxInputBytes?:number, maxOutputBytes?:number,
  *   maxConcurrent?:number, maxQueue?:number}} [options.limits]
  */
-export function createShellAnalyzer(options = {}) {
-  const limits = { ...DEFAULT_LIMITS, ...options.limits };
+export function createShellAnalyzer(options: ShellAnalyzerOptions = {}) {
+  const limits = { ...DEFAULT_LIMITS, ...options.limits } as ShellArgLimits;
   const parserLimits = {
     ...DEFAULT_PARSER_LIMITS,
-    ...Object.fromEntries(PARSER_LIMIT_KEYS.filter((key) => options.limits && options.limits[key] !== undefined).map((key) => [key, options.limits[key]])),
+    ...Object.fromEntries(PARSER_LIMIT_KEYS.filter((key) => options.limits && options.limits?.[key] !== undefined).map((key) => [key, options.limits?.[key]])),
     ...(options.limits?.parser ?? {}),
   };
   const ownedParsers = options.parsers ? null : createShellParsers(parserLimits);
-  const parsers = options.parsers ?? ownedParsers;
+  const parsers = (options.parsers ?? ownedParsers) as ParserPool;
 
   /**
    * Analyze one shell unit and emit facts through `env`. Resolves with no
    * value; all results are delivered synchronously through the emitters
    * except the parser call.
    */
-  async function analyze(unit, env) {
+  async function analyze(unit: ShellUnit, env: ShellEnv): Promise<void> {
     if (!env || typeof env !== 'object') throw new TypeError('shell.analyze: env must be an object');
     if (!unit || typeof unit !== 'object') throw new TypeError('shell.analyze: unit must be an object');
     if (typeof unit.unitId !== 'string' || unit.unitId.length === 0) throw new TypeError('shell.analyze: unit.unitId must be a non-empty string');
@@ -138,17 +275,17 @@ export function createShellAnalyzer(options = {}) {
     if (!source || source.kind !== 'inline' || typeof source.text !== 'string') {
       throw new TypeError('shell.analyze: unit.source must be { kind: "inline", text: string }');
     }
-    const context = unit.context ?? {};
+    const context: ShellContext = unit.context ?? {};
     if (typeof context !== 'object') throw new TypeError('shell.analyze: unit.context must be an object');
-    const origin = (unit.origin && typeof unit.origin === 'object') ? unit.origin : {};
+    const origin: Record<string, unknown> = (unit.origin && typeof unit.origin === 'object') ? (unit.origin as Record<string, unknown>) : {};
 
     const language = unit.language === 'pwsh' ? 'powershell' : unit.language;
-    const command = env.command ?? (() => {});
-    const operation = env.operation ?? (() => {});
-    const child = env.child ?? (() => {});
-    const gap = env.gap ?? (() => {});
-    const candidate = env.candidate ?? (() => {});
-    const step = env.step ?? (() => {});
+    const command: EmitCommandFn = env.command ?? (() => {});
+    const operation: EmitOperationFn = env.operation ?? (() => {});
+    const child: ChildFn = env.child ?? (() => {});
+    const gap: GapFn = env.gap ?? (() => {});
+    const candidate: CandidateFn = env.candidate ?? (() => {});
+    const step: StepFn = env.step ?? (() => {});
 
     if (typeof language !== 'string' || !SUPPORTED_LANGUAGES.has(language)) {
       gap('unsupported-language', origin);
@@ -161,8 +298,8 @@ export function createShellAnalyzer(options = {}) {
     // Windows host; inherited inputs keep their declared platform.
     const pathMod = domain === 'wsl' || platform === 'linux' ? path.posix : platform === 'win32' ? path.win32 : path;
 
-    const unitContext = () => {
-      const value = { dialect: language, domain };
+    const unitContext = (): Record<string, unknown> => {
+      const value: Record<string, unknown> = { dialect: language, domain };
       if (platform) value.platform = platform;
       if (context.distribution !== undefined) value.distribution = context.distribution;
       if (context.user !== undefined) value.user = context.user;
@@ -170,30 +307,30 @@ export function createShellAnalyzer(options = {}) {
     };
 
     step(1); // parse work
-    let parsed;
+    let parsed: ParsedShell;
     try {
       parsed = language === 'powershell'
-        ? await parsers.parse('powershell', source.text, { signal: env.signal })
-        : await parsePosix(source.text, language, parserLimits, env.signal);
+        ? await parsers.parse('powershell', source.text, { signal: env.signal }) as ParsedShell
+        : await parsePosix(source.text, language, parserLimits as Parameters<typeof parsePosix>[2], env.signal);
     } catch (error) {
       // Parser syntax failure -> partial analysis, triaged by main through the
       // gap channel. Resource/infrastructure failures and cancellation
       // propagate so the caller fails closed.
-      if (error?.code === 'SYNTAX') { gap('parse-error', origin); return; }
+      if ((error as { code?: unknown } | null | undefined)?.code === 'SYNTAX') { gap('parse-error', origin); return; }
       throw error;
     }
 
-    const state = { commands: 0, children: 0 };
-    const gapKinds = new Set();
+    const state: ShellState = { commands: 0, children: 0 };
+    const gapKinds = new Set<string>();
     let controlFlowSeen = false;
-    const emitGap = (kind) => {
+    const emitGap = (kind: string): void => {
       if (kind === 'control-flow') controlFlowSeen = true;
       if (gapKinds.has(kind)) return;
       gapKinds.add(kind);
       gap(kind, origin);
     };
-    const commandOrigin = (index, name) => ({ ...origin, commandIndex: index, commandName: name });
-    const conditionOf = (cmd) => {
+    const commandOrigin: OriginFn = (index, name) => ({ ...origin, commandIndex: index, commandName: name });
+    const conditionOf = (cmd: ShellCommand): string => {
       if (language === 'powershell') {
         // Scriptblock/subexpression scope is gated execution. Top-level scope
         // is only provably unconditional when the unit has no control-flow
@@ -204,12 +341,12 @@ export function createShellAnalyzer(options = {}) {
       return cmd.condition ?? 'unknown';
     };
     const SUBSHELL_SCOPES = new Set(['CmdSubst', 'Subshell', 'ProcSubst']);
-    const emitContext = (cmd) => {
+    const emitContext = (cmd: ShellCommand): Record<string, unknown> => {
       const value = unitContext();
       // A command inside a command substitution/subshell runs with that
       // subshell's cwd, which this analysis does not track: its cwd stays
       // unprovable (omitted) rather than inheriting the parent's.
-      const subshell = cmd !== undefined && SUBSHELL_SCOPES.has(cmd.scope);
+      const subshell = cmd !== undefined && SUBSHELL_SCOPES.has(cmd.scope as string);
       if (!subshell && trackedCwd !== undefined) value.cwd = trackedCwd;
       return value;
     };
@@ -255,10 +392,10 @@ export function createShellAnalyzer(options = {}) {
       }
     }
 
-    async function trackCd(cmd) {
+    async function trackCd(cmd: ShellCommand): Promise<void> {
       // A cd inside a command substitution/subshell does not change the parent
       // shell's cwd: never propagate it, never flag it.
-      if (language !== 'powershell' && SUBSHELL_SCOPES.has(cmd.scope)) return;
+      if (language !== 'powershell' && SUBSHELL_SCOPES.has(cmd.scope as string)) return;
       const arg = trackableCdArgument(Array.isArray(cmd.args) ? cmd.args : []);
       const scopeOk = cmd.scope === undefined || cmd.scope === 'script' || cmd.scope === 'file';
       if (arg !== null && domain === 'host' && scopeOk && typeof trackedCwd === 'string') {
@@ -274,10 +411,10 @@ export function createShellAnalyzer(options = {}) {
       emitGap('state-mutation');
     }
 
-    function emitCommand({ cmd, index, name, args, language: dialect, command: emitCommandFn, step: stepFn, state: st, limits: budget, emitGap: emitGapLocal, emitContext: ctxFn, commandOrigin: originFn }) {
+    function emitCommand({ cmd, index, name, args, language: dialect, command: emitCommandFn, step: stepFn, state: st, limits: budget, emitGap: emitGapLocal, emitContext: ctxFn, commandOrigin: originFn }: EmitCommandArgs): void {
       if (st.commands >= budget.maxCommands) { emitGapLocal('budget-commands'); return; }
       const powershell = dialect === 'powershell';
-      const payload = {
+      const payload: EmitPayload = {
         origin: originFn(index, name),
         context: ctxFn(cmd),
         condition: conditionOf(cmd),
@@ -305,7 +442,7 @@ export function createShellAnalyzer(options = {}) {
       st.commands += 1;
     }
 
-    function emitRedirects(cmd, index, { operation: emitOperationFn, commandOrigin: originFn, emitContext: ctxFn, conditionOf: condFn, step: stepFn, state: st, limits: budget, emitGap: emitGapLocal, name }) {
+    function emitRedirects(cmd: ShellCommand, index: number, { operation: emitOperationFn, commandOrigin: originFn, emitContext: ctxFn, conditionOf: condFn, step: stepFn, state: st, limits: budget, emitGap: emitGapLocal, name }: EmitRedirectsArgs): void {
       for (const redirect of Array.isArray(cmd.redirects) ? cmd.redirects : []) {
         const action = redirect.operator === '>' || redirect.operator === '>|' || redirect.operator === '&>' ? 'truncate-content'
           : redirect.operator === '>>' || redirect.operator === '&>>' ? 'write-content'
@@ -337,7 +474,7 @@ export function createShellAnalyzer(options = {}) {
      * non-shell programs) stays a plain command fact for the shared catalog.
      * Returns true when the wrapper was consumed.
      */
-    async function handleWrapper({ cmd, index, name, posix, args, language: dialect, context: ctx, state: st, limits: budget, emitGap: emitGapLocal, child: emitChild, step: stepFn, operation: emitOperationFn, emitRedirects: redirectFn, emitContext: ctxFn, commandOrigin: originFn, conditionOf: condFn }) {
+    async function handleWrapper({ cmd, index, name, posix, args, state: st, limits: budget, emitGap: emitGapLocal, child: emitChild, step: stepFn, operation: emitOperationFn, emitRedirects: redirectFn, emitContext: ctxFn, commandOrigin: originFn, conditionOf: condFn }: HandleWrapperArgs): Promise<boolean> {
       const { trusted, base, qualified } = wrapperName(name, { posix });
       if (qualified) {
         // A path-qualified interpreter-shaped name (e.g. /tmp/bash) is not a
