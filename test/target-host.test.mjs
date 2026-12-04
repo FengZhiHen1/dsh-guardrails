@@ -15,14 +15,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { installGate, displayReasonOf } from '../src/adapter/dsh-gate.js'
+import { installGate, displayReasonOf } from '../dist/src/adapter/dsh-gate.js'
 import {
   planExecution,
   requiresAnalysis,
   hasInlineHttpCredential,
   sessionCwd,
   effectiveCwd,
-} from '../src/adapter/dsh-input.js'
+} from '../dist/src/adapter/dsh-input.js'
 
 // ---------------------------------------------------------------------------
 // Minimal fake Cordis context
@@ -473,8 +473,8 @@ test('grep on an explicit protected file plans read-content and the decision ask
 
   // Evidence layer over the plan: the protected path surfaces with the read action,
   // and the pure decision point returns the credential.file.read confirmation.
-  const { collectEvidence } = await import('../src/adapter/evidence/index.js')
-  const { decide, isProtectedPath } = await import('../src/core/decision.js')
+  const { collectEvidence } = await import('../dist/src/adapter/evidence/index.js')
+  const { decide, isProtectedPath } = await import('../dist/src/core/decision.js')
   const policy = { sensitiveFiles: ['E:/ws/secrets.env'] }
   const evidence = await collectEvidence(plan.analysis, { policy, fsProvider: searchFsFake(), isProtectedPath })
   assert.ok(evidence.protectedHits.some((hit) => hit.path === 'E:/ws/secrets.env' && hit.action === 'read-content'),
@@ -498,8 +498,8 @@ test('grep include filters matches only; a missing path records no target (DSR-0
 
   // Even a builtin-named workspace scan never yields a protected hit: directory-level
   // search never triggers (DSR-015).
-  const { collectEvidence } = await import('../src/adapter/evidence/index.js')
-  const { decide, isProtectedPath } = await import('../src/core/decision.js')
+  const { collectEvidence } = await import('../dist/src/adapter/evidence/index.js')
+  const { decide, isProtectedPath } = await import('../dist/src/core/decision.js')
   const evidence = await collectEvidence(workspaceScan.analysis, { policy: null, fsProvider: searchFsFake(), isProtectedPath })
   assert.deepEqual(evidence.protectedHits, [])
   assert.equal(decide(evidence, null).kind, 'allow')
@@ -517,8 +517,8 @@ test('glob plans a metadata query and decide never confirms it (R-04)', async ()
 
   // Even when the search base itself names a builtin carrier, the metadata action
   // surfaces as a hit but never confirms.
-  const { collectEvidence } = await import('../src/adapter/evidence/index.js')
-  const { decide, isProtectedPath } = await import('../src/core/decision.js')
+  const { collectEvidence } = await import('../dist/src/adapter/evidence/index.js')
+  const { decide, isProtectedPath } = await import('../dist/src/core/decision.js')
   const named = await planExecution(ctx, execution({ name: 'glob', args: { pattern: '**/*', path: '.npmrc' } }))
   assert.equal(named.analysis.operations[0].action, 'metadata')
   assert.deepEqual(named.analysis.operations[0].target, { kind: 'pattern', base: '.npmrc', pattern: '**/*' })
@@ -683,7 +683,7 @@ test('partial and fault analyses surface their gaps through diagnose', async () 
 
 test('invalid shell input is a bounded fault at the gate boundary', async () => {
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
-  const { renderDecision } = await import('../src/core/decision.js')
+  const { renderDecision } = await import('../dist/src/core/decision.js')
   const deps = fakeDeps()
   deps.renderDecision = renderDecision
   installGate(ctx, deps)
@@ -700,7 +700,7 @@ test('invalid shell input is a bounded fault at the gate boundary', async () => 
 
 test('a relative working directory fault explains the absolute-path alternative', async () => {
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL, services: { workingDirectory: { get: () => undefined } } })
-  const { renderDecision } = await import('../src/core/decision.js')
+  const { renderDecision } = await import('../dist/src/core/decision.js')
   const deps = fakeDeps()
   deps.renderDecision = renderDecision
   installGate(ctx, deps)
@@ -713,7 +713,7 @@ test('a relative working directory fault explains the absolute-path alternative'
 
 test('a patch-parse fault carries the real gap code in its trigger', async () => {
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
-  const { decide, renderDecision } = await import('../src/core/decision.js')
+  const { decide, renderDecision } = await import('../dist/src/core/decision.js')
   const deps = fakeDeps()
   deps.collectEvidence = (analysis) => ({
     analysisStatus: analysis.status,
@@ -741,7 +741,7 @@ test('a patch-parse fault carries the real gap code in its trigger', async () =>
 })
 
 test('internal invariant faults all tell the user to report the rule id', async () => {
-  const { renderDecision } = await import('../src/core/decision.js')
+  const { renderDecision } = await import('../dist/src/core/decision.js')
   for (const stage of ['GUARD_DECISION_INVALID', 'GUARD_RENDER_FAILED', 'GUARD_CONFIRM_UNSCOPED']) {
     const text = renderDecision({
       kind: 'deny',
@@ -758,7 +758,7 @@ test('internal invariant faults all tell the user to report the rule id', async 
 })
 
 test('a git-evidence check failure is a rendered recovery block, not an internal error', async () => {
-  const { decide, renderDecision } = await import('../src/core/decision.js')
+  const { decide, renderDecision } = await import('../dist/src/core/decision.js')
   const CLEAN = {
     analysisStatus: 'complete', operations: [], candidates: [], gaps: [], identities: [],
     inventory: null, protectedHits: [], exemptions: [], issues: [],
@@ -911,7 +911,7 @@ test('caller cancellation during analysis denies and never grants', async () => 
 
 test('missing completed analysis at the final guard is a bounded fault; skips never need one', async () => {
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
-  const { renderDecision } = await import('../src/core/decision.js')
+  const { renderDecision } = await import('../dist/src/core/decision.js')
   const deps = fakeDeps()
   deps.renderDecision = renderDecision
   installGate(ctx, deps)
@@ -928,7 +928,7 @@ test('missing completed analysis at the final guard is a bounded fault; skips ne
 
 test('plugin unload aborts the lifetime; the guard refuses afterwards', async () => {
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
-  const { renderDecision } = await import('../src/core/decision.js')
+  const { renderDecision } = await import('../dist/src/core/decision.js')
   const deps = fakeDeps()
   deps.renderDecision = renderDecision
   installGate(ctx, deps)
@@ -944,7 +944,7 @@ test('plugin unload aborts the lifetime; the guard refuses afterwards', async ()
 
 test('a cancelled guard refusal is a rendered fault block, not a single line', async () => {
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
-  const { renderDecision } = await import('../src/core/decision.js')
+  const { renderDecision } = await import('../dist/src/core/decision.js')
   const deps = fakeDeps()
   deps.renderDecision = renderDecision
   installGate(ctx, deps)
@@ -1475,7 +1475,7 @@ test('an unknown unobserved token is shown as original wording and stays in the 
   const scope = { count: 1, countKind: 'exact', files: ['/a'], unknown: ['custom-flag-x'] }
   const log = []
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL, services: { approval: approvalService(['allowed-once'], log) } })
-  const { renderDecision } = await import('../src/core/decision.js')
+  const { renderDecision } = await import('../dist/src/core/decision.js')
   const deps = fakeDeps({ verdict: { kind: 'confirm', ruleId: 'data.delete.bulk', reason: 'a deletion needs confirmation', scope } })
   deps.renderDecision = renderDecision
   installGate(ctx, deps)

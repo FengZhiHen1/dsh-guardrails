@@ -12,8 +12,8 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
-import { createExecutionAnalyzer } from '../src/adapter/analysis/index.js'
-import { decide } from '../src/core/decision.js'
+import { createExecutionAnalyzer } from '../dist/src/adapter/analysis/index.js'
+import { decide } from '../dist/src/core/decision.js'
 
 const CORPUS_URL = new URL('./fixtures/coverage-corpus/operations.json', import.meta.url)
 const DOMAINS = ['filesystem', 'git', 'system-infra', 'network-remote', 'cloud-db', 'containers']

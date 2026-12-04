@@ -53,6 +53,9 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      - name: Build (compile sources to dist/)
+        run: pnpm build
+
       - name: Test (ordinary source suite; runtime cases skip without a DSH host)
         run: pnpm test
 

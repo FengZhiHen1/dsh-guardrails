@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 import { realpathSync } from 'node:fs'
 import { resolve, extname } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { installRedaction } from '../src/adapter/redaction.js'
+import { installRedaction } from '../dist/src/adapter/redaction.js'
 
 const anchor = process.env.DSH_RUNTIME_PATH
 const runtimeRequire = anchor ? createRequire(realpathSync(extname(anchor) ? resolve(anchor) : resolve(anchor, 'package.json'))) : createRequire(import.meta.url)

@@ -1,6 +1,7 @@
 // Source verification never starts a DSH instance or changes a deployment HOME.
 // Live activation, UI and startup evidence are recorded separately.
 import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
@@ -16,6 +17,8 @@ async function syntax(directory) {
   for (const entry of await readdir(path.join(root, directory), { withFileTypes: true })) {
     const relative = path.join(directory, entry.name)
     if (entry.isDirectory()) await syntax(relative)
+    // TypeScript sources (.ts) are validated by `pnpm typecheck` (tsc): `node --check`
+    // cannot parse them. Only emitted/hand-written JavaScript is syntax-checked here.
     else if (/\.(?:mjs|js)$/.test(entry.name)) run(['--check', relative])
   }
 }
@@ -45,6 +48,13 @@ function runGroup(label, files) {
 
 run(['--check', 'index.js'])
 await syntax('src')
+// The test suites import the compiled bundle from dist/; building it is a prerequisite
+// (the `verify` npm script runs `build` first). Fail closed rather than reporting a
+// confusing module-not-found for every suite.
+if (!existsSync(path.join(root, 'dist', 'index.js'))) {
+  failures += 1
+  console.error('dist/index.js is missing; run `pnpm build` before `pnpm verify`.')
+}
 if (!process.argv.includes('--syntax-only')) {
   const collect = async (directory) => (await readdir(path.join(root, directory), { withFileTypes: true }))
     .filter((entry) => entry.isFile() && /\.test\.mjs$/.test(entry.name))

@@ -7,7 +7,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isProtectedPath, normalizePolicy } from '../src/core/decision.js'
+import { isProtectedPath, normalizePolicy } from '../dist/src/core/decision.js'
 
 const DEFAULT = () => normalizePolicy({})
 

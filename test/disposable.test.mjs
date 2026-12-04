@@ -13,7 +13,7 @@ import {
   classifyDisposable,
   PROJECT_MARKERS,
   EXCLUDED_DISPOSABLE_SEGMENTS,
-} from '../src/core/disposable.js'
+} from '../dist/src/core/disposable.js'
 
 const PY = ['pyproject.toml']
 const PYTEST = ['pyproject.toml', 'pytest.ini']

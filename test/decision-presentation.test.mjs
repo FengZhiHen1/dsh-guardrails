@@ -8,8 +8,8 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { decide, renderDecision } from '../src/core/decision.js'
-import { confirmSummary } from '../src/adapter/confirm-text.js'
+import { decide, renderDecision } from '../dist/src/core/decision.js'
+import { confirmSummary } from '../dist/src/adapter/confirm-text.js'
 
 const CLEAN = {
   analysisStatus: 'complete',

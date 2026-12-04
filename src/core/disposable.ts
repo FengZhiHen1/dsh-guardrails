@@ -27,6 +27,16 @@
 //   fully interpreting the toolchain, so they count as ordinary files.
 // - Unrecognized shapes return { disposable: false }.
 
+/** A recognized disposable FILE and the rule that matched it. */
+export interface DisposableMatch {
+  disposable: true
+  ruleId: string
+}
+/** A path that matches no disposable-file rule (always also the directory shape). */
+export interface NotDisposable {
+  disposable: false
+}
+
 /**
  * Marker file basenames the adapter may collect at a confirmed project root.
  * These serve two purposes: (a) project-boundary detection for root discovery
@@ -37,7 +47,7 @@
  * count normally); it is listed only as a boundary marker. Go/Gradle/PHP
  * toolchains are deliberately absent.
  */
-export const PROJECT_MARKERS = Object.freeze([
+export const PROJECT_MARKERS: readonly string[] = Object.freeze([
   'pyproject.toml',
   'setup.py',
   'setup.cfg',
@@ -55,7 +65,7 @@ export const PROJECT_MARKERS = Object.freeze([
  * domains. Compared case-insensitively. Exported for the evidence adapter's
  * boundary/root prefix checks. Immutable.
  */
-export const EXCLUDED_DISPOSABLE_SEGMENTS = Object.freeze([
+export const EXCLUDED_DISPOSABLE_SEGMENTS: readonly string[] = Object.freeze([
   'backup',
   'backups',
   'archive',
@@ -68,24 +78,24 @@ export const EXCLUDED_DISPOSABLE_SEGMENTS = Object.freeze([
   '.git',
 ])
 
-const EXCLUDED_SET = new Set(EXCLUDED_DISPOSABLE_SEGMENTS)
+const EXCLUDED_SET: Set<string> = new Set(EXCLUDED_DISPOSABLE_SEGMENTS)
 
 // --- helpers ---------------------------------------------------------------
 
 // CPython writes bytecode to __pycache__/ for any project with Python sources.
-const PYTHON_MARKERS = ['pyproject.toml', 'setup.py', 'setup.cfg', 'tox.ini']
+const PYTHON_MARKERS: readonly string[] = ['pyproject.toml', 'setup.py', 'setup.cfg', 'tox.ini']
 // pytest persists cross-run state in <rootdir>/.pytest_cache/v/cache/.
-const PYTEST_MARKERS = ['pyproject.toml', 'setup.py', 'setup.cfg', 'tox.ini', 'pytest.ini']
+const PYTEST_MARKERS: readonly string[] = ['pyproject.toml', 'setup.py', 'setup.cfg', 'tox.ini', 'pytest.ini']
 // mypy stores its incremental cache in <project root>/.mypy_cache/<pyver>/.
-const MYPY_MARKERS = ['mypy.ini', '.mypy.ini', 'setup.cfg', 'pyproject.toml']
+const MYPY_MARKERS: readonly string[] = ['mypy.ini', '.mypy.ini', 'setup.cfg', 'pyproject.toml']
 // Maven compiles to target/{classes,test-classes} (Super POM defaults).
-const MAVEN_MARKERS = ['pom.xml']
+const MAVEN_MARKERS: readonly string[] = ['pom.xml']
 // TypeScript incremental state (<config>.tsbuildinfo) is produced by a
 // tsconfig-driven build, so gate on the presence of tsconfig.json; the
 // .tsbuildinfo suffix is the documented artifact.
-const TS_MARKERS = ['tsconfig.json']
+const TS_MARKERS: readonly string[] = ['tsconfig.json']
 
-const hasMarker = (set, names) => names.some((name) => set.has(name))
+const hasMarker = (set: Set<string>, names: readonly string[]): boolean => names.some((name) => set.has(name))
 
 /** CPython cache tag, e.g. cpython-312 (PEP 3147). */
 const CPythonTag = /^cpython-\d{2,3}$/
@@ -105,7 +115,7 @@ const TsBuildInfo = /\.tsbuildinfo$/
  * Returns null when the value is not a safe relative path (empty, absolute,
  * contains a drive/UNC root, or contains a `..` escape segment).
  */
-function segments(value) {
+function segments(value: unknown): string[] | null {
   if (typeof value !== 'string' || value === '') return null
   if (value.includes('\0')) return null
   if (value.startsWith('/') || /^[A-Za-z]:/.test(value)) return null
@@ -122,15 +132,15 @@ function segments(value) {
  * package tail below target/{classes,test-classes}, callers pass a larger start
  * so package names are not banned.
  */
-function hasExcludedPrefix(segs, start, limit) {
+function hasExcludedPrefix(segs: string[], start: number, limit: number): boolean {
   for (let i = start; i < limit; i += 1) {
     if (EXCLUDED_SET.has(segs[i].toLowerCase())) return true
   }
   return false
 }
 
-const result = (ruleId) => ({ disposable: true, ruleId })
-const NONE = Object.freeze({ disposable: false })
+const result = (ruleId: string): DisposableMatch => ({ disposable: true, ruleId })
+const NONE: NotDisposable = Object.freeze({ disposable: false })
 
 // --- rule evaluation (files only) ------------------------------------------
 
@@ -140,7 +150,7 @@ const NONE = Object.freeze({ disposable: false })
  * name containing shell/path metacharacters. Source-pairing evidence is the
  * adapter's responsibility.
  */
-function matchPyc(segs, markers) {
+function matchPyc(segs: string[], markers: Set<string>): DisposableMatch | null {
   if (segs.length < 2 || segs[segs.length - 2] !== '__pycache__') return null
   if (!hasMarker(markers, PYTHON_MARKERS)) return null
   const name = segs[segs.length - 1]
@@ -163,7 +173,7 @@ function matchPyc(segs, markers) {
 }
 
 /** pytest cross-run cache state files under <rootdir>/.pytest_cache/v/cache/. */
-function matchPytestCache(segs, markers) {
+function matchPytestCache(segs: string[], markers: Set<string>): DisposableMatch | null {
   if (segs.length !== 4) return null
   if (segs[0] !== '.pytest_cache' || segs[1] !== 'v' || segs[2] !== 'cache') return null
   if (!hasMarker(markers, PYTEST_MARKERS)) return null
@@ -171,7 +181,7 @@ function matchPytestCache(segs, markers) {
 }
 
 /** mypy incremental cache: .mypy_cache/<pyver>/.../<module>.{data,meta}.json */
-function matchMypyCache(segs, markers) {
+function matchMypyCache(segs: string[], markers: Set<string>): DisposableMatch | null {
   if (segs.length < 3) return null
   if (segs[0] !== '.mypy_cache') return null
   if (!/^\d+\.\d+$/.test(segs[1])) return null
@@ -186,7 +196,7 @@ function matchMypyCache(segs, markers) {
  * target/<kind>. Source-pairing evidence (src/main/java|src/test/java) is the
  * adapter's responsibility.
  */
-function matchMavenClass(segs, markers) {
+function matchMavenClass(segs: string[], markers: Set<string>): DisposableMatch | null {
   if (segs.length < 3) return null
   if (segs[0] !== 'target') return null
   if (segs[1] !== 'classes' && segs[1] !== 'test-classes') return null
@@ -199,12 +209,12 @@ function matchMavenClass(segs, markers) {
 }
 
 /** TypeScript incremental build info: <name>.tsbuildinfo */
-function matchTsBuildInfo(segs, markers) {
+function matchTsBuildInfo(segs: string[], markers: Set<string>): DisposableMatch | null {
   if (!hasMarker(markers, TS_MARKERS)) return null
   return TsBuildInfo.test(segs[segs.length - 1]) ? result('ts-buildinfo-file') : null
 }
 
-const FILE_RULES = [
+const FILE_RULES: Array<(segs: string[], markers: Set<string>) => DisposableMatch | null> = [
   matchPyc,
   matchPytestCache,
   matchMypyCache,
@@ -216,23 +226,27 @@ const FILE_RULES = [
  * Classify a single root-relative path as a known disposable build/cache FILE.
  * Directory entries are never disposable (they do not count toward limits).
  *
- * @param {object} input
- * @param {string} input.relativePath  '/' separated, relative to a confirmed
- *   project root (no leading slash/drive, no `..`).
- * @param {string[]} [input.projectMarkers]  exact marker file NAMES present at
- *   the confirmed root (basenames such as 'pyproject.toml', 'tsconfig.json').
- * @param {boolean} [input.isDirectory]  when true, always returns false (dirs
- *   are deduplicated and reported separately by the caller, never exempted).
- * @returns {{disposable: true, ruleId: string} | {disposable: false}}
+ * @param input.relativePath  '/' separated, relative to a confirmed project
+ *   root (no leading slash/drive, no `..`).
+ * @param input.projectMarkers  exact marker file NAMES present at the confirmed
+ *   root (basenames such as 'pyproject.toml', 'tsconfig.json').
+ * @param input.isDirectory  when true, always returns NONE (dirs are
+ *   deduplicated and reported separately by the caller, never exempted).
  */
-export function classifyDisposable({ relativePath, projectMarkers = [], isDirectory = false } = {}) {
+export function classifyDisposable(
+  {
+    relativePath,
+    projectMarkers = [],
+    isDirectory = false,
+  }: { relativePath?: unknown; projectMarkers?: unknown; isDirectory?: boolean } = {},
+): DisposableMatch | NotDisposable {
   const segs = segments(relativePath)
   if (!segs) return NONE
   if (isDirectory) return NONE
 
-  const markers = Array.isArray(projectMarkers)
-    ? new Set(projectMarkers.filter((m) => typeof m === 'string'))
-    : new Set()
+  const markers = new Set<string>(
+    Array.isArray(projectMarkers) ? projectMarkers.filter((m): m is string => typeof m === 'string') : [],
+  )
 
   // Archive/dependency prefix guard for every rule EXCEPT the Java package tail
   // under target/classes (which matchMavenClass handles itself). Rules that do

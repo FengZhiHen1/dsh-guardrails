@@ -3,10 +3,10 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { resolveCommand } from '../src/adapter/analysis/commands.js'
-import { createExecutionAnalyzer } from '../src/adapter/analysis/index.js'
-import { collectEvidence } from '../src/adapter/evidence/index.js'
-import { decide } from '../src/core/decision.js'
+import { resolveCommand } from '../dist/src/adapter/analysis/commands.js'
+import { createExecutionAnalyzer } from '../dist/src/adapter/analysis/index.js'
+import { collectEvidence } from '../dist/src/adapter/evidence/index.js'
+import { decide } from '../dist/src/core/decision.js'
 
 function command(executable, args, unit = {}) {
   const operations = []

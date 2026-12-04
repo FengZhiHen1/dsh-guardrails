@@ -7,7 +7,7 @@
 // real /proc mount table on the test host.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseMountInfo, crossingDecision, createMountBoundary, evaluateSnapshotGate, readChunksToEof } from '../src/adapter/mount-boundary.js'
+import { parseMountInfo, crossingDecision, createMountBoundary, evaluateSnapshotGate, readChunksToEof } from '../dist/src/adapter/mount-boundary.js'
 
 const isLinux = process.platform === 'linux'
 

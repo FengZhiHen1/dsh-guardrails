@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import {
   CRED_BASENAMES,
   CRED_COMBOS,
-} from '../src/core/rules.js'
+} from '../dist/src/core/rules.js'
 
 test('V2 builtin list is the narrow file-level set (DSR-015)', () => {
   // Named credential files only.

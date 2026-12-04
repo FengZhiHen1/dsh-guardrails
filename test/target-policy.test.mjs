@@ -15,7 +15,7 @@ import {
   isProtectedPath,
   normalizePolicy,
   renderDecision,
-} from '../src/core/decision.js'
+} from '../dist/src/core/decision.js'
 
 /** Minimal complete evidence: a fully analyzed call with no deletions and no risks. */
 const CLEAN = {

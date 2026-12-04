@@ -4,7 +4,7 @@
 // alone so it can cherry-pick without overlap with target-program.test.mjs.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createProgramAnalyzer } from '../src/adapter/analysis/program.js'
+import { createProgramAnalyzer } from '../dist/src/adapter/analysis/program.js'
 
 const explicitPython = process.env.DSH_GUARDRAILS_PYTHON || undefined
 

@@ -5,9 +5,9 @@ import { createRequire } from 'node:module'
 import { realpathSync } from 'node:fs'
 import { resolve, extname } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { apply } from '../src/adapter/host.js'
-import { installGate } from '../src/adapter/dsh-gate.js'
-import { normalizePolicy, renderDecision } from '../src/core/decision.js'
+import { apply } from '../dist/src/adapter/host.js'
+import { installGate } from '../dist/src/adapter/dsh-gate.js'
+import { normalizePolicy, renderDecision } from '../dist/src/core/decision.js'
 
 const anchor = process.env.DSH_RUNTIME_PATH
 const resolver = anchor ? createRequire(realpathSync(extname(anchor) ? resolve(anchor) : resolve(anchor, 'package.json'))) : createRequire(import.meta.url)

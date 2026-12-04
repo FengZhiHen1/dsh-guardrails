@@ -143,6 +143,140 @@ import path from 'node:path'
 // @property {object[]} [gaps]
 // @property {object[]} [issues]
 
+// Concrete TypeScript shapes for the structured contract above. Machine logic
+// consumes these; display text is derived from them and never parsed back.
+export interface ScopeIdentity {
+  ruleId: string
+  path: string
+  action: string
+}
+
+export interface ScopeProtectedHit {
+  path: string
+  action: string
+}
+
+export interface ScopeIssue {
+  kind: string
+  reason?: string
+  path?: string
+}
+
+export interface Scope {
+  identities: ScopeIdentity[]
+  protected: ScopeProtectedHit[]
+  count?: number
+  countKind?: 'exact' | 'lower-bound'
+  files: string[]
+  links: string[]
+  directories: string[]
+  roots: string[]
+  unknown: string[]
+  knownScope: string[]
+  notes: string[]
+  issues: ScopeIssue[]
+  exemptCount?: number
+  fingerprint?: string
+}
+
+export interface Decision {
+  kind: 'deny' | 'confirm' | 'allow'
+  ruleId?: string
+  ruleIds?: string[]
+  reason?: string
+  trigger?: string
+  scope?: Scope
+  gaps?: unknown[]
+  issues?: unknown[]
+  waived?: string[]
+}
+
+/** One sanitized config problem: a stable code, a count, and optional capped detail. */
+export interface ConfigIssue {
+  code: string
+  count: number
+  detail?: string
+}
+
+/** A per-rule config entry (only documented configurable ids reach it). */
+export interface RuleConfig {
+  enabled?: boolean
+  allowlist?: string[]
+}
+
+/** The effective policy snapshot produced by normalizePolicy. */
+export interface Policy {
+  sensitiveFiles: string[]
+  builtinSensitiveAsk: boolean
+  askTimeoutMs: number
+  alwaysAsk: boolean
+  rules: Record<string, RuleConfig>
+  allowOnce: string[]
+  tightenOnly: boolean
+  configIssues: ConfigIssue[]
+}
+
+/** Normalized operation target, mirroring the evidence layer's target shape. */
+export type OperationTarget =
+  | { kind: 'exact'; paths: string[] }
+  | { kind: 'subtree'; root: string }
+  | { kind: 'pattern'; base: string; pattern: string }
+  | { kind: 'unknown'; reason: string; knownScope: string[] }
+
+export interface Operation {
+  action: string
+  target: OperationTarget
+  recursive: true | false | 'unknown'
+  preview: boolean
+}
+
+export interface Candidate {
+  kind: string
+  reason: string
+  knownScope: string[]
+}
+
+export interface Inventory {
+  kind: 'exact' | 'lower-bound' | 'unreliable'
+  count?: number
+  files: string[]
+  links: string[]
+  directories: string[]
+  roots: string[]
+  unknown: string[]
+  fingerprint?: string
+}
+
+export interface ProtectedHit {
+  path: string
+  action: string
+}
+
+export interface EvidenceIssue {
+  kind: string
+  reason: string
+  path?: string
+}
+
+export interface GitRisk {
+  paths: string[]
+  reason: string
+}
+
+/** One collected hit before per-rule waivers and kind aggregation. */
+export interface Hit {
+  ruleId: string
+  outcome: 'deny' | 'confirm' | 'allow'
+  reason: string
+  trigger: string
+  scope: Scope
+  targets: string[]
+  unobserved: boolean
+}
+
+/** Per-rule Effect/Next copy for the fixed block. */
+export type RuleMeta = { effect: string; next: string }
+
 // ---------------------------------------------------------------------------
 // Catalog constants
 // ---------------------------------------------------------------------------
@@ -151,7 +285,7 @@ import path from 'node:path'
 export const ALLOW_THRESHOLD = 20
 
 /** Catastrophic identities (R-03). Deny unconditionally; never configurable. */
-export const CATASTROPHIC_RULES = new Set([
+export const CATASTROPHIC_RULES: Set<string> = new Set([
   'catastrophic.device',
   'catastrophic.root',
   'catastrophic.git-metadata',
@@ -163,21 +297,20 @@ const CATASTROPHIC_ORDER = [...CATASTROPHIC_RULES]
 export const CHECK_FAILED_RULE = 'execution.check-failed'
 export const NONCONFIGURABLE_RULES = new Set([...CATASTROPHIC_RULES, CHECK_FAILED_RULE])
 
-const DELETION_ACTIONS = new Set(['delete', 'move-source', 'git-clean', 'git-restore', 'git-worktree-remove'])
-const GIT_OP_RULES = {
+const DELETION_ACTIONS: Set<string> = new Set(['delete', 'move-source', 'git-clean', 'git-restore', 'git-worktree-remove'])
+const GIT_OP_RULES: Record<string, string> = {
   'git-clean': 'data.git.clean',
   'git-restore': 'data.git.restore',
   'git-worktree-remove': 'data.git.worktree',
 }
-const GIT_ACTIONS = new Set(Object.keys(GIT_OP_RULES))
-const READ_CONTENT_ACTIONS = new Set(['read-content', 'copy-content'])
-const MUTATE_CONTENT_ACTIONS = new Set(['write-content', 'truncate-content', 'delete', 'move-source'])
+const GIT_ACTIONS: Set<string> = new Set(Object.keys(GIT_OP_RULES))
+const READ_CONTENT_ACTIONS: Set<string> = new Set(['read-content', 'copy-content'])
 /** R-04 credential text scan: any of these operations upgrades the scan hit to mutate. */
-const TEXT_SCAN_MUTATE_ACTIONS = new Set(['write-content', 'truncate-content', 'delete', 'move-source'])
+const TEXT_SCAN_MUTATE_ACTIONS: Set<string> = new Set(['write-content', 'truncate-content', 'delete', 'move-source'])
 
 /** Confirm/deny primary-rule selection order when several hits coexist (规则模型:
  * one merged confirmation; denies keep their own trigger reasons). */
-const CONFIRM_PRIORITY = [
+const CONFIRM_PRIORITY: string[] = [
   'credential.file.read',
   'credential.file.mutate',
   'data.delete.dynamic',
@@ -189,10 +322,10 @@ const CONFIRM_PRIORITY = [
   'execution.unverified-effect',
   'execution.dynamic-command',
 ]
-const DENY_PRIORITY = ['credential.inline', 'execution.unverified-effect', 'execution.dynamic-command']
+const DENY_PRIORITY: string[] = ['credential.inline', 'execution.unverified-effect', 'execution.dynamic-command']
 
 /** Per-rule Effect/Next lines for the fixed block (intent drives Next). */
-const RULE_META = {
+const RULE_META: Record<string, RuleMeta> = {
   'catastrophic.device': {
     effect: 'Stops irreversible destruction of a real host physical disk or volume.',
     next: 'Do not target a physical device or volume from this environment; address specific files instead.',
@@ -262,7 +395,7 @@ const RULE_META = {
     next: 'This is an internal guard failure with no action available to you; report it to the user with this rule id.',
   },
 }
-const GENERIC_META = {
+const GENERIC_META: RuleMeta = {
   effect: 'The guard requires a decision on this invocation.',
   next: 'Use explicit literal paths and supported commands.',
 }
@@ -271,7 +404,7 @@ const GENERIC_META = {
  * the fixed block's `(stage CODE)` marker; when it matches, these replace the
  * catalog rule's generic Effect/Next so the refusal explains what actually happened.
  * Pure string table: no I/O, no DSH objects. */
-const STAGE_META = {
+const STAGE_META: Record<string, RuleMeta> = {
   GUARD_SCOPE_CHANGED: {
     effect: 'The operation or its target set changed between the confirmation and dispatch (files, script or manifest contents, or the analysis itself).',
     next: 'Nothing was executed. Re-issue the call and confirm the scope shown at that time.',
@@ -348,7 +481,7 @@ const STRICT_PLATFORMS = new Set(['posix', 'linux', 'darwin', 'unix', 'mac', 'ma
 /** Windows folds path case; POSIX does not. An unknown platform folds: a wrong fold can
  * only produce an extra confirmation, while a wrong strict compare could miss a real
  * protected file. */
-function foldsCase(platform) {
+function foldsCase(platform: unknown): boolean {
   if (typeof platform !== 'string' || platform.length === 0) return true
   const key = platform.toLowerCase()
   if (FOLD_PLATFORMS.has(key)) return true
@@ -357,34 +490,34 @@ function foldsCase(platform) {
 }
 
 /** Strip trailing slashes (keeping the bare root) after slash normalization. */
-function normalizedKey(value) {
+function normalizedKey(value: string): string {
   const slashed = slash(value)
   const trimmed = slashed.replace(/\/+$/, '')
   return trimmed === '' && slashed.startsWith('/') ? '/' : trimmed
 }
-const strictKey = (value) => normalizedKey(path.posix.normalize(slash(value)))
-const foldKey = (value) => strictKey(value).toLowerCase()
+const strictKey = (value: string): string => normalizedKey(path.posix.normalize(slash(value)))
+const foldKey = (value: string): string => strictKey(value).toLowerCase()
 
 /** Compare key for paths whose platform is not known: Windows-shaped paths fold, POSIX
  * shapes stay strict. */
-function shapeKey(value) {
+function shapeKey(value: string): string {
   const key = strictKey(value)
   return /^[a-z]:\//i.test(key) || key.startsWith('//') ? key.toLowerCase() : key
 }
 
-function isPlainObject(value) {
+function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
-function asString(value, fallback = '') {
+function asString(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value : fallback
 }
 
 /** Copy a string list with a hard cap; the boolean reports truncation so callers can
  * treat completeness as unproven. */
-function copyStrings(value, cap = ARRAY_CAP) {
+function copyStrings(value: unknown, cap = ARRAY_CAP): [string[], boolean] {
   if (!Array.isArray(value)) return [[], false]
-  const items = []
+  const items: string[] = []
   let truncated = false
   for (const entry of value) {
     if (typeof entry !== 'string') continue
@@ -396,7 +529,7 @@ function copyStrings(value, cap = ARRAY_CAP) {
 
 /** A marked/allowlist path: bounded, absolute, wildcard-free exact file path
  * (same acceptance shape as 规则模型 sensitiveFiles). */
-function validExactPath(value) {
+function validExactPath(value: unknown): boolean {
   return typeof value === 'string' && value.trim() !== '' && value.length <= PATH_LENGTH_MAX &&
     !value.includes('\0') && !/[*?]/.test(value) && isAbsolutePath(value)
 }
@@ -425,7 +558,7 @@ export const CONFIGURABLE_RULES = new Set([
   'execution.unverified-effect', 'execution.dynamic-command',
 ])
 
-const clampDetail = (value) => {
+const clampDetail = (value: unknown): string => {
   const text = typeof value === 'string' ? value : String(value ?? '')
   return text.length > DETAIL_MAX ? `${text.slice(0, DETAIL_MAX)}…` : text
 }
@@ -434,15 +567,15 @@ const clampDetail = (value) => {
  * codes, so the Host can count sanitized warnings per (code, detail) without parsing
  * text. Raw config values are never echoed; only capped identifiers appear in detail. */
 function issueCollector() {
-  const map = new Map()
+  const map = new Map<string, ConfigIssue>()
   return {
-    add(code, detail, count = 1) {
+    add(code: string, detail?: string, count = 1): void {
       const key = `${code}|${detail ?? ''}`
       const entry = map.get(key)
       if (entry) entry.count += count
       else map.set(key, { code, ...(detail === undefined ? {} : { detail }), count })
     },
-    list() { return [...map.values()] },
+    list(): ConfigIssue[] { return [...map.values()] },
   }
 }
 
@@ -456,10 +589,10 @@ function issueCollector() {
  * call; `{ callScoped: true }` (the adapter's per-call snapshot, used by decide) accepts
  * and sanitizes it. Rule ids are restricted to CONFIGURABLE_RULES in both places.
  */
-export function normalizePolicy(config, options = {}) {
+export function normalizePolicy(config: unknown, options: { callScoped?: boolean } = {}): Policy {
   const callScoped = options.callScoped === true
   const issues = issueCollector()
-  const policy = {
+  const policy: Policy = {
     sensitiveFiles: [],
     builtinSensitiveAsk: true,
     askTimeoutMs: ASK_TIMEOUT_DEFAULT,
@@ -513,7 +646,7 @@ export function normalizePolicy(config, options = {}) {
   // askTimeoutMs: bounded; 0 maps to the default, never to unlimited waiting.
   if (config.askTimeoutMs !== undefined) {
     const value = config.askTimeoutMs
-    if (Number.isInteger(value) && value >= 0 && value <= ASK_TIMEOUT_MAX) {
+    if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= ASK_TIMEOUT_MAX) {
       policy.askTimeoutMs = value === 0 ? ASK_TIMEOUT_DEFAULT : value
     } else {
       issues.add('ask-timeout-invalid')
@@ -539,7 +672,7 @@ export function normalizePolicy(config, options = {}) {
           issues.add('rule-override-invalid', clampDetail(id))
           continue
         }
-        const entry = {}
+        const entry: RuleConfig = {}
         if (raw.enabled !== undefined) {
           if (typeof raw.enabled === 'boolean') entry.enabled = raw.enabled
           else issues.add('rule-enabled-invalid', clampDetail(id))
@@ -548,7 +681,7 @@ export function normalizePolicy(config, options = {}) {
           if (!Array.isArray(raw.allowlist)) {
             issues.add('rule-allowlist-invalid', clampDetail(id))
           } else {
-            const list = []
+            const list: string[] = []
             let dropped = 0
             for (const item of raw.allowlist) {
               if (list.length >= MARKED_LIST_MAX) { dropped += 1; continue }
@@ -607,7 +740,7 @@ export function normalizePolicy(config, options = {}) {
 // ---------------------------------------------------------------------------
 
 /** Builtin credential-carrier basename match (lists owned by rules.js). */
-function matchesBuiltin(rawPath, fold) {
+function matchesBuiltin(rawPath: string, fold: boolean): boolean {
   const segs = segmentsOf(rawPath)
   const base = segs[segs.length - 1]
   if (!base) return false
@@ -621,7 +754,7 @@ function matchesBuiltin(rawPath, fold) {
     combo.every((part, index) => (fold ? part.toLowerCase() : part) === tail[tail.length - combo.length + index]))
 }
 
-function matchesMarked(rawPath, sensitiveFiles, fold) {
+function matchesMarked(rawPath: string, sensitiveFiles: string[], fold: boolean): boolean {
   if (sensitiveFiles.length === 0) return false
   const key = fold ? foldKey(rawPath) : strictKey(rawPath)
   return sensitiveFiles.some((marked) => (fold ? foldKey(marked) : strictKey(marked)) === key)
@@ -634,7 +767,7 @@ function matchesMarked(rawPath, sensitiveFiles, fold) {
  * `platform` selects case semantics: win32/windows folds, posix/linux/darwin compares
  * strictly, anything unknown folds (protective direction).
  */
-export function isProtectedPath(rawPath, rawPolicy, platform) {
+export function isProtectedPath(rawPath: unknown, rawPolicy: unknown, platform: unknown): boolean {
   if (typeof rawPath !== 'string' || rawPath.length === 0 || rawPath.length > PATH_LENGTH_MAX || rawPath.includes('\0')) return false
   const policy = normalizePolicy(rawPolicy)
   const fold = foldsCase(platform)
@@ -646,9 +779,9 @@ export function isProtectedPath(rawPath, rawPolicy, platform) {
 // Evidence readers — lenient per field, fail-safe per field
 // ---------------------------------------------------------------------------
 
-function readOperations(value) {
+function readOperations(value: unknown): Operation[] {
   if (!Array.isArray(value)) return []
-  const ops = []
+  const ops: Operation[] = []
   for (const raw of value.slice(0, ARRAY_CAP)) {
     if (!isPlainObject(raw)) continue
     const action = asString(raw.action)
@@ -663,7 +796,7 @@ function readOperations(value) {
   return ops
 }
 
-function readTarget(raw) {
+function readTarget(raw: unknown): OperationTarget {
   if (!isPlainObject(raw)) return { kind: 'unknown', reason: 'malformed target expression', knownScope: [] }
   if (raw.kind === 'exact') {
     const [paths] = copyStrings(raw.paths)
@@ -688,9 +821,9 @@ function readTarget(raw) {
   }
 }
 
-function readCandidates(value) {
+function readCandidates(value: unknown): Candidate[] {
   if (!Array.isArray(value)) return []
-  const out = []
+  const out: Candidate[] = []
   for (const raw of value.slice(0, ARRAY_CAP)) {
     if (!isPlainObject(raw)) continue
     const kind = asString(raw.kind)
@@ -704,9 +837,9 @@ function readCandidates(value) {
   return out
 }
 
-function readIdentities(value) {
+function readIdentities(value: unknown): ScopeIdentity[] {
   if (!Array.isArray(value)) return []
-  const out = []
+  const out: ScopeIdentity[] = []
   for (const raw of value.slice(0, ARRAY_CAP)) {
     if (!isPlainObject(raw)) continue
     const ruleId = asString(raw.ruleId)
@@ -718,21 +851,23 @@ function readIdentities(value) {
 
 /** Absent inventory stays absent (a read-only call needs none); a present-but-invalid
  * inventory degrades to `unreliable`, which denies. */
-function readInventory(raw) {
+function readInventory(raw: unknown): Inventory | null {
   if (raw === undefined || raw === null) return null
-  let kind = raw.kind === 'exact' || raw.kind === 'lower-bound' ? raw.kind : 'unreliable'
-  let count = raw.count
-  if (typeof count !== 'number' || !Number.isFinite(count) || count < 0 || count > Number.MAX_SAFE_INTEGER) {
+  const source = raw as Record<string, unknown>
+  let kind: Inventory['kind'] = source.kind === 'exact' || source.kind === 'lower-bound' ? source.kind : 'unreliable'
+  const rawCount = source.count
+  let count: number | undefined
+  if (typeof rawCount !== 'number' || !Number.isFinite(rawCount) || rawCount < 0 || rawCount > Number.MAX_SAFE_INTEGER) {
     kind = 'unreliable'
     count = undefined
   } else {
-    count = Math.floor(count)
+    count = Math.floor(rawCount)
   }
-  const [files] = copyStrings(raw.files)
-  const [links] = copyStrings(raw.links)
-  const [directories] = copyStrings(raw.directories)
-  const [roots] = copyStrings(raw.roots)
-  const [unknown] = copyStrings(raw.unknown)
+  const [files] = copyStrings(source.files)
+  const [links] = copyStrings(source.links)
+  const [directories] = copyStrings(source.directories)
+  const [roots] = copyStrings(source.roots)
+  const [unknown] = copyStrings(source.unknown)
   return {
     kind,
     count,
@@ -741,11 +876,11 @@ function readInventory(raw) {
     directories,
     roots,
     unknown,
-    fingerprint: asString(raw.fingerprint) || undefined,
+    fingerprint: asString(source.fingerprint) || undefined,
   }
 }
 
-function readProtectedHits(value) {
+function readProtectedHits(value: unknown): ProtectedHit[] {
   if (!Array.isArray(value)) return []
   const out = []
   for (const raw of value.slice(0, ARRAY_CAP)) {
@@ -758,7 +893,7 @@ function readProtectedHits(value) {
   return out
 }
 
-function readIssues(value) {
+function readIssues(value: unknown): EvidenceIssue[] {
   if (!Array.isArray(value)) return []
   const out = []
   for (const raw of value.slice(0, ARRAY_CAP)) {
@@ -772,12 +907,12 @@ function readIssues(value) {
   return out
 }
 
-function readGaps(value) {
+function readGaps(value: unknown): Record<string, unknown>[] {
   if (!Array.isArray(value)) return []
   return value.filter(isPlainObject).slice(0, ARRAY_CAP)
 }
 
-function readGitRisk(raw) {
+function readGitRisk(raw: unknown): GitRisk | null {
   if (!isPlainObject(raw)) return null
   const [paths] = copyStrings(raw.paths)
   const reason = asString(raw.reason, 'git evidence reported an unresolved risk')
@@ -789,7 +924,7 @@ function readGitRisk(raw) {
 // Scope construction
 // ---------------------------------------------------------------------------
 
-function emptyScope() {
+function emptyScope(): Scope {
   return {
     identities: [],
     protected: [],
@@ -808,11 +943,11 @@ function emptyScope() {
   }
 }
 
-function pushUnique(list, value, cap = ARRAY_CAP) {
+function pushUnique(list: string[], value: string | undefined, cap = ARRAY_CAP): void {
   if (value && !list.includes(value) && list.length < cap) list.push(value)
 }
 
-function mergeScopes(scopes) {
+function mergeScopes(scopes: Array<Scope | null | undefined>): Scope {
   const merged = emptyScope()
   for (const scope of scopes) {
     if (!scope) continue
@@ -822,7 +957,7 @@ function mergeScopes(scopes) {
       merged.count = scope.count
       merged.countKind = scope.countKind
     }
-    for (const key of ['files', 'links', 'directories', 'roots', 'unknown', 'knownScope', 'notes']) {
+    for (const key of ['files', 'links', 'directories', 'roots', 'unknown', 'knownScope', 'notes'] as const) {
       for (const item of scope[key] ?? []) pushUnique(merged[key], item)
     }
     for (const issue of scope.issues ?? []) merged.issues.push(issue)
@@ -836,7 +971,7 @@ function mergeScopes(scopes) {
 // decide — pure three-way decision
 // ---------------------------------------------------------------------------
 
-function checkFailedDeny(stages, issues, gaps) {
+function checkFailedDeny(stages: string[], issues: EvidenceIssue[] | undefined, gaps: unknown): Decision {
   const scope = emptyScope()
   scope.issues = issues ?? []
   const gapCodes = [...new Set((Array.isArray(gaps) ? gaps : [])
@@ -850,13 +985,13 @@ function checkFailedDeny(stages, issues, gaps) {
     reason: 'A required check did not finish, so the call cannot be proven safe.',
     trigger: `${base}${gapCodes.length > 0 ? `; codes: ${gapCodes.join(',')}` : ''}`,
     scope,
-    gaps: gaps ?? [],
+    gaps: (gaps ?? []) as unknown[],
     issues: issues ?? [],
   }
 }
 
-function collectCatastrophic(identities, operations) {
-  const hits = []
+function collectCatastrophic(identities: ScopeIdentity[], operations: Operation[]): ScopeIdentity[] | null {
+  const hits: ScopeIdentity[] = []
   for (const identity of identities) {
     if (CATASTROPHIC_RULES.has(identity.ruleId)) hits.push(identity)
   }
@@ -873,12 +1008,12 @@ function collectCatastrophic(identities, operations) {
   return hits
 }
 
-function catastrophicDecision(hits, gaps) {
+function catastrophicDecision(hits: ScopeIdentity[], gaps: unknown): Decision {
   const ruleIds = [...new Set(hits.map((hit) => hit.ruleId))]
   const scope = emptyScope()
   scope.identities = hits.map((hit) => ({ ruleId: hit.ruleId, path: hit.path, action: hit.action }))
   const primary = hits[0]
-  const reasons = {
+  const reasons: Record<string, string> = {
     'catastrophic.device': 'Absolute deny: a real host physical disk or volume would be destroyed. Catastrophic identity cannot be approved, configured away, or waived.',
     'catastrophic.root': 'Absolute deny: the host OS root or a core system structure would be destroyed wholesale. Catastrophic identity cannot be approved, configured away, or waived.',
     'catastrophic.git-metadata': 'Absolute deny: the real shared Git metadata body would be destroyed directly. Catastrophic identity cannot be approved, configured away, or waived.',
@@ -891,15 +1026,15 @@ function catastrophicDecision(hits, gaps) {
     reason: reasons[primary.ruleId] ?? reasons['catastrophic.root'],
     trigger: `identity ${primary.ruleId} at ${primary.path || '(unresolved path)'} (${primary.action || 'operation'})`,
     scope,
-    gaps: gaps ?? [],
+    gaps: (gaps ?? []) as unknown[],
   }
 }
 
 /** Closed operational failures deny unconditionally (规则模型 failure table + lead
  * ruling): analyzer crash / protocol damage / deadline miss, any forensic issue, an
  * unreliable inventory, or deletion operations without any inventory. */
-function collectCheckFailures(status, issues, inventory, operations, gaps) {
-  const stages = []
+function collectCheckFailures(status: string, issues: EvidenceIssue[], inventory: Inventory | null, operations: Operation[], gaps: unknown): { stages: string[] } | null {
+  const stages: string[] = []
   if (status === 'fault') {
     // Name the real cause, not a hard-coded crash/protocol/deadline guess (N4).
     const gapCode = (Array.isArray(gaps) ? gaps : [])
@@ -924,9 +1059,9 @@ function collectCheckFailures(status, issues, inventory, operations, gaps) {
   return { stages }
 }
 
-function buildCredentialHits(protectedHits) {
-  const hits = []
-  const groups = new Map()
+function buildCredentialHits(protectedHits: ProtectedHit[]): Hit[] {
+  const hits: Hit[] = []
+  const groups = new Map<string, ProtectedHit[]>()
   for (const hit of protectedHits) {
     // Metadata-only observation of a protected path never confirms (R-04). An
     // unrecognized action on a protected path fails safe into the mutate rule.
@@ -935,9 +1070,9 @@ function buildCredentialHits(protectedHits) {
       ? 'credential.file.read'
       : 'credential.file.mutate'
     if (!groups.has(ruleId)) groups.set(ruleId, [])
-    groups.get(ruleId).push(hit)
+    groups.get(ruleId)!.push(hit)
   }
-  const reasons = {
+  const reasons: Record<string, string> = {
     'credential.file.read': 'Protected file content would be read, exported or copied. A one-time, time-limited confirmation listing the files is required; approval applies only to this call.',
     'credential.file.mutate': 'A protected file would be written, cleared, deleted or moved. A one-time, time-limited confirmation listing the files is required; approval applies only to this call.',
   }
@@ -962,7 +1097,7 @@ function buildCredentialHits(protectedHits) {
  * referenced a protected credential name while an unresolved dynamic operand existed.
  * Confirm only, never downgrade; the hit lists no enumerable target and is marked
  * unobserved, so a path allowlist can never waive it. */
-function buildCredentialTextHits(operations, flagged) {
+function buildCredentialTextHits(operations: Operation[], flagged: unknown): Hit[] {
   if (flagged !== true) return []
   const ruleId = operations.some((op) => TEXT_SCAN_MUTATE_ACTIONS.has(op.action))
     ? 'credential.file.mutate'
@@ -983,7 +1118,7 @@ function buildCredentialTextHits(operations, flagged) {
 /** Deletion-tier family rule: a uniformly git or move call keeps its catalog rule,
  * anything mixed uses the generic data rule for the given tier
  * (fallbackKind: 'allow' | 'bulk' | 'dynamic'). */
-function deletionFamilyRule(operations, fallbackKind) {
+function deletionFamilyRule(operations: Operation[], fallbackKind: 'allow' | 'dynamic' | 'bulk'): string {
   const actionable = operations.filter((op) => DELETION_ACTIONS.has(op.action) && !op.preview)
   const allGit = actionable.length > 0 && actionable.every((op) => GIT_ACTIONS.has(op.action))
   const allMove = actionable.every((op) => op.action === 'move-source')
@@ -992,12 +1127,12 @@ function deletionFamilyRule(operations, fallbackKind) {
   return fallbackKind === 'allow' ? 'data.delete.ordinary' : fallbackKind === 'dynamic' ? 'data.delete.dynamic' : 'data.delete.bulk'
 }
 
-function buildDeletionHit(operations, inventory, gitRisk) {
+function buildDeletionHit(operations: Operation[], inventory: Inventory | null, gitRisk: GitRisk | null): Hit[] {
   const delOps = operations.filter((op) => DELETION_ACTIONS.has(op.action) && !op.preview)
-  const hits = []
+  const hits: Hit[] = []
   const dynamicOps = delOps.filter((op) => {
     // Git supplies its path set through evidence, after the syntax analysis.
-    if (Object.hasOwn(GIT_OP_RULES, op.action) && op.target.reason === 'git-evidence' &&
+    if (Object.hasOwn(GIT_OP_RULES, op.action) && op.target.kind === 'unknown' && op.target.reason === 'git-evidence' &&
       inventory && (inventory.unknown.length === 0 || gitRisk?.paths.length)) return false
     return op.target.kind === 'unknown' || op.target.kind === 'pattern' || op.recursive === 'unknown'
   })
@@ -1012,11 +1147,11 @@ function buildDeletionHit(operations, inventory, gitRisk) {
     scope.directories = inventory?.directories ?? []
     scope.roots = [...(inventory?.roots ?? [])]
     scope.unknown = inventory?.unknown ?? []
-    const targets = []
+    const targets: string[] = []
     let unscoped = false
     for (const op of dynamicOps) {
       if (op.target.kind === 'unknown' && !op.target.knownScope?.length) unscoped = true
-      for (const known of op.target.knownScope ?? []) pushUnique(scope.knownScope, known)
+      for (const known of (op.target as { knownScope?: string[] }).knownScope ?? []) pushUnique(scope.knownScope, known)
       if (op.target.kind === 'pattern') {
         const label = `pattern ${op.target.pattern || '(unresolved pattern)'} under ${op.target.base || '(unresolved base)'}`
         pushUnique(scope.notes, label)
@@ -1024,18 +1159,19 @@ function buildDeletionHit(operations, inventory, gitRisk) {
       } else if (op.target.kind === 'unknown') {
         pushUnique(scope.notes, op.target.reason)
       } else {
-        for (const known of op.target.paths ?? []) pushUnique(scope.knownScope, known)
+        const knownPaths = op.target.kind === 'exact' ? op.target.paths : []
+        for (const known of knownPaths) pushUnique(scope.knownScope, known)
         pushUnique(scope.notes, 'recursion unproven for an otherwise known target')
       }
       if (op.target.kind === 'exact') for (const known of op.target.paths ?? []) targets.push(known)
-      for (const known of op.target.knownScope ?? []) targets.push(known)
+      for (const known of (op.target as { knownScope?: string[] }).knownScope ?? []) targets.push(known)
     }
     hits.push({
       ruleId,
       outcome: unscoped ? 'deny' : 'confirm',
       reason: unscoped ? 'At least one deletion target has no verifiable scope.'
         : 'Deletion targets cannot be fully enumerated. Confirm the documented scope and its unknown remainder.',
-      trigger: asString(dynamicOps[0].target.reason, 'deletion target not enumerable'),
+      trigger: asString((dynamicOps[0].target as { reason?: unknown }).reason, 'deletion target not enumerable'),
       scope,
       // A dynamic deletion always has an unobserved remainder, so a path allowlist can
       // never prove completeness here; only enabled/allowOnce may waive it.
@@ -1050,11 +1186,11 @@ function buildDeletionHit(operations, inventory, gitRisk) {
     scope.roots = inventory.roots
     scope.unknown = inventory.unknown
     scope.count = inventory.count
-    scope.countKind = inventory.kind
+    scope.countKind = inventory.kind as Scope['countKind']
     const targets = [...inventory.files, ...inventory.links, ...inventory.directories, ...inventory.roots]
     // An exact count with unobserved ranges is not a proof of completeness.
     const unobserved = inventory.unknown.length > 0
-    if (inventory.kind === 'exact' && inventory.count <= ALLOW_THRESHOLD && !unobserved) {
+    if (inventory.kind === 'exact' && inventory.count !== undefined && inventory.count <= ALLOW_THRESHOLD && !unobserved) {
       hits.push({
         ruleId: deletionFamilyRule(delOps, 'allow'),
         outcome: 'allow',
@@ -1097,8 +1233,8 @@ function buildDeletionHit(operations, inventory, gitRisk) {
   return hits
 }
 
-function buildCandidateHits(candidates) {
-  const hits = []
+function buildCandidateHits(candidates: Candidate[]): Hit[] {
+  const hits: Hit[] = []
   for (const candidate of candidates) {
     const ruleId = candidate.kind === 'dynamic-execution' ? 'execution.dynamic-command' : 'execution.unverified-effect'
     const provable = candidate.knownScope.length > 0
@@ -1124,7 +1260,7 @@ function buildCandidateHits(candidates) {
  * removes it when every known target matches and nothing is unobserved, allowOnce
  * removes it for the current call. Catastrophic and check-failed hits are never waived;
  * under tightenOnly, credential.* (受保护项) stays effective. */
-function waiveHit(hit, policy) {
+function waiveHit(hit: Hit, policy: Policy): boolean {
   if (NONCONFIGURABLE_RULES.has(hit.ruleId)) return false
   if (policy.tightenOnly && hit.ruleId.startsWith('credential.')) return false
   const config = policy.rules[hit.ruleId]
@@ -1140,7 +1276,7 @@ function waiveHit(hit, policy) {
   return false
 }
 
-function pickPrimary(hits, priority) {
+function pickPrimary(hits: Hit[], priority: string[]): Hit {
   let primary = hits[0]
   for (const ruleId of priority) {
     const found = hits.find((hit) => hit.ruleId === ruleId)
@@ -1156,7 +1292,7 @@ function pickPrimary(hits, priority) {
  * failures deny under the stable check-failed id; the remaining hits merge per
  * 拒绝 > 确认 > 放行, with per-rule waivers applied before combining.
  */
-export function decide(evidence, effectivePolicy) {
+export function decide(evidence: unknown, effectivePolicy: unknown): Decision {
   try {
     if (!isPlainObject(evidence)) {
       return checkFailedDeny(['missing result'], [], [])
@@ -1186,7 +1322,7 @@ export function decide(evidence, effectivePolicy) {
     if (failures) return checkFailedDeny(failures.stages, issues, gaps)
 
     // 3..6. Collect hits.
-    const hits = []
+    const hits: Hit[] = []
     if (inlineCredential) {
       hits.push({
         ruleId: 'credential.inline',
@@ -1208,8 +1344,8 @@ export function decide(evidence, effectivePolicy) {
     }
 
     // 7. Apply per-rule waivers, then combine per 拒绝 > 确认 > 放行.
-    const kept = []
-    const waived = []
+    const kept: Hit[] = []
+    const waived: Hit[] = []
     for (const hit of hits) (waiveHit(hit, policy) ? waived : kept).push(hit)
     const denies = kept.filter((hit) => hit.outcome === 'deny')
     const confirms = kept.filter((hit) => hit.outcome === 'confirm')
@@ -1261,23 +1397,23 @@ export function decide(evidence, effectivePolicy) {
 // renderDecision — fixed block + redaction
 // ---------------------------------------------------------------------------
 
-function categoryOf(ruleId) {
+function categoryOf(ruleId: string): string {
   const category = String(ruleId).split('.')[0]
   return ['catastrophic', 'data', 'credential', 'execution'].includes(category) ? category : 'check'
 }
 
-function redact(value) {
+function redact(value: unknown): string {
   return typeof value === 'string' ? redactText(value).text : ''
 }
 
 /** Collapse to one line, then truncate (redaction happens before truncation so no
  * partial credential tail can survive). */
-function clamp(value, limit) {
+function clamp(value: string, limit: number): string {
   const line = value.replace(/\s+/g, ' ').trim()
   return line.length > limit ? `${line.slice(0, limit)}…` : line
 }
 
-function renderList(items) {
+function renderList(items: string[]): string {
   const shown = items.slice(0, LIST_DISPLAY_CAP).join('; ')
   return items.length > LIST_DISPLAY_CAP ? `${shown}; …` : shown
 }
@@ -1289,7 +1425,7 @@ function renderList(items) {
  * @param {object|null|undefined} scope
  * @returns {string|undefined} the count phrase, or undefined when the scope has no count
  */
-export function scopeCountText(scope) {
+export function scopeCountText(scope: Scope | null | undefined): string | undefined {
   if (!scope || scope.count === undefined) return undefined
   if (scope.countKind === 'exact') {
     return scope.count > ALLOW_THRESHOLD ? `at least ${ALLOW_THRESHOLD + 1} (threshold exceeded)` : `${scope.count}`
@@ -1299,7 +1435,7 @@ export function scopeCountText(scope) {
 
 /** Human-readable scope: entry lists without totals (R-07 forbids claiming a precise
  * total or atomicity), counts phrased as bounds, unknown parts stated explicitly. */
-function scopeText(scope) {
+function scopeText(scope: Scope | null | undefined): string {
   if (!scope) return 'not captured'
   const parts = []
   if (scope.identities && scope.identities.length > 0) {
@@ -1317,7 +1453,7 @@ function scopeText(scope) {
     ['roots', 'roots'],
     ['knownScope', 'known scope'],
     ['unknown', 'unobserved'],
-  ]
+  ] as const
   for (const [key, label] of listMembers) {
     if (Array.isArray(scope[key]) && scope[key].length > 0) parts.push(`${label}: ${renderList(scope[key])}`)
   }
@@ -1335,7 +1471,7 @@ function scopeText(scope) {
  * confirmations only, and coverage diagnostics ride on decision.gaps for the adapter to
  * log. Why/Trigger/Scope are redacted with the shared credential redactor before output.
  */
-export function renderDecision(decision) {
+export function renderDecision(decision: unknown): string | null {
   if (!isPlainObject(decision)) return null
   if (decision.kind === 'allow') return null
   if (decision.kind !== 'deny' && decision.kind !== 'confirm') return null
@@ -1366,7 +1502,7 @@ export function renderDecision(decision) {
   const header = `[GUARDRAILS] ${decision.kind === 'deny' ? 'DENY' : 'CONFIRM'} ${ruleId} (${categoryOf(ruleId)})`
   const why = clamp(redact(decision.reason) || 'The invocation requires a guard decision.', 320)
   const trigger = clamp(redact(decision.trigger), 240)
-  const scope = clamp(redact(scopeText(decision.scope)), 720)
+  const scope = clamp(redact(scopeText(decision.scope as Scope | undefined)), 720)
   const lines = [header, `Why:     ${why}`]
   // Empty coverage lines are dropped instead of claiming "not captured".
   if (trigger && trigger !== 'not captured') lines.push(`Trigger: ${trigger}`)

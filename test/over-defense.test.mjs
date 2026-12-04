@@ -9,8 +9,8 @@ import os from 'node:os'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 
-import { createExecutionAnalyzer } from '../src/adapter/analysis/index.js'
-import { decide } from '../src/core/decision.js'
+import { createExecutionAnalyzer } from '../dist/src/adapter/analysis/index.js'
+import { decide } from '../dist/src/core/decision.js'
 
 const context = { domain: 'host', cwd: process.cwd(), platform: process.platform }
 const EMPTY_INVENTORY = { kind: 'exact', count: 0, files: [], links: [], directories: [], roots: [], unknown: [] }
