@@ -74,7 +74,7 @@ test('never policy without a question provider says UNAVAILABLE and writes no ap
       installGate(inner, {
         analyzer: { async analyze() { return { status: 'complete', operations: [] } }, dispose() {} },
         collectEvidence: (analysis) => ({ analysis, inventory: { fingerprint: 'cov-1' } }),
-        decide: () => ({ kind: 'confirm', ruleId: 'data.delete.bulk', scope: { entries: ['./x'] } }),
+        decide: () => ({ kind: 'confirm', ruleId: 'data.delete.bulk', scope: { count: 1, countKind: 'exact', files: ['./x'] } }),
         renderDecision,
         readPolicy: () => normalizePolicy({ askTimeoutMs: 500 }),
         isProtectedPath: () => false,

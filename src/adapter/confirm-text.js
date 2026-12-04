@@ -1,16 +1,26 @@
 // confirm-text — human, single-paragraph confirmation copy for the shared card.
 //
-// The shared approval card renders one plain paragraph and does not support
-// Markdown or line breaks. The technical `verdict.scope` string uses internal
-// field names (`non-exempt entries`, `entries`, `directories`, `roots`,
-// `unobserved`, flags…); this adapter-only module turns it into a short,
-// semicolon-separated human sentence (en + zh) without leaking internal tokens.
+// Input contract: a structured `Scope` object (the same object a `Decision`
+// carries) plus its rule ids. This module renders the user-facing sentence and
+// NEVER parses display text back into structure — the scope is consumed directly.
+// Internal field names (`non-exempt entries`, `entries`, `directories`, `roots`,
+// `unobserved`, flags…) never leak into the card; they are mapped to plain
+// language (en + zh).
 //
-// Rules: parse `; ` segments shaped `key: value`; keep unknown keys out of the
-// user-facing summary (they stay in the audit reason); fall back to the raw scope
-// text when parsing fails; never throw; truncate long lists (not the whole
-// paragraph) while keeping the "and N total" count. Purely presentational — it
-// never changes a decision.
+// Field mapping mirrors `core/decision.js` `scopeText` (the agent-block renderer)
+// so both audiences derive from the same structure: `files` → targets, `unknown`
+// → unenumerable remainder, `count` → the R-07 "at least N" phrase (via the shared
+// `scopeCountText`), `notes` → translated notes.
+//
+// Safety: every string taken from the scope is passed through the shared
+// credential redactor before it is displayed, exactly as the old path inherited
+// from `renderDecision`'s redacted Scope line. Long lists are truncated for
+// display only; the count still comes from the real structured count, so the
+// truncation never changes what the machine authorized. Purely presentational —
+// it never changes a decision.
+
+import { redactText } from '../core/redaction.js'
+import { scopeCountText } from '../core/decision.js'
 
 const LIST_KEYS = new Set([
   'entries', 'files', 'links', 'directories', 'roots', 'known scope', 'unknown',
@@ -67,6 +77,7 @@ const ACTION_EN = {
   'copy-content': 'copy',
   'write-content': 'write',
   'truncate-content': 'truncate',
+  'delete': 'delete',
   'move-source': 'move',
   'metadata': 'inspect metadata',
   'git-clean': 'git clean',
@@ -84,41 +95,86 @@ const ZH_NOTE = {
   'merge state / uncommitted changes': '合并状态 / 未提交改动',
 }
 
-/** Parse a technical scope string into keyed segments; continuation text after a
- * list key rejoins that key's value (so `entries: a; b; c` stays one list). A
- * Windows drive path (`C:\x` / `C:/x`) is ALWAYS a list continuation, never a
- * `key: value` pair, so the second and later Windows targets cannot be dropped. */
-function parseScopeSegments(text) {
-  if (typeof text !== 'string' || text.trim() === '') return { ok: false, segments: [] }
+/** Redact one scope-derived string before display (shared credential redactor). */
+function redactValue(value) {
+  const text = typeof value === 'string' ? value : String(value ?? '')
+  if (text === '') return ''
+  try {
+    const out = redactText(text)
+    if (typeof out === 'string') return out
+    return typeof out?.text === 'string' ? out.text : text
+  } catch {
+    return text
+  }
+}
+
+/** Redact every element of a scope list; non-strings are stringified then redacted. */
+function redactList(value) {
+  if (!Array.isArray(value)) return []
+  return value.map((entry) => redactValue(typeof entry === 'string' ? entry : String(entry ?? '')))
+}
+
+/**
+ * Build the internal keyed view of a structured Scope. This replaces the old
+ * parse-back of the rendered technical scope string: the fields are read directly
+ * from the domain object, so no separator/drive-letter/truncation ambiguity can
+ * drop or misclassify a target.
+ * @returns {{key:string,label:string,value:string}[]}
+ */
+function scopeSegmentsFromStructure(scope) {
   const segments = []
-  const appendContinuation = (part) => {
-    const previous = segments[segments.length - 1]
-    if (previous && LIST_KEYS.has(previous.key)) {
-      previous.value = previous.value ? `${previous.value}; ${part}` : part
-    } else {
-      segments.push({ key: '', label: '', value: part })
+  if (!scope || typeof scope !== 'object' || Array.isArray(scope)) return segments
+  const pushList = (key, label, values) => {
+    if (Array.isArray(values) && values.length > 0) {
+      const items = redactList(values)
+      // `items` keeps the exact structured members (a path may itself contain
+      // `; `), so no separator can split or drop a target. `value` is the display
+      // join used by the non-delete summaries.
+      segments.push({ key, label, value: items.join('; '), items })
     }
   }
-  for (const part of text.split('; ')) {
-    // A drive-letter path must never be read as `C:` key (H1).
-    if (/^[A-Za-z]:[\\/]/.test(part)) {
-      appendContinuation(part)
-      continue
-    }
-    const match = /^([A-Za-z][A-Za-z0-9 _-]*):\s*(.*)$/.exec(part)
-    if (match && !(match[1].length === 1 && /^[A-Za-z]$/.test(match[1]))) {
-      segments.push({ key: match[1].trim().toLowerCase(), label: match[1].trim(), value: match[2].trim() })
-      continue
-    }
-    appendContinuation(part)
+  if (Array.isArray(scope.identities) && scope.identities.length > 0) {
+    const value = scope.identities.map((hit) => {
+      const path = redactValue(hit?.path || '(unresolved)')
+      return `${redactValue(hit?.ruleId)} at ${path} (${redactValue(hit?.action || 'operation')})`
+    }).join('; ')
+    segments.push({ key: 'identities', label: 'identities', value })
   }
-  return { ok: segments.some((segment) => segment.key !== ''), segments }
+  if (Array.isArray(scope.protected) && scope.protected.length > 0) {
+    const value = scope.protected.map((hit) => `${redactValue(hit?.path)} (${redactValue(hit?.action)})`).join('; ')
+    segments.push({ key: 'protected files', label: 'protected files', value })
+  }
+  const countText = scopeCountText(scope)
+  if (countText !== undefined) {
+    segments.push({ key: 'non-exempt entries', label: 'non-exempt entries', value: countText })
+  }
+  pushList('entries', 'entries', scope.files)
+  pushList('links', 'links', scope.links)
+  pushList('directories', 'directories', scope.directories)
+  pushList('roots', 'roots', scope.roots)
+  pushList('known scope', 'known scope', scope.knownScope)
+  pushList('unobserved', 'unobserved', scope.unknown)
+  pushList('notes', 'notes', scope.notes)
+  if (Array.isArray(scope.issues) && scope.issues.length > 0) {
+    const value = scope.issues.map((issue) => redactValue(issue?.kind || issue?.reason || 'unspecified stage')).join('; ')
+    segments.push({ key: 'failed checks', label: 'failed checks', value })
+  }
+  if (scope.exemptCount !== undefined) {
+    segments.push({ key: 'rebuildable-exempt entries observed', label: 'rebuildable-exempt entries observed', value: String(scope.exemptCount) })
+  }
+  return segments
 }
 
 const splitList = value => String(value ?? '')
   .split('; ')
   .map((entry) => entry.trim())
   .filter((entry) => entry && entry !== '…' && entry !== '...')
+
+/** Structured list members for one segment. Prefers the exact array captured from the
+ * domain object; falls back to splitting a joined string only for any legacy shape. */
+function segmentItems(segment) {
+  return Array.isArray(segment.items) ? segment.items : splitList(segment.value)
+}
 
 function unique(items) {
   const out = []
@@ -345,16 +401,16 @@ function deleteClauses(segments) {
       case 'files':
       case 'links':
       case 'known scope':
-        targets.push(...splitList(segment.value))
+        targets.push(...segmentItems(segment))
         break
       case 'directories':
       case 'roots':
         // roots and directories that repeat each other are de-duplicated in display.
-        dirs.push(...splitList(segment.value))
+        dirs.push(...segmentItems(segment))
         break
       case 'unobserved':
       case 'unknown':
-        for (const item of splitList(segment.value)) {
+        for (const item of segmentItems(segment)) {
           // The git flag is folded into "also destroys Git metadata", never listed here.
           if (item === 'git-metadata-inside-tree') {
             rawFlags.push(item)
@@ -369,7 +425,7 @@ function deleteClauses(segments) {
         }
         break
       case 'notes':
-        notes.push(...splitNotes(segment.value))
+        notes.push(...(Array.isArray(segment.items) ? segment.items : splitNotes(segment.value)))
         break
       default:
         // Unknown keyed segment: keep only its value; the card marks token-like
@@ -513,45 +569,45 @@ function renderLimited(render, segments, ruleIds) {
 const DELETE_PREFIXES = ['data.delete.', 'data.git.', 'data.move.']
 
 /**
- * Human single-paragraph confirmation copy for one verdict scope.
+ * Human single-paragraph confirmation copy for one structured verdict scope.
+ * Display only: consumes the `Scope` object directly (never parses text).
+ * @param {object|null|undefined} scope structured Scope from a Decision
+ * @param {string[]} ruleIds
  * @returns {{ en: string, zh: string }} never throws, never empty.
  */
-export function confirmSummary(scopeText, ruleIds) {
+export function confirmSummary(scope, ruleIds) {
   const ids = Array.isArray(ruleIds) ? ruleIds.map(String).filter(Boolean) : []
-  const raw = typeof scopeText === 'string' ? scopeText.trim() : ''
-  const parsed = parseScopeSegments(raw)
-  if (!parsed.ok) {
-    // Unparseable scope: keep the raw text as one paragraph, never undefined.
-    const human = raw || '该操作'
-    const humanEn = raw || 'this operation'
+  const segments = scopeSegmentsFromStructure(scope)
+  if (segments.length === 0) {
+    // Unknown/empty scope: keep a safe one-paragraph fallback, never undefined.
     return {
-      zh: `需要你确认（仅本次）：${human}（规则 ${ids.join(',')}）。批准只对本次调用有效。`,
-      en: `Confirmation needed (this call only): ${humanEn} (rule ${ids.join(',')}). The approval applies to this call only.`,
+      zh: `需要你确认（仅本次）：该操作（规则 ${ids.join(',')}）。批准只对本次调用有效。`,
+      en: `Confirmation needed (this call only): this operation (rule ${ids.join(',')}). The approval applies to this call only.`,
     }
   }
   const isDelete = ids.some((id) => DELETE_PREFIXES.some((prefix) => id.startsWith(prefix)))
   if (isDelete) {
     if (ids.includes('data.git.worktree')) {
       return {
-        zh: renderLimited(renderWorktreeZh, parsed.segments, ids),
-        en: renderLimited(renderWorktreeEn, parsed.segments, ids),
+        zh: renderLimited(renderWorktreeZh, segments, ids),
+        en: renderLimited(renderWorktreeEn, segments, ids),
       }
     }
     if (ids.includes('data.move.source')) {
       return {
-        zh: renderLimited(renderMoveZh, parsed.segments, ids),
-        en: renderLimited(renderMoveEn, parsed.segments, ids),
+        zh: renderLimited(renderMoveZh, segments, ids),
+        en: renderLimited(renderMoveEn, segments, ids),
       }
     }
     return {
-      zh: renderLimited(renderDeleteZh, parsed.segments, ids),
-      en: renderLimited(renderDeleteEn, parsed.segments, ids),
+      zh: renderLimited(renderDeleteZh, segments, ids),
+      en: renderLimited(renderDeleteEn, segments, ids),
     }
   }
-  const zhScope = humanScopeZh(parsed.segments)
-  const enScope = humanScopeEn(parsed.segments)
+  const zhScope = humanScopeZh(segments)
+  const enScope = humanScopeEn(segments)
   return {
-    zh: `需要你确认（仅本次）：${zhScope || raw || '该操作'}（规则 ${ids.join(',')}）。批准只对本次调用有效。`,
-    en: `Confirmation needed (this call only): ${enScope || raw || 'this operation'} (rule ${ids.join(',')}). The approval applies to this call only.`,
+    zh: `需要你确认（仅本次）：${zhScope || '该操作'}（规则 ${ids.join(',')}）。批准只对本次调用有效。`,
+    en: `Confirmation needed (this call only): ${enScope || 'this operation'} (rule ${ids.join(',')}). The approval applies to this call only.`,
   }
 }

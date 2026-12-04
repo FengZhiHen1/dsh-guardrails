@@ -818,7 +818,7 @@ test('confirm asks once; only allowed-once grants; every other outcome denies', 
       services: { approval: approvalService([outcome]) },
     })
     const deps = fakeDeps({
-      verdict: { kind: 'confirm', ruleId: 'data.delete.bulk', scope: { entries: ['./build'] } },
+      verdict: { kind: 'confirm', ruleId: 'data.delete.bulk', scope: { count: 1, countKind: 'exact', files: ['./build'] } },
     })
     installGate(ctx, deps)
     const exec = execution({ name: 'bash', args: { command: 'rm -rf ./build' } })
@@ -835,7 +835,7 @@ test('ask timeout for removable targets says nothing was executed and asks for l
   })
   const deps = fakeDeps({
     policy: { askTimeoutMs: 20 },
-    verdict: { kind: 'confirm', ruleId: 'data.delete.bulk', scope: ['./build'] },
+    verdict: { kind: 'confirm', ruleId: 'data.delete.bulk', scope: { files: ['./build'] } },
   })
   installGate(ctx, deps)
   const decision = await preExecuteOf(state)(execution({ name: 'bash', args: { command: 'rm -rf ./build' } }), async () => ({ kind: 'allow' }))
@@ -963,7 +963,7 @@ test('a cancelled guard refusal is a rendered fault block, not a single line', a
 // ---------------------------------------------------------------------------
 // Post-approval full revisit
 
-const CONFIRM = { kind: 'confirm', ruleId: 'data.delete.bulk', scope: { entries: ['./build'] } }
+const CONFIRM = { kind: 'confirm', ruleId: 'data.delete.bulk', scope: { count: 1, countKind: 'exact', files: ['./build'], directories: ['./build'], roots: ['./build'] } }
 
 /** Fake pipeline members that drive one deterministic multi-round scenario. */
 function scenarioDeps({ analyses, verdicts, fingerprints = ['fp-1', 'fp-1', 'fp-1'], approvals, policies }) {
@@ -1286,15 +1286,15 @@ test('a confirmed approval-channel allow records channel=approval-card in the no
   assert.doesNotMatch(text, /policy=/, text)
 })
 
-test('an explicit string verdict scope is used directly for the question detail', async () => {
+test('an explicit structured verdict scope is used directly for the question detail', async () => {
   const askLog = []
   const approval = neverApproval()
   const userQuestions = questionService(() => ({ answers: [{ id: 'guardrails-confirm', selected: ['Allow once'] }] }), askLog)
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL, services: { approval, userQuestions } })
   const deps = fakeDeps({
-    verdict: { kind: 'confirm', ruleId: 'credential.file.read', scope: 'protected files: /a/.env (read-content)' },
+    verdict: { kind: 'confirm', ruleId: 'credential.file.read', scope: { protected: [{ path: '/a/.env', action: 'read-content' }] } },
     policy: NEVER_POLICY,
-    // No Scope line in the rendered block: the explicit string scope must win.
+    // No Scope line in the rendered block: the structured scope is the only input.
     renderDecision: verdict => `[GUARDRAILS] CONFIRM ${verdict.ruleId}`,
   })
   installGate(ctx, deps)
@@ -1316,7 +1316,7 @@ test('more than six delete targets collapse to a count instead of dumping every 
   const approval = neverApproval()
   const userQuestions = questionService(() => ({ answers: [{ id: 'guardrails-confirm', selected: ['Allow once'] }] }), askLog)
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL, services: { approval, userQuestions } })
-  const scope = 'non-exempt entries: 9; entries: /t/1; /t/2; /t/3; /t/4; /t/5; /t/6; /t/7; /t/8'
+  const scope = { count: 9, countKind: 'exact', files: ['/t/1', '/t/2', '/t/3', '/t/4', '/t/5', '/t/6', '/t/7', '/t/8'] }
   const deps = fakeDeps({
     verdict: { kind: 'confirm', ruleId: 'data.delete.bulk', scope },
     policy: NEVER_POLICY,
@@ -1335,7 +1335,7 @@ test('roots that repeat directories are not shown twice', async () => {
   const approval = neverApproval()
   const userQuestions = questionService(() => ({ answers: [{ id: 'guardrails-confirm', selected: ['Allow once'] }] }), askLog)
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL, services: { approval, userQuestions } })
-  const scope = 'non-exempt entries: 1; entries: /target/file.txt; directories: /dirroot; roots: /dirroot'
+  const scope = { count: 1, countKind: 'exact', files: ['/target/file.txt'], directories: ['/dirroot'], roots: ['/dirroot'] }
   const deps = fakeDeps({
     verdict: { kind: 'confirm', ruleId: 'data.delete.bulk', scope },
     policy: NEVER_POLICY,
@@ -1349,7 +1349,7 @@ test('roots that repeat directories are not shown twice', async () => {
 })
 
 test('the delete preview is human: no jargon, redundant Git flag omitted', async () => {
-  const scope = 'non-exempt entries: 1; entries: C:\\guardrails\\a.txt; directories: C:\\guardrails\\guardrails-live-fixture; roots: C:\\guardrails\\guardrails-live-fixture; unobserved: git metadata (.git) at C:\\guardrails\\.git would also be destroyed; git-metadata-inside-tree'
+  const scope = { count: 1, countKind: 'exact', files: ['C:\\guardrails\\a.txt'], directories: ['C:\\guardrails\\guardrails-live-fixture'], roots: ['C:\\guardrails\\guardrails-live-fixture'], unknown: ['git metadata (.git) at C:\\guardrails\\.git would also be destroyed', 'git-metadata-inside-tree'] }
   const display = await questionDisplayFor(scope)
   assert.equal(display.detail.zh,
     '需要你确认（仅本次）：将删除 1 个条目（规则 data.delete.bulk）。目标：C:\\guardrails\\a.txt；涉及目录：C:\\guardrails\\guardrails-live-fixture；另将销毁：.git 元数据（C:\\guardrails\\.git）。批准只对本次调用有效。')
@@ -1360,7 +1360,7 @@ test('the delete preview is human: no jargon, redundant Git flag omitted', async
 })
 
 test('a Git worktree card explains the reason and never says "delete N entries"', async () => {
-  const display = await questionDisplayFor('known scope: C:\\git\\wt; notes: merge state / uncommitted changes', 'data.git.worktree')
+  const display = await questionDisplayFor({ knownScope: ['C:\\git\\wt'], notes: ['merge state / uncommitted changes'] }, 'data.git.worktree')
   assert.ok(display.detail.zh.includes('将移除 Git 工作树（合并状态 / 未提交改动）'), display.detail.zh)
   assert.doesNotMatch(display.detail.zh, /删除/)
   assert.ok(display.detail.en.includes('it will remove a Git worktree (merge state / uncommitted changes)'), display.detail.en)
@@ -1368,7 +1368,7 @@ test('a Git worktree card explains the reason and never says "delete N entries"'
 })
 
 test('a move card says the original locations will not remain and lists targets', async () => {
-  const display = await questionDisplayFor('entries: /src/a; /src/b', 'data.move.source')
+  const display = await questionDisplayFor({ files: ['/src/a', '/src/b'] }, 'data.move.source')
   assert.ok(display.detail.zh.includes('将移动这些来源（原位置不再保留）'), display.detail.zh)
   assert.match(display.detail.zh, /目标：\/src\/a、\/src\/b/)
   assert.ok(display.detail.en.includes('it will move these sources (the original locations will not remain).'), display.detail.en)
@@ -1376,38 +1376,38 @@ test('a move card says the original locations will not remain and lists targets'
 })
 
 test('delete heads avoid stray spaces and handle 若干 / 至少 N', async () => {
-  const unknownCount = await questionDisplayFor('entries: /a')
+  const unknownCount = await questionDisplayFor({ files: ['/a'] })
   assert.ok(unknownCount.detail.zh.includes('将删除若干条目'), unknownCount.detail.zh)
   assert.doesNotMatch(unknownCount.detail.zh, /将删除\s+若干/)
   assert.ok(unknownCount.detail.en.includes('delete some entries'), unknownCount.detail.en)
-  const atLeast = await questionDisplayFor('non-exempt entries: at least 21 (threshold exceeded); entries: /a')
+  const atLeast = await questionDisplayFor({ count: 21, countKind: 'exact', files: ['/a'] })
   assert.ok(atLeast.detail.zh.includes('将删除至少 21 个条目'), atLeast.detail.zh)
   assert.ok(atLeast.detail.en.includes('delete at least 21 entries'), atLeast.detail.en)
 })
 
 test('scope notes are rendered: known notes translated, unknown notes marked as original', async () => {
-  const display = await questionDisplayFor('non-exempt entries: 1; entries: /a; notes: stdin stream; merge state / uncommitted changes; custom-note-x')
+  const display = await questionDisplayFor({ count: 1, countKind: 'exact', files: ['/a'], notes: ['stdin stream', 'merge state / uncommitted changes', 'custom-note-x'] })
   assert.ok(display.detail.zh.includes('说明：标准输入流；合并状态 / 未提交改动'), display.detail.zh)
   assert.ok(display.detail.zh.includes('说明（原文）：custom-note-x'), display.detail.zh)
   assert.ok(display.detail.en.includes('Note: stdin stream; merge state / uncommitted changes; custom-note-x'), display.detail.en)
 })
 
 test('a known multi-clause note is not split into two English fragments', async () => {
-  const display = await questionDisplayFor('non-exempt entries: 1; entries: /a; notes: unresolved dynamic operand; credential name referenced in text')
+  const display = await questionDisplayFor({ count: 1, countKind: 'exact', files: ['/a'], notes: ['unresolved dynamic operand; credential name referenced in text'] })
   assert.ok(display.detail.zh.includes('说明：动态操作数无法解析；文本中出现凭据名'), display.detail.zh)
   assert.doesNotMatch(display.detail.zh, /unresolved dynamic operand/)
 })
 
 test('a compound note followed by another note is matched greedily, not shredded', async () => {
-  const display = await questionDisplayFor('non-exempt entries: 1; entries: /a; notes: unresolved dynamic operand; credential name referenced in text; stdin stream')
+  const display = await questionDisplayFor({ count: 1, countKind: 'exact', files: ['/a'], notes: ['unresolved dynamic operand; credential name referenced in text', 'stdin stream'] })
   assert.ok(display.detail.zh.includes('说明：动态操作数无法解析；文本中出现凭据名；标准输入流'), display.detail.zh)
   assert.doesNotMatch(display.detail.zh, /unresolved dynamic operand|credential name referenced/, display.detail.zh)
 })
 
 test('the renderList ellipsis is not counted as an item; the real count is used', async () => {
-  const display = await questionDisplayFor('non-exempt entries: 21; entries: a; b; …')
+  const display = await questionDisplayFor({ count: 21, countKind: 'exact', files: ['a', 'b'] })
   assert.ok(display.detail.zh.includes('等共 21 项'), display.detail.zh)
-  assert.ok(display.detail.zh.includes('将删除 21 个条目'), display.detail.zh)
+  assert.ok(display.detail.zh.includes('将删除至少 21 个条目'), display.detail.zh)
   assert.ok(!display.detail.zh.includes('…'), display.detail.zh)
   assert.doesNotMatch(display.detail.zh, /9/, display.detail.zh)
   assert.ok(display.detail.en.includes('and 21 total'), display.detail.en)
@@ -1415,7 +1415,7 @@ test('the renderList ellipsis is not counted as an item; the real count is used'
 })
 
 test('the delete card lists the non-enumerable part instead of dropping it (H2)', async () => {
-  const display = await questionDisplayFor('entries: a; unknown: unresolved-target; unobserved: pattern * under C:\\ws')
+  const display = await questionDisplayFor({ files: ['a'], unknown: ['unresolved-target', 'pattern * under C:\\ws'] })
   assert.ok(display.detail.zh.includes('另含无法枚举的部分'), display.detail.zh)
   assert.ok(display.detail.zh.includes('pattern * under'), display.detail.zh)
   assert.ok(display.detail.zh.includes('原文：unresolved-target'), display.detail.zh)
@@ -1424,44 +1424,44 @@ test('the delete card lists the non-enumerable part instead of dropping it (H2)'
 })
 
 test('Windows drive paths stay in the list and are never read as keys (H1)', async () => {
-  const deleteCard = await questionDisplayFor('non-exempt entries: 3; entries: C:\\ws\\a.txt; C:\\ws\\b.txt; C:\\ws\\c.txt')
+  const deleteCard = await questionDisplayFor({ count: 3, countKind: 'exact', files: ['C:\\ws\\a.txt', 'C:\\ws\\b.txt', 'C:\\ws\\c.txt'] })
   assert.ok(deleteCard.detail.zh.includes('将删除 3 个条目'), deleteCard.detail.zh)
   for (const path of ['C:\\ws\\a.txt', 'C:\\ws\\b.txt', 'C:\\ws\\c.txt']) {
     assert.ok(deleteCard.detail.zh.includes(path), `missing ${path}: ${deleteCard.detail.zh}`)
   }
 
-  const moveCard = await questionDisplayFor('known scope: E:/s/a; E:/s/b; E:/s/c', 'data.move.source')
+  const moveCard = await questionDisplayFor({ knownScope: ['E:/s/a', 'E:/s/b', 'E:/s/c'] }, 'data.move.source')
   for (const path of ['E:/s/a', 'E:/s/b', 'E:/s/c']) {
     assert.ok(moveCard.detail.zh.includes(path), `missing ${path}: ${moveCard.detail.zh}`)
   }
 
-  const protectedCard = await questionDisplayFor('protected files: C:\\ws\\.env; C:\\ws\\id_rsa', 'credential.file.read')
+  const protectedCard = await questionDisplayFor({ protected: [{ path: 'C:\\ws\\.env', action: 'read-content' }, { path: 'C:\\ws\\id_rsa', action: 'read-content' }] }, 'credential.file.read')
   assert.ok(protectedCard.detail.zh.includes('受保护文件：'), protectedCard.detail.zh)
   for (const path of ['C:\\ws\\.env', 'C:\\ws\\id_rsa']) {
     assert.ok(protectedCard.detail.zh.includes(path), `missing ${path}: ${protectedCard.detail.zh}`)
   }
   assert.doesNotMatch(protectedCard.detail.zh, /C：/, 'a drive letter must not become a pseudo label')
 
-  const mixed = await questionDisplayFor('entries: /posix/a; C:\\ws\\b; /posix/c')
+  const mixed = await questionDisplayFor({ files: ['/posix/a', 'C:\\ws\\b', '/posix/c'] })
   for (const path of ['/posix/a', 'C:\\ws\\b', '/posix/c']) {
     assert.ok(mixed.detail.zh.includes(path), `missing ${path}: ${mixed.detail.zh}`)
   }
 })
 
 test('move and worktree cards disclose the entry count and directory scope', async () => {
-  const worktree = await questionDisplayFor('non-exempt entries: 5; known scope: /wt; directories: /dirroot; roots: /dirroot; notes: merge state / uncommitted changes', 'data.git.worktree')
+  const worktree = await questionDisplayFor({ count: 5, countKind: 'exact', knownScope: ['/wt'], directories: ['/dirroot'], roots: ['/dirroot'], notes: ['merge state / uncommitted changes'] }, 'data.git.worktree')
   assert.ok(worktree.detail.zh.includes('涉及 5 个条目'), worktree.detail.zh)
   assert.equal((worktree.detail.zh.match(/\/dirroot/g) ?? []).length, 1, worktree.detail.zh)
   assert.ok(worktree.detail.en.includes('affecting 5 entries'), worktree.detail.en)
   assert.ok(worktree.detail.en.includes('directories: /dirroot'), worktree.detail.en)
 
-  const move = await questionDisplayFor('non-exempt entries: at least 21; entries: /s/a; /s/b', 'data.move.source')
+  const move = await questionDisplayFor({ count: 21, countKind: 'exact', files: ['/s/a', '/s/b'] }, 'data.move.source')
   assert.ok(move.detail.zh.includes('涉及 至少 21 个条目'), move.detail.zh)
   assert.ok(move.detail.en.includes('affecting at least 21 entries'), move.detail.en)
 })
 
 test('the Git metadata flag is shown in human words when no destruction note exists', async () => {
-  const display = await questionDisplayFor('non-exempt entries: 2; entries: /a; /b; unobserved: git-metadata-inside-tree')
+  const display = await questionDisplayFor({ count: 2, countKind: 'exact', files: ['/a', '/b'], unknown: ['git-metadata-inside-tree'] })
   assert.match(display.detail.zh, /范围内含 Git 元数据/)
   assert.match(display.detail.en, /also includes Git metadata/)
   assert.doesNotMatch(display.detail.zh, /git-metadata-inside-tree/)
@@ -1472,13 +1472,12 @@ test('the Git metadata flag is shown in human words when no destruction note exi
 })
 
 test('an unknown unobserved token is shown as original wording and stays in the reason (H2)', async () => {
-  const scope = 'non-exempt entries: 1; entries: /a; unobserved: custom-flag-x'
+  const scope = { count: 1, countKind: 'exact', files: ['/a'], unknown: ['custom-flag-x'] }
   const log = []
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL, services: { approval: approvalService(['allowed-once'], log) } })
-  const deps = fakeDeps({
-    verdict: { kind: 'confirm', ruleId: 'data.delete.bulk', scope },
-    renderDecision: verdict => `[GUARDRAILS] CONFIRM ${verdict.ruleId}\nScope:   ${verdict.scope}\nNext:    n`,
-  })
+  const { renderDecision } = await import('../src/core/decision.js')
+  const deps = fakeDeps({ verdict: { kind: 'confirm', ruleId: 'data.delete.bulk', reason: 'a deletion needs confirmation', scope } })
+  deps.renderDecision = renderDecision
   installGate(ctx, deps)
   const decision = await preExecuteOf(state)(execution({ name: 'bash', args: { command: 'x' } }), async () => ({ kind: 'allow' }))
   assert.equal(decision.kind, 'allow')
@@ -1512,19 +1511,19 @@ test('the approval channel receives a localized single-paragraph displayReason',
 })
 
 test('a missing confirmInfo yields no displayReason and never throws', () => {
-  for (const value of [undefined, null, {}, { ruleIds: 'x', scopeText: '' }, { ruleIds: [], scopeText: 42 }]) {
+  for (const value of [undefined, null, {}, { ruleIds: 'x', scope: {} }, { ruleIds: [], scope: 42 }, { ruleIds: [], scope: [] }]) {
     assert.equal(displayReasonOf(value), undefined)
   }
-  assert.equal(displayReasonOf({ ruleIds: [], scopeText: '' })?.en !== undefined, true)
+  assert.equal(displayReasonOf({ ruleIds: [], scope: {} })?.en !== undefined, true)
 })
 
-test('an unparseable scope falls back to the raw text without undefined', async () => {
+test('an empty structured scope falls back to a safe default without undefined', async () => {
   const askLog = []
   const approval = neverApproval()
   const userQuestions = questionService(() => ({ answers: [{ id: 'guardrails-confirm', selected: ['Allow once'] }] }), askLog)
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL, services: { approval, userQuestions } })
   const deps = fakeDeps({
-    verdict: { kind: 'confirm', ruleId: 'credential.file.read', scope: '@@not a scope@@' },
+    verdict: { kind: 'confirm', ruleId: 'credential.file.read', scope: {} },
     policy: NEVER_POLICY,
     renderDecision: verdict => `[GUARDRAILS] CONFIRM ${verdict.ruleId}`,
   })
@@ -1533,7 +1532,7 @@ test('an unparseable scope falls back to the raw text without undefined', async 
   const zh = askLog[0].questions[0].intent.display.detail.zh
   assert.ok(typeof zh === 'string' && zh.length > 0)
   assert.ok(!zh.includes('undefined'), zh)
-  assert.ok(zh.includes('@@not a scope@@'), zh)
+  assert.ok(zh.includes('该操作'), zh)
 })
 
 test('a downstream block decision receives no confirmation notice', async () => {
@@ -1712,5 +1711,45 @@ test('a question-channel wait that never answers times out as APPROVAL_TIMEOUT',
   const decision = await preExecuteOf(state)(execution({ name: 'bash', args: { command: 'rm -rf ./build' } }), async () => ({ kind: 'allow' }))
   assert.equal(decision.kind, 'deny')
   assert.match(decision.reason, /APPROVAL_TIMEOUT/)
+})
+
+// ---------------------------------------------------------------------------
+// Issue #5: the post-approval re-check compares the STRUCTURED scope, never the
+// rendered (display-only) Scope line. These two cases fail if the gate ever falls
+// back to parsing display text for the authorization binding.
+// ---------------------------------------------------------------------------
+
+test('re-verification proceeds on an identical structured scope even when the rendered Scope line changed', async () => {
+  const deps = scenarioDeps({
+    analyses: [{ status: 'complete', operations: [] }],
+    verdicts: [
+      { kind: 'confirm', ruleId: 'data.delete.bulk', scope: { count: 1, countKind: 'exact', files: ['./build'] } },
+      { kind: 'confirm', ruleId: 'data.delete.bulk', scope: { count: 1, countKind: 'exact', files: ['./build'] } },
+    ],
+  })
+  // A stale/garbage display line must have no effect on the authorization decision.
+  deps.renderDecision = () => '[GUARDRAILS] CONFIRM data.delete.bulk\nScope:   STALE DISPLAY TEXT\nNext:    n'
+  const { ctx, state } = approvalCtx(['allowed-once'])
+  installGate(ctx, deps)
+  const decision = await preExecuteOf(state)(execution({ name: 'bash', args: { command: 'rm -rf ./build' } }), async () => ({ kind: 'allow' }))
+  assert.equal(decision.kind, 'allow', 'identical structured scope proceeds regardless of the rendered text')
+})
+
+test('re-verification denies a real structured scope change even when the rendered Scope line is identical', async () => {
+  const deps = scenarioDeps({
+    analyses: [{ status: 'complete', operations: [] }],
+    verdicts: [
+      { kind: 'confirm', ruleId: 'data.delete.bulk', scope: { count: 1, countKind: 'exact', files: ['./a'] } },
+      { kind: 'confirm', ruleId: 'data.delete.bulk', scope: { count: 1, countKind: 'exact', files: ['./b'] } },
+    ],
+  })
+  // Identical display on both sides; only the structured scope differs. The mock
+  // renderer mirrors the real one: the fault's stage code rides in the rendered reason.
+  deps.renderDecision = (verdict) => `[GUARDRAILS] ${String(verdict.kind).toUpperCase()} ${verdict.ruleId ?? ''}\nWhy:     ${verdict.reason ?? ''}\nScope:   same words every time\nNext:    n`
+  const { ctx, state } = approvalCtx(['allowed-once'])
+  installGate(ctx, deps)
+  const decision = await preExecuteOf(state)(execution({ name: 'bash', args: { command: 'rm -rf ./a' } }), async () => ({ kind: 'allow' }))
+  assert.equal(decision.kind, 'deny')
+  assert.match(decision.reason, /GUARD_SCOPE_CHANGED/)
 })
 

@@ -94,6 +94,56 @@ import { isAbsolutePath, segmentsOf, slash } from './path-check.js'
 import path from 'node:path'
 
 // ---------------------------------------------------------------------------
+// Domain types — the single structured contract consumed by machine logic
+// ---------------------------------------------------------------------------
+//
+// Machine logic (authorization-scope comparison, post-approval re-verification,
+// confirmation-record injection, rejection attribution) MUST consume these
+// structured values and stable rule/error codes directly. Display text is derived
+// from them by one renderer per audience (agent fixed block via `renderDecision`;
+// user card via `../adapter/confirm-text.js`) and is never parsed back.
+//
+// @typedef {object} ScopeIdentity
+// @property {string} ruleId
+// @property {string} path
+// @property {string} action
+//
+// @typedef {object} ScopeProtectedHit
+// @property {string} path
+// @property {string} action
+//
+// @typedef {object} ScopeIssue
+// @property {string} kind
+// @property {string} [reason]
+// @property {string} [path]
+//
+// @typedef {object} Scope
+// @property {ScopeIdentity[]} identities      catastrophic identity hits
+// @property {ScopeProtectedHit[]} protected   protected-file hits (path + action)
+// @property {number} [count]                  deletion count
+// @property {'exact'|'lower-bound'} [countKind]
+// @property {string[]} files
+// @property {string[]} links
+// @property {string[]} directories
+// @property {string[]} roots
+// @property {string[]} unknown                unenumerable remainder (never dropped)
+// @property {string[]} knownScope
+// @property {string[]} notes
+// @property {ScopeIssue[]} issues
+// @property {number} [exemptCount]
+// @property {string} [fingerprint]
+//
+// @typedef {object} Decision
+// @property {'deny'|'confirm'|'allow'} kind
+// @property {string} [ruleId]                 primary stable rule id
+// @property {string[]} [ruleIds]              every hit's rule id
+// @property {string} [reason]                 audit text (rendered once for the agent)
+// @property {string} [trigger]
+// @property {Scope} [scope]                   structured authorization scope
+// @property {object[]} [gaps]
+// @property {object[]} [issues]
+
+// ---------------------------------------------------------------------------
 // Catalog constants
 // ---------------------------------------------------------------------------
 
@@ -1232,6 +1282,21 @@ function renderList(items) {
   return items.length > LIST_DISPLAY_CAP ? `${shown}; …` : shown
 }
 
+/**
+ * Count phrase for a scope's deletion tier. Single source of the R-07 count wording so
+ * both the agent block (`scopeText`) and the user confirmation summary (`confirm-text`)
+ * render the same "at least N" bound and never claim a precise total.
+ * @param {object|null|undefined} scope
+ * @returns {string|undefined} the count phrase, or undefined when the scope has no count
+ */
+export function scopeCountText(scope) {
+  if (!scope || scope.count === undefined) return undefined
+  if (scope.countKind === 'exact') {
+    return scope.count > ALLOW_THRESHOLD ? `at least ${ALLOW_THRESHOLD + 1} (threshold exceeded)` : `${scope.count}`
+  }
+  return `at least ${scope.count} (lower bound)`
+}
+
 /** Human-readable scope: entry lists without totals (R-07 forbids claiming a precise
  * total or atomicity), counts phrased as bounds, unknown parts stated explicitly. */
 function scopeText(scope) {
@@ -1243,15 +1308,8 @@ function scopeText(scope) {
   if (scope.protected && scope.protected.length > 0) {
     parts.push(`protected files: ${renderList(scope.protected.map((hit) => `${hit.path} (${hit.action})`))}`)
   }
-  if (scope.count !== undefined) {
-    if (scope.countKind === 'exact') {
-      parts.push(scope.count > ALLOW_THRESHOLD
-        ? `non-exempt entries: at least ${ALLOW_THRESHOLD + 1} (threshold exceeded)`
-        : `non-exempt entries: ${scope.count}`)
-    } else {
-      parts.push(`non-exempt entries: at least ${scope.count} (lower bound)`)
-    }
-  }
+  const countText = scopeCountText(scope)
+  if (countText !== undefined) parts.push(`non-exempt entries: ${countText}`)
   const listMembers = [
     ['files', 'entries'],
     ['links', 'links'],

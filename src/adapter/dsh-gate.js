@@ -406,8 +406,10 @@ export function installGate(ctx, deps) {
     const rejectLabel = 'Reject'
     const id = 'guardrails-confirm'
     const ruleIds = Array.isArray(confirmInfo?.ruleIds) ? confirmInfo.ruleIds : []
-    const scopeText = typeof confirmInfo?.scopeText === 'string' ? confirmInfo.scopeText : ''
-    const summary = confirmSummary(scopeText, ruleIds)
+    // Structured Scope straight from the Decision: the card is rendered from it,
+    // never re-parsed from the (display-only, possibly truncated) fixed block.
+    const scope = confirmInfo?.scope
+    const summary = confirmSummary(scope, ruleIds)
     const timeoutReason = timeoutReasonFor(ruleIds)
     try {
       const result = await runBoundedAsk(async (signal) => {
@@ -527,7 +529,7 @@ export function installGate(ctx, deps) {
     // Confirmation: plugin-owned bounded ask, then the mandatory full revisit.
     const askReason = renderVerdict(verdict)
     if (askReason.kind === 'deny') return { kind: 'deny', decision: askReason }
-    const firstConfirm = { ruleIds: ruleIdsOf(verdict), scopeText: scopeTextOf(verdict, askReason.reason) }
+    const firstConfirm = { ruleIds: ruleIdsOf(verdict), scope: verdict.scope }
     const budget = askBudget(policy)
     const startedAt = Date.now()
     // Set when a grant is granted; only a final allow turns it into a post-execute
@@ -539,7 +541,7 @@ export function installGate(ctx, deps) {
     }
     const grant = await askOnce(execution, askReason.reason, budget, [lifetime.signal, execution.signal], policy, firstConfirm)
     if (!grant.granted) return { kind: 'deny', decision: renderVerdict({ ...verdict, kind: 'deny', reason: grant.reason }) }
-    confirmedGrant = { ruleIds: firstConfirm.ruleIds, scope: firstConfirm.scopeText, channel: grant.channel, policy: grant.policy }
+    confirmedGrant = { ruleIds: firstConfirm.ruleIds, scope: firstConfirm.scope, channel: grant.channel, policy: grant.policy }
     if (signal.aborted || lifetime.signal.aborted) {
       return { kind: 'deny', decision: fault('ANALYSIS_CANCELLED', 'invocation cancelled before dispatch.') }
     }
@@ -600,10 +602,10 @@ export function installGate(ctx, deps) {
       }
       const reAsk = renderVerdict(revisit.verdict)
       if (reAsk.kind === 'deny') return { kind: 'deny', decision: reAsk }
-      const reConfirm = { ruleIds: ruleIdsOf(revisit.verdict), scopeText: scopeTextOf(revisit.verdict, reAsk.reason) }
+      const reConfirm = { ruleIds: ruleIdsOf(revisit.verdict), scope: revisit.verdict.scope }
       const reGrant = await askOnce(execution, reAsk.reason, remaining, [lifetime.signal, execution.signal], policy, reConfirm)
       if (!reGrant.granted) return { kind: 'deny', decision: renderVerdict({ ...revisit.verdict, kind: 'deny', reason: reGrant.reason }) }
-      confirmedGrant = { ruleIds: reConfirm.ruleIds, scope: reConfirm.scopeText, channel: reGrant.channel, policy: reGrant.policy }
+      confirmedGrant = { ruleIds: reConfirm.ruleIds, scope: reConfirm.scope, channel: reGrant.channel, policy: reGrant.policy }
       if (lifetime.signal.aborted || execution.signal?.aborted) return denyCancel()
       previous = revisit
     }
@@ -714,30 +716,17 @@ function ruleIdsOf(verdict) {
   return [...new Set(ids)]
 }
 
-/** Scope text for the question/notice: prefer an explicit non-empty string scope,
- * falling back to the Scope line of the already-rendered fixed block. */
-function scopeTextOf(verdict, renderedReason) {
-  const scope = verdict?.scope
-  if (typeof scope === 'string' && scope.trim() !== '') return scope
-  return scopeTextFromReason(renderedReason)
-}
-
-/** The Scope line of an already-rendered fixed block, so the question shows the
- * exact same scope text as the English CONFIRM block (fallback only). */
-function scopeTextFromReason(reason) {
-  if (typeof reason !== 'string') return ''
-  const match = /^Scope:[ \t]*(.*)$/m.exec(reason)
-  return match ? match[1].trim() : ''
-}
-
-/** Localized `displayReason` for the approval card. Returns undefined (and never
- * throws) when the confirmation info is missing or the summary would be empty,
- * so the caller simply omits the field and the raw `reason` remains authoritative. */
+/** Localized `displayReason` for the approval card. Consumes the structured Scope of
+ * the confirmation; returns undefined (and never throws) when the confirmation info is
+ * missing or the summary would be empty, so the caller omits the field and the raw
+ * `reason` (the audit fixed block) remains authoritative. */
 export function displayReasonOf(confirmInfo) {
-  if (!confirmInfo || typeof confirmInfo !== 'object') return undefined
-  if (!Array.isArray(confirmInfo.ruleIds) || typeof confirmInfo.scopeText !== 'string') return undefined
+  if (!confirmInfo || typeof confirmInfo !== 'object' || Array.isArray(confirmInfo)) return undefined
+  if (!Array.isArray(confirmInfo.ruleIds)) return undefined
+  const scope = confirmInfo.scope
+  if (scope !== undefined && (scope === null || typeof scope !== 'object' || Array.isArray(scope))) return undefined
   try {
-    const summary = confirmSummary(confirmInfo.scopeText, confirmInfo.ruleIds)
+    const summary = confirmSummary(scope, confirmInfo.ruleIds)
     if (!summary || typeof summary.en !== 'string' || summary.en === '' ||
       typeof summary.zh !== 'string' || summary.zh === '') return undefined
     return { en: summary.en, zh: summary.zh }
@@ -755,13 +744,15 @@ function noticeChannelLabel(channel) {
   return typeof channel === 'string' && channel !== '' ? channel : 'unknown'
 }
 
-/** Human single-paragraph scope for the notice; omitted when empty or uncaptured. */
+/** Human single-paragraph scope for the notice; omitted when the recorded structured
+ * scope is empty or uncaptured. Rendered from the Scope object the confirmation
+ * authorized — never parsed back from display text. */
 function noticeScopeText(record, ruleIds) {
-  const raw = typeof record?.scope === 'string' ? record.scope : ''
-  if (raw === '' || raw === 'not captured') return ''
+  const scope = record?.scope
+  if (!scope || typeof scope !== 'object' || Array.isArray(scope) || Object.keys(scope).length === 0) return ''
   let summary = ''
   try {
-    summary = confirmSummary(raw, ruleIds).en
+    summary = confirmSummary(scope, ruleIds).en
   } catch {
     summary = ''
   }
