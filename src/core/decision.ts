@@ -295,7 +295,16 @@ const CATASTROPHIC_ORDER = [...CATASTROPHIC_RULES]
 
 /** Closed operational failures share one stable, non-configurable id (lead ruling). */
 export const CHECK_FAILED_RULE = 'execution.check-failed'
-export const NONCONFIGURABLE_RULES = new Set([...CATASTROPHIC_RULES, CHECK_FAILED_RULE])
+
+/** Non-configurable self-protection rule id (Issue #9). It is NOT a rule that evidence
+ * `decide()` can produce; the gate enforces it on the `plugin_manager` tool surface when
+ * a call would weaken, disable, remove or replace dsh-guardrails itself. Listing it in
+ * NONCONFIGURABLE_RULES makes a profile unable to disable or waive it via rules.<id>,
+ * allowOnce, or tightenOnly=false, and stops a third-party rule pack from exempting it. */
+export const SELFPROTECT_RULE_ID = 'selfprotect.guardrails-disable'
+export const SELFPROTECT_RULES: Set<string> = new Set([SELFPROTECT_RULE_ID])
+
+export const NONCONFIGURABLE_RULES = new Set([...CATASTROPHIC_RULES, CHECK_FAILED_RULE, ...SELFPROTECT_RULES])
 
 const DELETION_ACTIONS: Set<string> = new Set(['delete', 'move-source', 'git-clean', 'git-restore', 'git-worktree-remove'])
 const GIT_OP_RULES: Record<string, string> = {
@@ -393,6 +402,10 @@ const RULE_META: Record<string, RuleMeta> = {
   'execution.check-failed': {
     effect: 'A required check did not finish, so the call cannot be proven safe.',
     next: 'This is an internal guard failure with no action available to you; report it to the user with this rule id.',
+  },
+  'selfprotect.guardrails-disable': {
+    effect: 'A management call would disable, remove or replace dsh-guardrails itself. This protection is not configurable; it requires a one-time human confirmation.',
+    next: 'Ask the user to confirm from a desktop or Web session. This approval applies to this call only; nothing is changed without it.',
   },
 }
 const GENERIC_META: RuleMeta = {
@@ -1399,7 +1412,7 @@ export function decide(evidence: unknown, effectivePolicy: unknown): Decision {
 
 function categoryOf(ruleId: string): string {
   const category = String(ruleId).split('.')[0]
-  return ['catastrophic', 'data', 'credential', 'execution'].includes(category) ? category : 'check'
+  return ['catastrophic', 'data', 'credential', 'execution', 'selfprotect'].includes(category) ? category : 'check'
 }
 
 function redact(value: unknown): string {

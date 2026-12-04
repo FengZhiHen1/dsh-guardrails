@@ -31,6 +31,7 @@ import {
   CATASTROPHIC_RULES,
   CHECK_FAILED_RULE,
   CONFIGURABLE_RULES,
+  SELFPROTECT_RULES,
   normalizePolicy,
   type ConfigIssue,
   type Policy,
@@ -112,6 +113,15 @@ export const PROTECTED_CREDENTIAL_RULES: readonly string[] = [
  * failures. They never appear in `policy.rules` (normalizePolicy rejects them). */
 export const FORCED_SAFETY_RULES: readonly string[] = [...CATASTROPHIC_RULES, CHECK_FAILED_RULE].sort()
 
+/** Non-configurable self-protection rules (Issue #9). They gate the `plugin_manager`
+ * tool surface (weakening / disabling / removing / replacing dsh-guardrails) and are
+ * enforced independently of the preset/override model. They are part of the forced
+ * protection surface: no preset, `rules.<id>`, `allowOnce` override or
+ * `tightenOnly=false` can relax them, and a third-party rule pack cannot exempt them.
+ * Kept separate from `forcedRules` (the preset-facing detection list) so the
+ * effective-config display contract for existing behavior is unchanged. */
+export const SELFPROTECT_FORCED_RULES: readonly string[] = [...SELFPROTECT_RULES].sort()
+
 /** Configurable rules that a preset/override may actually switch: every
  * CONFIGURABLE_RULES id that is not a locked credential item. */
 export const CONFIGURABLE_DETECTION_RULES: readonly string[] = [...CONFIGURABLE_RULES]
@@ -163,7 +173,7 @@ export const PRESETS: Readonly<Record<PresetName, PresetDefinition>> = {
 // future edit cannot silently weaken a forced protection.
 for (const preset of PRESET_NAMES.map((name) => PRESETS[name])) {
   for (const id of preset.disabledRules) {
-    if (FORCED_SAFETY_RULES.includes(id) || PROTECTED_CREDENTIAL_RULES.includes(id)) {
+    if (FORCED_SAFETY_RULES.includes(id) || PROTECTED_CREDENTIAL_RULES.includes(id) || SELFPROTECT_FORCED_RULES.includes(id)) {
       throw new Error(`preset ${preset.name} must not disable forced rule ${id}`)
     }
   }

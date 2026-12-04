@@ -38,6 +38,7 @@
 import { DEFAULT_ASK_TIMEOUT_MS, ASK_TIMEOUT_MAX } from '../core/rules.js'
 import { CHECK_FAILED_RULE } from '../core/decision.js'
 import { confirmSummary } from './confirm-text.js'
+import { classifyPluginManagerCall, type SelfProtectHit } from './selfprotect.js'
 import { randomUUID } from 'node:crypto'
 import {
   planExecution,
@@ -554,6 +555,48 @@ export function installGate(ctx: GateCtx, deps: GateDeps): { completed: WeakMap<
   }
 
   /**
+   * Issue #9 minimal self-protection. A `plugin_manager` call that would weaken,
+   * disable, remove or replace dsh-guardrails itself is resolved here, before the
+   * analysis pipeline and independently of every configuration switch:
+   *   - a human channel exists → one bounded, one-time confirmation; only
+   *     `allowed-once` releases this single call;
+   *   - no human channel (headless / delegated / approval `never` with alwaysAsk
+   *     off) → refuse fail-closed with the existing APPROVAL_* attribution.
+   * It reuses the DSR-016/034 bounded ask and never reads `policy.rules` or
+   * `allowOnce`, so no preset or override can relax or bypass it.
+   */
+  async function handleSelfProtect(execution: Execution, hit: SelfProtectHit): Promise<{ kind: 'allow' } | { kind: 'deny'; reason: string }> {
+    const policy = readPolicy()
+    const confirmInfo: ConfirmInfo = { ruleIds: [hit.ruleId], scope: hit.scope }
+    const verdict: Verdict = {
+      kind: 'confirm',
+      ruleId: hit.ruleId,
+      ruleIds: [hit.ruleId],
+      reason: hit.reason,
+      trigger: hit.trigger,
+      scope: hit.scope,
+    }
+    const askVerdict = renderVerdict(verdict)
+    if (askVerdict.kind === 'deny') return { kind: 'deny', reason: askVerdict.reason as string }
+    const budget = askBudget(policy)
+    let grant: Grant
+    try {
+      grant = await askOnce(execution, askVerdict.reason as string, budget, [lifetime.signal, execution.signal], policy, confirmInfo)
+    } catch {
+      return { kind: 'deny', reason: APPROVAL_DENIALS.failed }
+    }
+    if (!grant.granted) return { kind: 'deny', reason: grant.reason ?? APPROVAL_DENIALS.failed }
+    // Record the granted one-time confirmation so the post-execute notice reaches the model.
+    if (grant.channel) {
+      confirmationRecords.set(execution, { ruleIds: [hit.ruleId], scope: hit.scope, channel: grant.channel, policy: grant.policy })
+    }
+    if (lifetime.signal.aborted || execution.signal?.aborted) {
+      return { kind: 'deny', reason: APPROVAL_DENIALS.cancelled }
+    }
+    return { kind: 'allow' }
+  }
+
+  /**
    * The evidence member receives the actual mounted FsProvider (ctx.get('fs'))
    * and calls its official methods directly: resolve(raw, { cwd, signal }),
    * stat(target, signal), displayPath/targetKey. The gate passes it through
@@ -697,6 +740,19 @@ export function installGate(ctx: GateCtx, deps: GateDeps): { completed: WeakMap<
   }
 
   ctx.effect(() => ctx.on('tools/pre-execute', async (execution: Execution, next: () => Promise<unknown>): Promise<unknown> => {
+    // Issue #9 self-protection: a plugin_manager call that would weaken, disable,
+    // remove or replace dsh-guardrails itself is confirmed once through the human
+    // channel (fail-closed when none exists). This branch is independent of the
+    // analysis pipeline and of every configuration switch; every other call keeps
+    // the pre-existing behavior below unchanged.
+    if (execution && execution.name === 'plugin_manager') {
+      const weaken = classifyPluginManagerCall(execution.arguments)
+      if (weaken) {
+        const outcome = await handleSelfProtect(execution, weaken)
+        if (outcome.kind === 'deny') return { kind: 'deny', reason: outcome.reason }
+        return next()
+      }
+    }
     let required: boolean
     try {
       required = requiresAnalysis(ctx, execution)
