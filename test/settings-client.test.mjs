@@ -18,7 +18,7 @@ const plain = value => JSON.parse(JSON.stringify(value))
 test('settings converts seconds to milliseconds without losing legacy values or exact path spaces', () => {
   const draft = plugin.toDraft({ sensitiveFiles: ['E:/a b/x', '/tmp/with trailing space '], builtinSensitiveAsk: false, askTimeoutMs: 1501 })
   assert.equal(draft.seconds, '1.501')
-  assert.deepEqual(plain(plugin.parseDraft(draft).value), { sensitiveFiles: ['E:/a b/x', '/tmp/with trailing space '], builtinSensitiveAsk: false, alwaysAsk: true, askTimeoutMs: 1501 })
+  assert.deepEqual(plain(plugin.parseDraft(draft).value), { sensitiveFiles: ['E:/a b/x', '/tmp/with trailing space '], builtinSensitiveAsk: false, alwaysAsk: true, askTimeoutMs: 1501, preset: 'standard', domainPacks: { 'native.terraform': false, 'native.pulumi': false } })
   assert.equal(plugin.toDraft({ sensitiveFiles: [], builtinSensitiveAsk: true, askTimeoutMs: 0 }).seconds, '120')
 })
 
@@ -53,15 +53,61 @@ test('settings puts long explanations behind the info disclosure', () => {
   assert.match(source, /helpRegion\('builtin'\)/)
   assert.match(source, /helpRegion\('alwaysAsk'\)/)
   assert.match(source, /helpRegion\('timeout'\)/)
+  assert.match(source, /helpRegion\('preset'\)/)
+  assert.match(source, /helpRegion\('domainPacks'\)/)
   assert.match(source, /helpRegion\('scope'\)/)
   assert.match(source, /filesHelpLabel/)
   assert.match(source, /alwaysAskHelpLabel/)
   assert.match(source, /scopeHelpLabel/)
 })
 
+test('settings renders a preset selector and domain-pack toggles with bilingual copy', () => {
+  // Preset select and per-pack checkboxes exist and follow the existing field geometry.
+  assert.match(source, /className: 'gr-input gr-select'/)
+  assert.match(source, /className: 'gr-check-list'/)
+  assert.match(source, /PRESET_NAMES\.map\(name => h\('option'/)
+  assert.match(source, /DOMAIN_PACKS\.map\(pack => h\('label'/)
+  assert.match(source, /onChange: event => changePreset\(event\.target\.value\)/)
+  assert.match(source, /onChange: event => changePack\(pack\.id, event\.target\.checked\)/)
+  // The new keys exist in both language dictionaries (the block is symmetric).
+  for (const key of ['preset', 'presetMinimal', 'presetStandard', 'presetExtended', 'domainPacks', 'packTerraform', 'packPulumi']) {
+    assert.ok(source.includes(`${key}: `), key)
+  }
+  assert.ok(source.includes('防护预设'))
+  assert.ok(source.includes('Protection preset'))
+  assert.ok(source.includes('领域识别包'))
+  assert.ok(source.includes('Domain-recognition packs'))
+})
+
 test('settings derives safe drafts from partial or stale served sections', () => {
-  assert.deepEqual(plain(plugin.toDraft({})), { files: '', builtin: true, alwaysAsk: true, seconds: '120' })
-  assert.deepEqual(plain(plugin.toDraft({ sensitiveFiles: [1, '/ok'], builtinSensitiveAsk: 'no', askTimeoutMs: -5 })), { files: '/ok', builtin: true, alwaysAsk: true, seconds: '120' })
+  assert.deepEqual(plain(plugin.toDraft({})), { files: '', builtin: true, alwaysAsk: true, seconds: '120', preset: 'standard', domainPacks: { 'native.terraform': false, 'native.pulumi': false } })
+  assert.deepEqual(plain(plugin.toDraft({ sensitiveFiles: [1, '/ok'], builtinSensitiveAsk: 'no', askTimeoutMs: -5 })), { files: '/ok', builtin: true, alwaysAsk: true, seconds: '120', preset: 'standard', domainPacks: { 'native.terraform': false, 'native.pulumi': false } })
+})
+
+test('settings round-trips the protection preset and domain-pack toggles', () => {
+  // Default (no preset served) is the shipped default: standard, every optional pack off.
+  const defaults = plain(plugin.toDraft({}))
+  assert.equal(defaults.preset, 'standard')
+  assert.deepEqual(defaults.domainPacks, { 'native.terraform': false, 'native.pulumi': false })
+
+  // Extended turns every optional pack on by default; an explicit served toggle wins.
+  const extended = plain(plugin.toDraft({ preset: 'extended' }))
+  assert.equal(extended.preset, 'extended')
+  assert.deepEqual(extended.domainPacks, { 'native.terraform': true, 'native.pulumi': true })
+  const overridden = plain(plugin.toDraft({ preset: 'extended', domainPacks: { 'native.pulumi': false } }))
+  assert.deepEqual(overridden.domainPacks, { 'native.terraform': true, 'native.pulumi': false })
+
+  // parseDraft preserves the explicit selection and defaults an invalid preset to standard.
+  const draft = { files: '', builtin: true, seconds: '120', preset: 'minimal', domainPacks: { 'native.terraform': true } }
+  const parsed = plain(plugin.parseDraft(draft).value)
+  assert.equal(parsed.preset, 'minimal')
+  assert.deepEqual(parsed.domainPacks, { 'native.terraform': true, 'native.pulumi': false })
+  assert.equal(plain(plugin.parseDraft({ ...draft, preset: 'bogus' }).value).preset, 'standard')
+  assert.equal(plain(plugin.parseDraft({ ...draft, preset: 'bogus' }).value).domainPacks['native.terraform'], true)
+  // A legacy draft without preset/domainPacks keeps the safe defaults.
+  const legacy = plain(plugin.parseDraft({ files: '', builtin: true, seconds: '120' }).value)
+  assert.equal(legacy.preset, 'standard')
+  assert.deepEqual(legacy.domainPacks, { 'native.terraform': false, 'native.pulumi': false })
 })
 
 test('settings round-trips alwaysAsk so the toggle saves and reads back', () => {
