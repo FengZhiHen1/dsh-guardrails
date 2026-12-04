@@ -1531,18 +1531,26 @@ test('zip -d/--delete confirm the archive entry scope', async () => {
 // --- DSR-032 决定 7: parted interactive session ---------------------------------
 
 test('parted with a device and no subcommand is a device-write entry', async () => {
-  const result = command('parted', ['/dev/sda'])
+  // A device-namespace path that cannot exist on any runner. `/dev/` keeps the device
+  // namespace so the entry classification is unchanged, while the identity probe's ENOENT
+  // branch keeps "device identity not proven" deterministic. A real `/dev/sda` made the
+  // verdict depend on the runner's hardware: a provable physical disk returned
+  // catastrophic.device, and an unprovable one a check-failed deny, instead of the expected
+  // confirm. The proven-identity deny path stays covered by "a proven device identity
+  // denies the erase (catastrophic.device)" and the target-evidence device probes.
+  const device = '/dev/dsh-fixture-no-such-device'
+  const result = command('parted', [device])
   const write = result.operations.find((entry) => entry.action === 'write-content')
   assert.ok(write)
-  assert.deepEqual(write.target, { kind: 'exact', paths: ['/dev/sda'] })
+  assert.deepEqual(write.target, { kind: 'exact', paths: [device] })
   assert.deepEqual(write.details, { deviceMutation: true })
   assert.equal(result.candidates[0]?.kind, 'unverified-effect')
   assert.ok(result.candidates[0]?.knownScope?.length > 0)
   const decision = await decideOperations(result.operations, result.candidates)
   assert.equal(decision.kind, 'confirm')
   assert.equal(decision.ruleId, 'execution.unverified-effect')
-  // A script fed on stdin keeps the same argv shape (`printf … | parted /dev/sda`).
-  const piped = command('parted', ['/dev/sda'], { pipeline: { index: 1, source: "printf 'rm 1\\n'" } })
+  // A script fed on stdin keeps the same argv shape (`printf … | parted <device>`).
+  const piped = command('parted', [device], { pipeline: { index: 1, source: "printf 'rm 1\\n'" } })
   assert.ok(piped.operations.some((entry) => entry.action === 'write-content'))
   assert.equal(piped.candidates[0]?.kind, 'unverified-effect')
 })
