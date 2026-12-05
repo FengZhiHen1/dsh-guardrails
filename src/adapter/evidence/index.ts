@@ -453,7 +453,32 @@ async function collect({
   if (analysis.inlineCredential !== undefined) result.inlineCredential = analysis.inlineCredential
   if (analysis.credentialTextMention !== undefined) result.credentialTextMention = analysis.credentialTextMention
   if (gitRisk) result.gitRisk = gitRisk
+  // #11：证据层的裁决/展示证据为只读快照（分析事实由 #10 只读契约保护，不在本轮冻结）。
+  freezeEvidenceSnapshot(result)
   return result
+}
+
+/** 递归冻结对象图（容忍循环与已冻结值）。 */
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value)
+    for (const key of Object.keys(value as Record<string, unknown>)) {
+      deepFreeze((value as Record<string, unknown>)[key])
+    }
+  }
+  return value
+}
+
+/** 冻结证据快照里由证据层拥有的裁决/展示数据，防止下游误改（分析事实不在此冻结）。 */
+function freezeEvidenceSnapshot(snapshot: EvidenceSnapshot): void {
+  deepFreeze(snapshot.inventory)
+  deepFreeze(snapshot.identities)
+  deepFreeze(snapshot.protectedHits)
+  deepFreeze(snapshot.exemptions)
+  deepFreeze(snapshot.issues)
+  deepFreeze(snapshot.operationScopes)
+  deepFreeze(snapshot.operationGitEvidence)
+  if (snapshot.gitRisk) deepFreeze(snapshot.gitRisk)
 }
 
 // --- 灾难身份 ----------------------------------------------------
