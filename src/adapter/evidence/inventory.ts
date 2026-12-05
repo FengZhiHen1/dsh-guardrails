@@ -21,9 +21,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
-import { createGitEnvironment } from './git-runner.js'
+import { checkoutRefState } from './git-runner.js'
 import { ALLOW_THRESHOLD } from '../../core/decision.js'
 import { absoluteCwd, isWellFormedName, resolveLocal, withinExact } from './internal.js'
 import { proveAbortState, proveClean, proveRestore, proveWorktreeRemove } from './git-proof.js'
@@ -997,62 +995,6 @@ function noteGitMetadataScope(state: InventoryState, operation: EvidenceOperatio
     return
   }
   if (target.kind === 'subtree' || operation.recursive === true) noteUnknown(state, text)
-}
-
-const runGitProcess = promisify(execFile)
-const CHECKOUT_PROBE_TIMEOUT_MS = 10_000
-const CHECKOUT_PROBE_MAX_BUFFER = 1 << 20
-
-/** 本模块直接运行的唯一 `rev-parse` 探测所用的净化环境（复用 `git-runner`）：无继承的 GIT_*
- * 覆盖、无提示、无惰性拉取、无系统属性，使探测无法被重定向或触发钩子/过滤器。 */
-function checkoutProbeEnvironment(): NodeJS.ProcessEnv {
-  return createGitEnvironment()
-}
-
-/** `name` 在 `cwd` 中是一个 ref（分支/标签/提交）吗？只读 `rev-parse --verify --quiet`。
- * 当名称解析为一个提交（退出 0 且有输出）时返回 `{ state: 'ref' }`，不解析（退出 1 / 空输出）
- * 时返回 `{ state: 'not-ref' }`，真实探测失败或错过截止时间时返回 `{ state: 'unknown' }`
- * （失败关闭）。 */
-async function checkoutRefState({
-  cwd,
-  name,
-  deadlineAt,
-  signal,
-  run,
-}: {
-  cwd: string
-  name: string
-  deadlineAt: number
-  signal?: AbortSignal
-  run?: (argv: string[], options: { timeout: number }) => Promise<{ stdout?: unknown }>
-}): Promise<{ state: string; reason?: string }> {
-  const remaining = Number.isFinite(deadlineAt) ? deadlineAt - Date.now() : CHECKOUT_PROBE_TIMEOUT_MS
-  const timeout = remaining <= 0 ? 0 : Math.max(1, Math.min(CHECKOUT_PROBE_TIMEOUT_MS, remaining))
-  if (timeout === 0) return { state: 'unknown', reason: 'deadline' }
-  const argv = ['-C', cwd, 'rev-parse', '--verify', '--quiet', `${name}^{commit}`]
-  try {
-    let stdout
-    if (typeof run === 'function') {
-      stdout = (await run(argv, { timeout })).stdout
-    } else {
-      ;({ stdout } = await runGitProcess('git', argv, {
-        shell: false,
-        windowsHide: true,
-        timeout,
-        maxBuffer: CHECKOUT_PROBE_MAX_BUFFER,
-        signal,
-        env: checkoutProbeEnvironment(),
-      }))
-    }
-    return typeof stdout === 'string' && stdout.trim() !== '' ? { state: 'ref' } : { state: 'not-ref' }
-  } catch (error) {
-    if (signal?.aborted) throw signal.reason ?? error
-    // 名称不解析为 ref 时 `rev-parse --verify --quiet` 退出 1：那是已证实的非 ref
-    // （pathspec 候选），不是探测失败。
-    if (errorCode(error) === 1) return { state: 'not-ref' }
-    const code = errorCode(error)
-    return { state: 'unknown', reason: code != null ? `rev-parse exit ${String(code)}` : 'rev-parse failed' }
-  }
 }
 
 /** 不带 `--`、也不是分支/合并形式的 `git checkout <operand>` 被记录为事实原因
