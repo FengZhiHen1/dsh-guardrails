@@ -1,10 +1,9 @@
 {
   "//": [
-    "Repository-wide TypeScript check (noEmit). Used by `pnpm typecheck`.",
-    "Only TypeScript sources are type-checked. allowJs lets a migrated .ts module import a",
-    "kept legacy .js sibling (checkJs stays off, so that JavaScript is resolved but not",
-    "error-checked). Fully enabling checkJs on the whole legacy tree is deferred to later",
-    "incremental steps."
+    "仓库级 TypeScript 检查（noEmit），供 `pnpm typecheck` 使用。",
+    "只对 TypeScript 源做类型检查。allowJs 让 .ts 模块能解析保留下来的 .mjs 解析器",
+    "及其兄弟 JS；checkJs 保持关闭，因此这些 JS 会被解析但不做类型报错。",
+    "保留的 .mjs 解析器与 src/client 浏览器包不纳入 include。"
   ],
   "compilerOptions": {
     "target": "ES2023",

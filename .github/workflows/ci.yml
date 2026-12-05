@@ -1,10 +1,8 @@
-# Continuous integration for the dsh-guardrails bundle.
+# dsh-guardrails bundle 的持续集成。
 #
-# Scope boundary: this workflow runs the *ordinary* source suite only. The
-# repository has no DSH runtime or deployment HOME inside CI, so live-host
-# integration and release-gate cases skip here by design (they are covered by
-# a separate, manual release gate). Skipped cases caused by the absent runtime
-# are expected; a required ordinary test is never skipped to fake a pass.
+# 范围边界：本工作流只跑「普通」源码套件。CI 内没有 DSH 运行时或部署 HOME，
+# 因此真实宿主集成与发布门禁用例按设计在此跳过（由独立的人工发布门禁覆盖）。
+# 因缺少运行时导致的跳过是预期行为；必需的普通测试绝不通过 skip 伪装通过。
 name: CI
 
 on:
@@ -27,40 +25,40 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         node: [24]
     steps:
-      - name: Checkout
+      - name: 检出代码
         uses: actions/checkout@v4
 
-      - name: Set up pnpm
+      - name: 配置 pnpm
         uses: pnpm/action-setup@v4
         with:
           version: 11.28.5
 
-      - name: Set up Node.js
+      - name: 配置 Node.js
         uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
           cache: pnpm
 
-      - name: Install (frozen lockfile)
+      - name: 安装依赖（冻结锁文件）
         run: pnpm install --frozen-lockfile
 
-      - name: Format check
+      - name: 格式检查
         run: pnpm format:check
 
-      - name: Lint
+      - name: Lint 检查
         run: pnpm lint
 
-      - name: Typecheck
+      - name: 类型检查
         run: pnpm typecheck
 
-      - name: Build (compile sources to dist/)
+      - name: 构建（编译源码到 dist/）
         run: pnpm build
 
-      - name: Test (ordinary source suite; runtime cases skip without a DSH host)
+      - name: 测试（普通源码套件；无 DSH 宿主时运行时用例跳过）
         run: pnpm test
 
-      - name: Verify (syntax + all source suites)
+      - name: 验证（语法 + 全部源码套件）
         run: pnpm verify
 
-      - name: Package consistency
+      - name: 包一致性检查
         run: pnpm check:package

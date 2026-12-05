@@ -48,7 +48,7 @@ function literalParts(parts, quoted = false) {
       value += nested
     } else if (part.Type === 'Lit') {
       // 反斜杠、波浪号、花括号与 glob 语法需要展开；绝不猜测。
-      if (typeof part.Value !== 'string' || /\\/.test(part.Value) || (!quoted && /[*?\[\]~{}]/.test(part.Value)))
+      if (typeof part.Value !== 'string' || /\\/.test(part.Value) || (!quoted && /[*?[\]~{}]/.test(part.Value)))
         return null
       value += part.Value
     } else return null
