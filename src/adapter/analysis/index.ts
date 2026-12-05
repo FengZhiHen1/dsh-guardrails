@@ -118,10 +118,14 @@ interface AnalyzerEnv {
   command(executable: unknown, args: unknown[], options?: FactOptions): void
 }
 
-/** 注入的解析器/provider 契约（analyze 加可选的 dispose）。 */
+/** 注入的解析器/provider 契约（analyze 加可选的 dispose／预热）。 */
 interface AnalyzerProvider {
   analyze(unit: unknown, env: unknown): unknown
   dispose?(): unknown
+  /** 可选：预热持久解析器 helper（一次性冷启动）。 */
+  warmup?(): Promise<void> | void
+  /** 可选：等待持久解析器 helper 就绪。 */
+  ready?(): Promise<void>
 }
 
 interface ExecutionAnalyzerOptions {
@@ -280,6 +284,8 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
   const enter = makePool(limits.maxConcurrent, limits.maxQueue)
   const shellAnalyzer = shell ?? createShellAnalyzer({ limits })
   const programAnalyzer = program ?? createProgramAnalyzer()
+  // 可选的 helper 就绪等待：注入的 provider 未必提供，缺失时退化为原行为。
+  const shellReady = typeof shellAnalyzer.ready === 'function' ? () => shellAnalyzer.ready!() : null
   const providers = new Map<string, AnalyzerProvider>([
     ['bash', shellAnalyzer],
     ['posix', shellAnalyzer],
@@ -305,10 +311,14 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
     const enabledPacks: readonly string[] = Array.isArray(domainPacks)
       ? domainPacks.filter((id): id is string => typeof id === 'string')
       : []
-    const timeout = AbortSignal.timeout(limits.timeoutMs)
-    const deadline = performance.now() + limits.timeoutMs
-    const deadlineMs = Date.now() + limits.timeoutMs
-    const signal = AbortSignal.any([lifetime.signal, timeout, ...(callerSignal ? [callerSignal] : [])])
+    // 分析预算用一个可暂停的控制器表达：持久 helper 的冷启动不计入 8s 分析截止，
+    // 其余工作仍受同一紧预算约束。真正挂死时由解析器 startupTimeout 拒绝并按 fault 收口。
+    const budget = new AbortController()
+    let deadline = performance.now() + limits.timeoutMs
+    let deadlineMs = Date.now() + limits.timeoutMs
+    const signal = AbortSignal.any([lifetime.signal, budget.signal, ...(callerSignal ? [callerSignal] : [])])
+    const expire = () => budget.abort(new Error('Analysis deadline exceeded'))
+    let budgetTimer: ReturnType<typeof setTimeout> | undefined = setTimeout(expire, limits.timeoutMs)
     const result: AnalysisResult = { status: 'complete', operations: [], candidates: [], gaps: [] }
     const frames: Frame[] = []
     const order = new WeakMap<Operation, number[]>()
@@ -323,6 +333,40 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
     let steps = 0
     let release: (() => void) | undefined
     let unit: Frame | undefined
+
+    /** 暂停预算计时；返回的恢复函数把等待时长补回截止，使该等待不消耗分析预算。 */
+    function pauseBudget(): () => void {
+      if (budgetTimer) {
+        clearTimeout(budgetTimer)
+        budgetTimer = undefined
+      }
+      const started = performance.now()
+      return () => {
+        const waited = performance.now() - started
+        if (waited > 0) {
+          deadline += waited
+          deadlineMs += waited
+        }
+        if (!budget.signal.aborted) budgetTimer = setTimeout(expire, Math.max(0, deadline - performance.now()))
+      }
+    }
+
+    // 冷启动不计入分析预算：仅当单元实际需要尚未就绪的持久 PowerShell helper 时，在预算
+    // 之外等待其就绪（有界于解析器 startupTimeoutMs）。真正挂死时该等待拒绝并 fail-closed。
+    let startupFailed = false
+    async function awaitShellReady(language: string | undefined): Promise<void> {
+      if (!shellReady || (language !== 'powershell' && language !== 'pwsh')) return
+      if (budget.signal.aborted) return
+      const resume = pauseBudget()
+      try {
+        await shellReady()
+      } catch (error) {
+        startupFailed = true
+        throw error
+      } finally {
+        resume()
+      }
+    }
 
     function gap(kind: string, origin: unknown = unit?.origin): void {
       if (result.status === 'complete') result.status = 'partial'
@@ -426,6 +470,8 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
         }
 
         try {
+          // 冷启动在预算之外完成；就绪后的解析/分析才进入 8s 紧预算。
+          await awaitShellReady(unit.language)
           const source = unit.source
           if (source.kind === 'argv') {
             if (!Array.isArray(source.args)) throw new TypeError('Expected an argument vector')
@@ -556,9 +602,16 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
     } catch (error) {
       if (callerSignal?.aborted || lifetime.signal.aborted) throw error
       result.status = 'fault'
-      gap(timeout.aborted || expired ? 'analysis-deadline' : 'analysis-failure')
+      gap(
+        budget.signal.aborted || expired
+          ? 'analysis-deadline'
+          : startupFailed
+            ? 'analysis-startup'
+            : 'analysis-failure',
+      )
       return result
     } finally {
+      if (budgetTimer) clearTimeout(budgetTimer)
       // 嵌套脚本的操作归属于其调用位置，尽管它是在父语法树之后才被分析的。
       result.operations.sort((left, right) => compareOrder(order.get(left) as number[], order.get(right) as number[]))
       release?.()

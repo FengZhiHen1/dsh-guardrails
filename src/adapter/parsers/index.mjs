@@ -20,15 +20,18 @@ const failure = (code, message) => new ShellParseError(code, message)
  */
 export function createShellParsers(options = {}) {
   // 256 KiB 输入与 8 MiB 输出覆盖工具命令，同时限制 AST 扩张。
+  // timeoutMs 只约束 helper 就绪之后的一次往返；startupTimeoutMs 单独约束一次性
+  // 冷启动（进程启动 + 初始化），使慢冷启动不会消耗或触发单次解析预算。
   const limits = {
     timeoutMs: 5000,
+    startupTimeoutMs: 30000,
     maxInputBytes: 262144,
     maxOutputBytes: 8388608,
     maxConcurrent: 2,
     maxQueue: 16,
     ...options,
   }
-  for (const key of ['timeoutMs', 'maxInputBytes', 'maxOutputBytes', 'maxConcurrent', 'maxQueue']) {
+  for (const key of ['timeoutMs', 'startupTimeoutMs', 'maxInputBytes', 'maxOutputBytes', 'maxConcurrent', 'maxQueue']) {
     if (!Number.isSafeInteger(limits[key]) || limits[key] < 1) throw new TypeError(`Invalid ${key}`)
   }
   const spawnProcess = limits.spawnProcess ?? spawn
@@ -50,13 +53,40 @@ export function createShellParsers(options = {}) {
   let pwsh = null
   let pwshRequest = null
   let pwshBuffer = Buffer.alloc(0)
+  // 一次性冷启动握手状态：就绪前到达的输出只能是就绪行，准备就绪后才接受应答。
+  let pwshReady = null
+  let pwshReadyResolve = null
+  let pwshReadyReject = null
+  let pwshIsReady = false
+  let pwshStartupTimer = null
+  // 同一时刻只允许一个 PowerShell 请求在途（含就绪等待），避免多个任务抢占单一 helper。
+  let pwshBusy = false
   const queue = []
   const running = new Set()
+
+  function settleReady(error) {
+    if (pwshStartupTimer) {
+      clearTimeout(pwshStartupTimer)
+      pwshStartupTimer = null
+    }
+    const reject = pwshReadyReject
+    const resolve = pwshReadyResolve
+    pwshReadyResolve = null
+    pwshReadyReject = null
+    if (error) {
+      pwshIsReady = false
+      reject?.(error)
+    } else {
+      resolve?.()
+    }
+  }
 
   function stopPwsh(error) {
     const child = pwsh
     pwsh = null
     pwshBuffer = Buffer.alloc(0)
+    // 就绪等待中的 helper 被终止时，用既有错误 fail-closed 拒绝就绪，不挂死。
+    if (pwshReady) settleReady(error ?? failure('EXIT', 'PowerShell parser exited'))
     if (pwshRequest) {
       const request = pwshRequest
       pwshRequest = null
@@ -66,7 +96,7 @@ export function createShellParsers(options = {}) {
   }
 
   function ensurePwsh() {
-    if (pwsh) return pwsh
+    if (pwsh) return { child: pwsh, ready: pwshReady }
     const child = trackChild(
       spawnProcess(
         limits.pwshPath ?? 'pwsh',
@@ -81,30 +111,65 @@ export function createShellParsers(options = {}) {
       ),
     )
     pwsh = child
+    pwshBuffer = Buffer.alloc(0)
+    pwshIsReady = false
+    pwshReady = new Promise((resolve, reject) => {
+      pwshReadyResolve = resolve
+      pwshReadyReject = reject
+    })
+    // 就绪等待本身不能泄漏为未处理的拒绝：每个等待方都会自行处理该 Promise。
+    pwshReady.catch(() => {})
+    // 冷启动预算独立于单次解析预算：初始化超时即 fail-closed 终止 helper。
+    pwshStartupTimer = setTimeout(
+      () => stopPwsh(failure('STARTUP_TIMEOUT', 'PowerShell helper startup deadline exceeded')),
+      limits.startupTimeoutMs,
+    )
     child.stdout.on('data', (chunk) => {
       if (pwsh !== child) return
-      if (!pwshRequest) return stopPwsh(failure('PROTOCOL', 'Unsolicited PowerShell output'))
       pwshBuffer = Buffer.concat([pwshBuffer, chunk])
-      if (pwshBuffer.length > limits.maxOutputBytes)
+      // 就绪后的输出受单次输出预算约束；就绪前的握手行不占用该预算。
+      if (pwshIsReady && pwshBuffer.length > limits.maxOutputBytes)
         return stopPwsh(failure('OUTPUT_LIMIT', 'PowerShell output exceeded budget'))
-      const newline = pwshBuffer.indexOf(10)
-      if (newline < 0) return
-      const request = pwshRequest
-      const line = pwshBuffer.subarray(0, newline).toString('utf8')
-      pwshBuffer = pwshBuffer.subarray(newline + 1)
-      pwshRequest = null
-      try {
-        const result = JSON.parse(line)
-        if (result.reqId !== request.reqId || request.child !== child)
-          throw failure('PROTOCOL', 'PowerShell response request identity mismatch')
-        validateResult(result)
-        if (pwshBuffer.length) throw failure('PROTOCOL', 'Extra PowerShell output')
-        request.resolve(result)
-      } catch (error) {
-        request.reject(
-          error instanceof ShellParseError ? error : failure('PROTOCOL', 'Invalid PowerShell parser response'),
-        )
-        stopPwsh(failure('PROTOCOL', 'Invalid PowerShell parser response'))
+      while (true) {
+        const newline = pwshBuffer.indexOf(10)
+        if (newline < 0) {
+          // 就绪行本身不占用单次输出预算，但为防无界增长仍设独立上限。
+          if (!pwshIsReady && pwshBuffer.length > Math.max(limits.maxOutputBytes, 4096))
+            stopPwsh(failure('OUTPUT_LIMIT', 'PowerShell helper handshake exceeded budget'))
+          return
+        }
+        const line = pwshBuffer.subarray(0, newline).toString('utf8')
+        pwshBuffer = pwshBuffer.subarray(newline + 1)
+        if (!pwshIsReady) {
+          let handshake
+          try {
+            handshake = JSON.parse(line)
+          } catch {
+            return stopPwsh(failure('PROTOCOL', 'Invalid PowerShell helper handshake'))
+          }
+          if (handshake?.ready !== true)
+            return stopPwsh(failure('PROTOCOL', 'Unexpected PowerShell output before ready'))
+          pwshIsReady = true
+          settleReady(null)
+          continue
+        }
+        const request = pwshRequest
+        if (!request) return stopPwsh(failure('PROTOCOL', 'Unsolicited PowerShell output'))
+        pwshRequest = null
+        try {
+          const result = JSON.parse(line)
+          if (result.reqId !== request.reqId || request.child !== child)
+            throw failure('PROTOCOL', 'PowerShell response request identity mismatch')
+          validateResult(result)
+          if (pwshBuffer.length) throw failure('PROTOCOL', 'Extra PowerShell output')
+          request.resolve(result)
+        } catch (error) {
+          request.reject(
+            error instanceof ShellParseError ? error : failure('PROTOCOL', 'Invalid PowerShell parser response'),
+          )
+          stopPwsh(failure('PROTOCOL', 'Invalid PowerShell parser response'))
+        }
+        return
       }
     })
     child.stderr.on('data', (chunk) => {
@@ -123,7 +188,7 @@ export function createShellParsers(options = {}) {
     child.stdin.on('error', (error) => {
       if (pwsh === child) stopPwsh(new ShellParseError('IO', 'PowerShell parser input failed', { cause: error }))
     })
-    return child
+    return { child, ready: pwshReady }
   }
 
   async function parseBash(source, task) {
@@ -190,29 +255,43 @@ export function createShellParsers(options = {}) {
     if (disposed) return
     for (let i = 0; i < queue.length && active < limits.maxConcurrent;) {
       const task = queue[i]
-      if (task.dialect === 'powershell' && pwshRequest) {
+      // 单一 helper：就绪等待或在途请求期间，其他 PowerShell 任务保持排队。
+      if (task.dialect === 'powershell' && pwshBusy) {
         i++
         continue
       }
       queue.splice(i, 1)
       active++
       running.add(task)
-      const work =
-        task.dialect === 'bash' || task.dialect === 'posix'
-          ? parseBash(task.source, task)
-          : new Promise((resolve, reject) => {
-              const child = ensurePwsh()
-              const reqId = ++requestSequence
+      let work
+      if (task.dialect === 'bash' || task.dialect === 'posix') {
+        work = parseBash(task.source, task)
+      } else {
+        pwshBusy = true
+        work = new Promise((resolve, reject) => {
+          const { child, ready } = ensurePwsh()
+          const reqId = ++requestSequence
+          task.kill = () => {
+            if (pwsh === child && (!pwshRequest || pwshRequest.reqId === reqId))
+              stopPwsh(task.stopped ?? failure('CANCELLED', 'PowerShell request cancelled'))
+          }
+          ready.then(
+            () => {
+              if (pwsh !== child) return reject(task.stopped ?? failure('EXIT', 'PowerShell parser exited'))
+              if (task.stopped) return reject(task.stopped)
+              // 就绪后才开始单次往返计时：冷启动时间不进入该预算。
+              task.armRoundTrip?.()
               pwshRequest = { resolve, reject, reqId, child, stderrBytes: 0 }
-              task.kill = () => {
-                if (pwsh === child && pwshRequest?.reqId === reqId)
-                  stopPwsh(task.stopped ?? failure('CANCELLED', 'PowerShell request cancelled'))
-              }
               child.stdin.write(`${JSON.stringify({ reqId, source: task.source })}\n`)
-            })
+            },
+            (error) => reject(error),
+          )
+        })
+      }
       work.then(task.resolve, task.reject).finally(() => {
         active--
         running.delete(task)
+        if (task.dialect === 'powershell') pwshBusy = false
         pump()
       })
     }
@@ -248,13 +327,40 @@ export function createShellParsers(options = {}) {
           task.reject(error)
         }
         const abort = () => stop(failure('CANCELLED', 'Shell parsing cancelled'))
-        // 包含排队等待与冷启动进程的时间，防止无期限积压。
-        const timer = setTimeout(() => stop(failure('TIMEOUT', 'Shell parser deadline exceeded')), limits.timeoutMs)
+        // 单次往返预算：PowerShell 任务在 helper 就绪后才开始计时（见 pump），冷启动阶段
+        // 改由 startupTimeoutMs 独立约束；bash/posix 无持久 helper，立即计时。
+        let timer
+        const armRoundTrip = () => {
+          clearTimeout(timer)
+          timer = setTimeout(() => stop(failure('TIMEOUT', 'Shell parser deadline exceeded')), limits.timeoutMs)
+        }
+        if (dialect === 'powershell') {
+          timer = setTimeout(
+            () => stop(failure('STARTUP_TIMEOUT', 'PowerShell helper startup deadline exceeded')),
+            limits.startupTimeoutMs,
+          )
+          task.armRoundTrip = armRoundTrip
+        } else {
+          armRoundTrip()
+        }
         task.cancel = stop
         signal?.addEventListener('abort', abort, { once: true })
         queue.push(task)
         pump()
       })
+    },
+    /**
+     * 触发并等待持久 PowerShell helper 就绪（一次性冷启动）。冷启动失败会拒绝，
+     * 供上层在分析预算之外预热，从而把冷启动与每次解析/分析截止解耦。
+     */
+    async warmup() {
+      if (disposed) throw failure('DISPOSED', 'Shell parsers disposed')
+      await ensurePwsh().ready
+    },
+    /** 返回持久 helper 的就绪 Promise；尚无 helper 时触发创建。失败会拒绝。 */
+    ready() {
+      if (disposed) return Promise.reject(failure('DISPOSED', 'Shell parsers disposed'))
+      return ensurePwsh().ready
     },
     /** 拒绝排队中/进行中的请求并终止持久 helper。 */
     dispose() {

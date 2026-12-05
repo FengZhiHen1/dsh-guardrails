@@ -108,6 +108,7 @@ const DEFAULT_PARSER_LIMITS = Object.freeze({
 })
 const PARSER_LIMIT_KEYS = [
   'timeoutMs',
+  'startupTimeoutMs',
   'maxInputBytes',
   'maxOutputBytes',
   'maxConcurrent',
@@ -206,6 +207,8 @@ interface ShellAnalyzerLimits {
 interface ParserPool {
   parse(kind: string, text: string, options: { signal?: AbortSignal }): Promise<unknown>
   dispose?(): Promise<void> | void
+  ready?(): Promise<void>
+  warmup?(): Promise<void>
 }
 interface ShellAnalyzerOptions {
   parsers?: ParserPool
@@ -703,6 +706,10 @@ export function createShellAnalyzer(options: ShellAnalyzerOptions = {}) {
 
   return {
     analyze,
+    /** 预热持久解析器 helper（有界冷启动）；注入的池若未提供则不预热。 */
+    ...(parsers.warmup ? { warmup: () => parsers.warmup!() } : {}),
+    /** 等待持久解析器 helper 就绪，供上层在分析预算之外调用。 */
+    ...(parsers.ready ? { ready: () => parsers.ready!() } : {}),
     /** 终止拥有的解析器池；注入的池保持不变。 */
     async dispose() {
       if (ownedParsers) await ownedParsers.dispose()
