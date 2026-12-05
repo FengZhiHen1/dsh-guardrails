@@ -1,10 +1,13 @@
-// Terraform 试点规则包（Issue #6 阶段 1）。简单的破坏性子命令以声明式表达
-//（可 JSON 序列化的匹配规格 + 事实模板）。声明式规则无法决定的一切——动态操作数、
-// 未枚举的标志、此处未建模的子命令——通过 `createTerraformAnalyzer` 委托给
-// commands-remote.js 中既有的受信任处理器。
+// Terraform 规则包。简单的破坏性子命令以声明式表达（可 JSON 序列化的匹配规格 +
+// 事实模板）。声明式规则无法决定的一切——动态操作数、未枚举的标志、此处未建模的
+// 子命令——通过 `createTerraformAnalyzer` 委托给 commands-remote.ts 中既有的受信任
+// 处理器。
 //
-// 范围字符串照抄 `terraformCommand` 的行为，使声明式命中逐事实等价。自 Issue #6
-// 阶段 2 起，本规则包是 terraform 的生产前门；非命中形态回退到该处理器。
+// 范围字符串照抄 `terraformCommand` 的行为，使声明式命中逐事实等价。本规则包是
+// terraform 的生产前门；非命中形态回退到该处理器。`native.terraform.state-push`
+// 是相对基础覆盖的**增量检测**：它建模既有处理器未覆盖的远端状态覆盖形态，仅在
+// Terraform 领域包启用（如 Extended 预设）时生效；包停用后回到基础处理器的既有
+// 行为（不产出事实、放行），默认覆盖不受影响。
 
 import type { CommandRule, Pack, PolicyRule, SemanticAnalyzer } from '../types.js'
 import { delegateRemote } from './delegate.js'
@@ -93,6 +96,26 @@ const rules: CommandRule[] = [
         prefix: 'terraform workspace delete ',
         fallback: 'terraform workspace delete (current workspace)',
       },
+    },
+  },
+  {
+    category: 'command-recognition',
+    id: 'native.terraform.state-push',
+    description: '`terraform state push <file>` overwrites the remote state with a local file.',
+    program: 'terraform',
+    dialect: [...DIALECTS],
+    match: {
+      subcommands: ['state', 'push'],
+      caseInsensitiveTokens: true,
+      globalFlags: { skipAssigned: true },
+      operandFlags: { valueFlags: ['-lock', '-lock-timeout'], boolFlags: ['-force'] },
+      previewFlags: [...HELP_VERSION],
+    },
+    emit: {
+      action: 'delete',
+      targetReason: 'remote-target',
+      provider: 'terraform',
+      scope: { kind: 'operands', prefix: 'terraform state push ', separator: ' ' },
     },
   },
 ]

@@ -84,7 +84,7 @@ interface ConfirmedGrant {
 
 /** 分析器成员的契约（门禁使用的子集）。 */
 interface GateAnalyzer {
-  analyze(unit: unknown, options: { signal?: AbortSignal }): Promise<unknown>
+  analyze(unit: unknown, options: { signal?: AbortSignal; domainPacks?: readonly string[] }): Promise<unknown>
   dispose(): unknown
 }
 
@@ -95,6 +95,9 @@ interface GateDeps {
   decide(evidence: unknown, policy: PolicyLike): unknown
   renderDecision(verdict: unknown): unknown
   readPolicy(): PolicyLike
+  /** 读取本次调用生效的完整有效配置快照（策略 + 可选领域包）。提供时优先于
+   * `readPolicy`，使分析与判定消费同一份快照；审批后复查会再次调用它以取得最新值。 */
+  readEffectiveConfig?(): { policy: PolicyLike; domainPacks?: readonly string[] }
   isProtectedPath(value: string, policy: unknown, platform: string): boolean
   parsePatch?: (patch: string) => unknown
   diagnose?: (gaps: unknown[]) => unknown
@@ -153,8 +156,26 @@ export function installGate(
     throw new TypeError('guardrails: installGate dependency "analyzer.dispose" must be a function')
   }
   const { analyzer, collectEvidence, decide, renderDecision, readPolicy, isProtectedPath } = deps
+  const readEffectiveConfig = typeof deps.readEffectiveConfig === 'function' ? deps.readEffectiveConfig : undefined
   const parsePatch = typeof deps.parsePatch === 'function' ? deps.parsePatch : undefined
   const diagnose = typeof deps.diagnose === 'function' ? deps.diagnose : undefined
+
+  /**
+   * 本次调用的有效配置快照：策略与可选领域包集合。存在 `readEffectiveConfig` 时一次
+   * 读取两者，保证分析与判定消费同一快照；否则退回 `readPolicy`（领域包为空，与既有
+   * 行为一致）。审批后复查调用它取得最新值，使调用期的配置变化（热更新）真正生效。
+   */
+  function readEffective(): { policy: PolicyLike; domainPacks: readonly string[] } {
+    if (readEffectiveConfig) {
+      const effective = readEffectiveConfig()
+      const policy = effective && typeof effective === 'object' && effective.policy ? effective.policy : readPolicy()
+      const domainPacks = Array.isArray(effective?.domainPacks)
+        ? effective.domainPacks.filter((id): id is string => typeof id === 'string')
+        : []
+      return { policy, domainPacks }
+    }
+    return { policy: readPolicy(), domainPacks: [] }
+  }
 
   /** 恰好属于本次调用的已完成决策；最终守卫的唯一来源。 */
   const completed = new WeakMap<Execution, { kind: string; reason?: string }>()
@@ -620,7 +641,7 @@ export function installGate(
   }
 
   /**
-   * Issue #9 最小自保护。会削弱、禁用、移除或替换 dsh-guardrails 自身的 `plugin_manager` 调用
+   * 最小自保护。会削弱、禁用、移除或替换 dsh-guardrails 自身的 `plugin_manager` 调用
    * 在此解析，位于分析流水线之前，且独立于所有配置开关：
    *   - 存在人类通道 → 一次有界的一次性确认；只有 `allowed-once` 才释放这一次调用；
    *   - 无人类通道（无头 / 委派 / approval 为 `never` 且 alwaysAsk 关闭）→ 以既有 APPROVAL_*
@@ -696,13 +717,14 @@ export function installGate(
     }
   }
 
-  /** 针对一个 signal 与策略，为一个计划运行一次分析阶段。 */
+  /** 针对一个 signal、策略与领域包集合，为一个计划运行一次分析。 */
   async function analyzePlan(
     execution: Execution,
     plan: AnalyzedPlan,
-    { signal, policy }: { signal: AbortSignal; policy: PolicyLike },
+    { signal, policy, domainPacks }: { signal: AbortSignal; policy: PolicyLike; domainPacks: readonly string[] },
   ): Promise<{ analysis: unknown; evidence: unknown }> {
-    const analysis = plan.kind === 'command' ? await analyzer.analyze(plan.unit, { signal }) : plan.analysis
+    const analysis =
+      plan.kind === 'command' ? await analyzer.analyze(plan.unit, { signal, domainPacks }) : plan.analysis
     noteAnalysisGaps(analysis)
     const evidence = await collectEvidence(analysis, {
       policy,
@@ -722,13 +744,13 @@ export function installGate(
     execution: Execution,
     firstPlan: AnalyzedPlan,
   ): Promise<{ kind: 'allow' } | { kind: 'deny'; decision: Verdict }> {
-    const policy = readPolicy()
+    const { policy, domainPacks } = readEffective()
     const signal = AbortSignal.any(
       [lifetime.signal, execution.signal].filter((value): value is AbortSignal => Boolean(value)),
     )
     let first: { analysis: unknown; evidence: unknown }
     try {
-      first = await analyzePlan(execution, firstPlan, { signal, policy })
+      first = await analyzePlan(execution, firstPlan, { signal, policy, domainPacks })
     } catch {
       return {
         kind: 'deny',
@@ -784,7 +806,7 @@ export function installGate(
       evidence?: unknown
       verdict?: Verdict
     }> {
-      const revisitPolicy = readPolicy()
+      const { policy: revisitPolicy, domainPacks: revisitDomainPacks } = readEffective()
       const revisitSignal = AbortSignal.any(
         [lifetime.signal, execution.signal].filter((value): value is AbortSignal => Boolean(value)),
       )
@@ -794,7 +816,11 @@ export function installGate(
       const revisitPlan = await planExecution(ctx, execution, { parsePatch })
       if (revisitPlan.kind === 'skip') return { changed: true }
       if (revisitPlan.kind === 'fault') return { faulted: true }
-      const stage = await analyzePlan(execution, revisitPlan, { signal: revisitSignal, policy: revisitPolicy })
+      const stage = await analyzePlan(execution, revisitPlan, {
+        signal: revisitSignal,
+        policy: revisitPolicy,
+        domainPacks: revisitDomainPacks,
+      })
       return { ...stage, verdict: normalizeVerdict(decide(stage.evidence, revisitPolicy)) }
     }
 
@@ -897,7 +923,7 @@ export function installGate(
 
   ctx.effect(() =>
     ctx.on('tools/pre-execute', async (execution: Execution, next: () => Promise<unknown>): Promise<unknown> => {
-      // Issue #9 自保护：会削弱、禁用、移除或替换 dsh-guardrails 自身的 plugin_manager 调用，
+      // 自保护：会削弱、禁用、移除或替换 dsh-guardrails 自身的 plugin_manager 调用，
       // 经人类通道确认一次（无通道时失败关闭）。此分支独立于分析流水线与所有配置开关；
       // 其他所有调用保留下方既有行为不变。
       if (execution && execution.name === 'plugin_manager') {
