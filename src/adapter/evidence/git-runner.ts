@@ -5,6 +5,11 @@
 // 只读约束：净化继承的 GIT_* 覆盖、禁用终端提示与惰性拉取、禁用系统属性；绝不在日志打印环境。
 // 该模块只提供纯工具，不自行执行命令，也不放宽任何调用点的只读限制。
 
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+
+const runFile = promisify(execFile)
+
 /** 环境净化选项。 */
 export interface GitEnvironmentOptions {
   /** 把 pathspec 当字面量（禁止 glob 扩大/缩小查询范围）。默认 false。 */
@@ -33,4 +38,15 @@ export function gitTimeoutRemaining(
   const remaining = typeof deadlineAt === 'number' && Number.isFinite(deadlineAt) ? deadlineAt - Date.now() : capMs
   if (remaining <= 0) return zeroWhenExpired ? 0 : 1
   return Math.max(1, Math.min(capMs, remaining))
+}
+
+/** 只读调用一次 `git`（argv 由调用方给出，必须是只读子命令），返回归一化后的 stdout 字符串。
+ * 失败的退出码/超时/取消由 `execFile` 以异常抛出，调用方各自映射为其探测结果语义（不吞错）。
+ * 集中此处，避免各探测模块重复 `execFile` 启动样板（#12）。 */
+export async function runGitCli(
+  argv: string[],
+  options: { timeout: number; maxBuffer?: number; signal?: AbortSignal; env?: NodeJS.ProcessEnv },
+): Promise<string> {
+  const { stdout } = await runFile('git', argv, { shell: false, windowsHide: true, ...options })
+  return typeof stdout === 'string' ? stdout : String(stdout ?? '')
 }

@@ -9,14 +9,11 @@
 // 诚实规则：输出有界；只要有一行无法解析，整个探测即判为 unknown（绝不产生部分计数）；
 // 失败、超时或被取消的探测都是 unknown，调用方必须将其视为阶段问题，而非空的影响集合。
 
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
-import { createGitEnvironment, gitTimeoutRemaining } from './git-runner.js'
+import { createGitEnvironment, gitTimeoutRemaining, runGitCli } from './git-runner.js'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { gitWorktreeRemoveDecision, type WorktreeVerdict } from '../git-evidence.js'
 
-const runFile = promisify(execFile)
 const GIT_TIMEOUT_MS = 10_000
 const GIT_MAX_BUFFER = 1 << 20 // 1 MiB 的 porcelain/clean 输出
 
@@ -65,14 +62,7 @@ async function probe(
     if (typeof run === 'function') {
       stdout = (await run(argv, { timeout })).stdout
     } else {
-      ;({ stdout } = await runFile('git', argv, {
-        shell: false,
-        windowsHide: true,
-        timeout,
-        maxBuffer: GIT_MAX_BUFFER,
-        signal,
-        env: gitEnvironment(),
-      }))
+      stdout = await runGitCli(argv, { timeout, maxBuffer: GIT_MAX_BUFFER, signal, env: gitEnvironment() })
     }
     return { ok: true, stdout: typeof stdout === 'string' ? stdout : String(stdout ?? '') }
   } catch (error) {
