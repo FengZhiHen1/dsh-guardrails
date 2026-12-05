@@ -1,40 +1,38 @@
-// js — JavaScript/TypeScript program provider on the official TypeScript Compiler API.
+// js — 基于官方 TypeScript Compiler API 的 JavaScript/TypeScript 程序提供方。
 //
-// The source under review is only parsed with `ts.createSourceFile`; it is never
-// type-checked against real files, never executed, and never evaluated. The
-// bounded target evaluation performs pure string arithmetic on literal path
-// expressions (docs/technical-details/跨语言删除分析.md「有界目标求值」).
+// 受检源码只用 `ts.createSourceFile` 解析；从不针对真实文件做类型检查，从不执行，
+// 也从不求值。有界目标求值仅对字面路径表达式做纯字符串运算
+//（docs/technical-details/跨语言删除分析.md「有界目标求值」）。
 //
-// Subset (docs/technical-details/跨语言删除分析.md「删除 sink 识别」):
-// - node:fs / node:fs/promises: rm, rmSync, unlink, unlinkSync, rmdir, rmdirSync,
-//   promises.rm/unlink/rmdir -> delete; rename/renameSync (and promises.rename)
+// 子集（docs/technical-details/跨语言删除分析.md「删除 sink 识别」）：
+// - node:fs / node:fs/promises：rm、rmSync、unlink、unlinkSync、rmdir、rmdirSync、
+//   promises.rm/unlink/rmdir -> delete；rename/renameSync（以及 promises.rename）
 //   -> move-source
-// - fs-extra: remove/removeSync/emptyDir/emptyDirSync -> delete, move/moveSync
-//   -> move-source; rimraf: rimraf/sync/rimrafSync/native -> delete
-// - child_process: exec/execSync with a literal command -> shell fact; dynamic
-//   command -> candidate; spawn/spawnSync/execFile/execFileSync with static argv
-//   -> command fact or child-script fact for language runtimes; fork -> child-script
-// - eval / new Function -> dynamic-execution candidate
-// - tools.* / ctx.tools.* SDK sub-calls are skipped: they pass through their own
-//   guard at dispatch time and must not be judged twice
-// - aliases: import/default/namespace/named, `import x = require(...)`, require()
-//   destructuring, require(<string literal>) direct chains, string-literal
-//   element members (fs['rmSync']), module-level and single-assignment local
-//   constants, small local functions with single-call-site parameter binding
-// - reachability: module top level plus called/referenced functions; unreached
-//   functions containing registered sinks are reported as a gap
+// - fs-extra：remove/removeSync/emptyDir/emptyDirSync -> delete，move/moveSync
+//   -> move-source；rimraf：rimraf/sync/rimrafSync/native -> delete
+// - child_process：带字面命令的 exec/execSync -> shell 事实；动态命令 -> 风险候选；
+//   spawn/spawnSync/execFile/execFileSync 带静态 argv -> 命令事实或（对语言运行时）
+//   子脚本事实；fork -> 子脚本
+// - eval / new Function -> 动态执行风险候选
+// - tools.* / ctx.tools.* 的 SDK 子调用被跳过：它们在 dispatch 时经过自己的门禁，
+//   不得被重复判定
+// - 别名：import/default/namespace/named、`import x = require(...)`、require() 解构、
+//   require(<字符串字面量>) 直接链、字符串字面量元素成员（fs['rmSync']）、模块级与
+//   单赋值局部常量、带单调用点参数绑定的小型局部函数
+// - 可达性：模块顶层加上被调用/被引用的函数；含已注册 sink 但未被可达的函数作为
+//   覆盖缺口上报
 
 import { createRequire } from 'node:module'
 import { isRuntimeSpawn, CONDITION, type ProviderOutcome, type ProgramLimits } from './common.js'
 import type * as TS from 'typescript'
 
-/** The lazily-loaded TypeScript compiler module type. */
+/** 延迟加载的 TypeScript 编译器模块类型。 */
 type TypeScriptModule = typeof import('typescript')
 
-/** A local function binding node (declaration or expression). */
+/** 一个局部函数绑定节点（声明或表达式）。 */
 type FunctionLikeNode = TS.FunctionDeclaration | TS.FunctionExpression | TS.ArrowFunction
 
-/** One scope binding produced by the binder. */
+/** 绑定器产出的一个作用域绑定。 */
 type Binding =
   | { k: 'module'; module: string }
   | { k: 'member'; module: string; member: string }
@@ -44,7 +42,7 @@ type Binding =
   | { k: 'func'; node: FunctionLikeNode; name: string }
   | { k: 'unknown' }
 
-/** One emitted fact/gap record (shape defined in common.ts). */
+/** 一条产出的事实/覆盖缺口记录（形状定义于 common.ts）。 */
 type Fact = Record<string, unknown>
 
 const FS_MODULES = new Set(['fs', 'node:fs'])
@@ -75,13 +73,12 @@ const FSX_MOVE = new Set(['move', 'moveSync'])
 const RIMRAF_DELETE = new Set(['rimraf', 'sync', 'rimrafSync', 'native'])
 const CP_SHELL = new Set(['exec', 'execSync'])
 const CP_ARGV = new Set(['spawn', 'spawnSync', 'execFile', 'execFileSync'])
-// Execution-sink member names (child_process API). Called through a require
-// direct chain on an UNMODELED module (require('cp').exec(x)) they are dynamic
-// execution, never a silent skip; on modeled modules they flow into the normal
-// dispatch below.
+// 执行 sink 的成员名（child_process API）。在未建模模块上通过 require 直接链调用
+// 时（require('cp').exec(x)），它们是动态执行，绝不静默跳过；在已建模模块上，
+// 它们流入下面的正常派发。
 const CP_SINK_NAMES = new Set([...CP_SHELL, ...CP_ARGV])
-// Modules with modeled delete/execution sinks: computed member names on their
-// objects (fs[k](x)) surface as dynamic-execution candidates.
+// 带已建模删除/执行 sink 的模块：其对象上的计算成员名（fs[k](x)）会作为动态执行
+// 风险候选浮现。
 const SINK_MODULES = new Set([...FS_MODULES, ...FS_PROMISES_MODULES, ...FSX_MODULES, ...RIMRAF_MODULES, ...CP_MODULES])
 const MODELED_MODULES = new Set([...SINK_MODULES, ...PATH_MODULES])
 
@@ -101,7 +98,7 @@ class Scope {
     this.parent = parent
   }
   get(name: string): Binding | null {
-    // eslint-disable-next-line @typescript-eslint/no-this-alias -- walk the parent chain from this scope
+    // eslint-disable-next-line @typescript-eslint/no-this-alias -- 从此作用域向上遍历父链
     let scope: Scope | null = this
     while (scope) {
       const binding = scope.vars.get(name)
@@ -153,19 +150,19 @@ class Analyzer {
     this.facts = []
     this.gaps = []
     this.opaqueCalls = new Set()
-    this.functions = new Map() // name -> function node
-    this.classes = new Map() // name -> class node
-    this.callSites = new Map() // name -> CallExpression[]
+    this.functions = new Map()
+    this.classes = new Map()
+    this.callSites = new Map()
     this.referenced = new Set()
     this.activeStack = []
-    this.inlined = new Set() // functions already inlined from a reachable call site
+    this.inlined = new Set() // 从可达调用点已内联的函数
   }
 
   line(node: TS.Node): number {
     return this.sf.getLineAndCharacterOfPosition(node.getStart(this.sf)).line + 1
   }
-  // The walker debits steps and checks cancellation/deadline between
-  // traversals; a timeout or cancel aborts as a signal, never as a result.
+  // 遍历器在遍历之间扣减步数并检查取消/截止时间；超时或取消以信号中止，
+  // 绝不产生结果。
   tick(): void {
     if (this.signal?.aborted) throw 'cancelled'
     if (this.deadline !== undefined && Date.now() > this.deadline) throw 'timeout'
@@ -188,7 +185,7 @@ class Analyzer {
     return depth > 0 ? CONDITION.POSSIBLE : CONDITION.CERTAIN
   }
 
-  // ---------------- name resolution ----------------
+  // ---------------- 名称解析 ----------------
 
   dotted(node: TS.Node, scope: Scope): string | null {
     this.tick()
@@ -196,8 +193,8 @@ class Analyzer {
     if (ts.isIdentifier(node)) {
       const binding = scope.get(node.text)
       if (!binding) {
-        // PTC SDK roots (`tools`/`ctx`) are program globals, not imports; resolve
-        // them so handleCall can skip SDK sub-calls without reporting opaque gaps.
+        // PTC SDK 根（`tools`/`ctx`）是程序全局量而非导入；解析它们，使 handleCall
+        // 能跳过 SDK 子调用而不上报不透明覆盖缺口。
         if (node.text === 'tools' || node.text === 'ctx') return node.text
         return null
       }
@@ -209,8 +206,8 @@ class Analyzer {
       const base = this.dotted(node.expression, scope)
       return base ? `${base}.${node.name.text}` : null
     }
-    // require(<string literal>) direct chains and string-literal element
-    // members resolve like imports: require('fs').rmSync(...), fs['rmSync'](...).
+    // require(<字符串字面量>) 直接链和字符串字面量元素成员像导入一样解析：
+    // require('fs').rmSync(...)、fs['rmSync'](...)。
     if (
       ts.isCallExpression(node) &&
       ts.isIdentifier(node.expression) &&
@@ -227,7 +224,7 @@ class Analyzer {
     return null
   }
 
-  // ---------------- bounded target evaluation ----------------
+  // ---------------- 有界目标求值 ----------------
 
   evalString(node: TS.Node, scope: Scope): string {
     this.tick()
@@ -314,7 +311,7 @@ class Analyzer {
     throw new Unk(`call ${dotted ?? 'opaque'} not evaluated`)
   }
 
-  // ---------------- bindings ----------------
+  // ---------------- 绑定 ----------------
 
   bindModule(name: string, module: string, scope: Scope): void {
     scope.vars.set(name, { k: 'module', module })
@@ -356,7 +353,7 @@ class Analyzer {
     if (!ts.isVariableStatement(statement)) return false
     let bound = false
     for (const declaration of statement.declarationList.declarations) {
-      // const { remove, removeSync } = require('fs-extra') — member bindings.
+      // const { remove, removeSync } = require('fs-extra') —— 成员绑定。
       if (
         ts.isObjectBindingPattern(declaration.name) &&
         declaration.initializer &&
@@ -412,7 +409,7 @@ class Analyzer {
         return true
       }
     }
-    // const p = Path(d) / path value
+    // const p = Path(d) / 路径值
     if (
       ts.isCallExpression(initializer) ||
       ts.isStringLiteral(initializer) ||
@@ -428,7 +425,7 @@ class Analyzer {
         return false
       }
     }
-    // Local function reference: const clean = (p) => { ... }
+    // 局部函数引用：const clean = (p) => { ... }
     if (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer)) {
       scope.vars.set(name, { k: 'func', node: initializer, name })
       this.functions.set(name, initializer)
@@ -449,7 +446,7 @@ class Analyzer {
     return false
   }
 
-  // ---------------- statement walk ----------------
+  // ---------------- 语句遍历 ----------------
 
   walkStatements(statements: readonly TS.Statement[], scope: Scope, depth: number, fn: string | null): void {
     for (const statement of statements) this.walkStatement(statement, scope, depth, fn)
@@ -458,7 +455,7 @@ class Analyzer {
   walkStatement(statement: TS.Statement, scope: Scope, depth: number, fn: string | null): void {
     this.tick()
     const ts = this.ts
-    if (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) return // reachability phase
+    if (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) return // 可达性阶段
     if (ts.isVariableStatement(statement)) {
       this.bindDeclaration(statement, scope)
       this.walkNode(statement.declarationList, scope, depth, fn)
@@ -474,8 +471,7 @@ class Analyzer {
       if (statement.elseStatement) this.walkStatement(statement.elseStatement, scope, depth + 1, fn)
       return
     }
-    // WhileStatement carries its body in `statement` (there is no thenStatement);
-    // reading thenStatement here was the while crash root cause.
+    // WhileStatement 的循环体在 `statement` 里（没有 thenStatement）。
     if (ts.isWhileStatement(statement)) {
       this.walkExpression(statement.expression, scope, depth, fn)
       this.walkStatement(statement.statement, scope, depth + 1, fn)
@@ -523,7 +519,7 @@ class Analyzer {
   }
 
   bindEnumeration(statement: TS.Statement, scope: Scope): void {
-    // for (const f of fs.readdirSync(dir)) -> enum binding with verified base
+    // for (const f of fs.readdirSync(dir)) -> 带已验证 base 的枚举绑定
     const ts = this.ts
     if (!ts.isForOfStatement(statement)) return
     let boundName: string | null = null
@@ -576,7 +572,7 @@ class Analyzer {
       for (const arg of node.arguments ?? []) this.walkExpression(arg, scope, depth, fn)
       return
     }
-    // Depth-first over children, excluding the dotted resolution noise.
+    // 对子节点做深度优先，排除点号解析噪声。
     ts.forEachChild(node, (child: TS.Node) => {
       if (ts.isCallExpression(child) || ts.isNewExpression(child)) this.walkExpression(child, scope, depth, fn)
       else if (ts.isStatement(child)) this.walkStatement(child, scope, depth, fn)
@@ -592,7 +588,7 @@ class Analyzer {
     })
   }
 
-  // ---------------- call dispatch ----------------
+  // ---------------- 调用派发 ----------------
 
   handleCall(node: TS.CallExpression, scope: Scope, depth: number, fn: string | null): void {
     this.tick()
@@ -600,11 +596,11 @@ class Analyzer {
     const line = this.line(node)
     const cond = this.cond(depth)
     const dotted = this.dotted(node.expression, scope)
-    // Root of the callee chain when it is a require(...) call, if any: direct
-    // chains (require('cp').exec(x)) and dynamic-specifier requires.
+    // 被调链的根，若其为 require(...) 调用（如果有）：直接链
+    //（require('cp').exec(x)）和动态说明符的 require。
     const requireRoot = this.rootRequireCall(node.expression)
 
-    // tools.<name> / ctx.tools.<name> SDK sub-calls: own guard at dispatch time.
+    // tools.<name> / ctx.tools.<name> 的 SDK 子调用：dispatch 时经过自己的门禁。
     if (
       dotted &&
       (dotted === 'tools' ||
@@ -631,8 +627,8 @@ class Analyzer {
         this.opaqueCalls.add('require(dynamic)')
         return
       }
-      // A require(<string literal>) call is a provable binding, not an opaque
-      // surface (R-9): direct-chain and destructuring forms resolve it.
+      // require(<字符串字面量>) 调用是可证明的绑定，不是不透明表面（R-9）：
+      // 直接链与解构形式都会解析它。
       if (name === 'require' && node.arguments.length === 1 && ts.isStringLiteral(node.arguments[0])) {
         return
       }
@@ -645,10 +641,9 @@ class Analyzer {
     }
 
     if (!dotted) {
-      // Counter-examples that must never drop silently: a require of a
-      // dynamically computed module specifier (require(m).rmSync(x)) and a
-      // computed member name on a resolved sink module (fs[k](x)) are
-      // dynamic-execution candidates.
+      // 绝不能静默丢弃的反例：动态计算的模块说明符的 require
+      //（require(m).rmSync(x)）以及已解析 sink 模块上的计算成员名（fs[k](x)）都是
+      // 动态执行风险候选。
       if (requireRoot && !ts.isStringLiteral(requireRoot.arguments[0])) {
         this.add({
           t: 'candidate',
@@ -676,7 +671,7 @@ class Analyzer {
           })
         }
       }
-      // Method call on a value (e.g. Path(...).unlink()) — try receiver path value.
+      // 对值的方法调用（例如 Path(...).unlink()）——尝试接收者路径值。
       if (ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.name)) {
         if (this.handleValueMethod(node, scope, cond, line, fn)) return
         const receiverBinding = ts.isIdentifier(node.expression.expression)
@@ -749,10 +744,8 @@ class Analyzer {
         return
       }
     }
-    // Execution-sink names called through a require direct chain on an
-    // unmodeled module (require('cp').exec(x)) are dynamic execution, not a
-    // silent skip. Import/member bindings on unmodeled modules keep their
-    // existing opaque semantics.
+    // 通过 require 直接链在未建模模块上调用执行 sink 名（require('cp').exec(x)）属于
+    // 动态执行，绝不静默跳过。未建模模块上的导入/成员绑定保持既有的不透明语义。
     if (
       requireRoot &&
       ts.isStringLiteral(requireRoot.arguments[0]) &&
@@ -772,7 +765,7 @@ class Analyzer {
     for (const arg of node.arguments) this.walkExpression(arg, scope, depth, fn)
   }
 
-  // Walks a callee chain down to a root require(...) call, if any.
+  // 沿被调链向下走到根 require(...) 调用（如果有）。
   rootRequireCall(node: TS.Node): TS.CallExpression | null {
     const ts = this.ts
     let current: TS.Node = node
@@ -788,8 +781,8 @@ class Analyzer {
   }
 
   handleValueMethod(node: TS.CallExpression, scope: Scope, cond: string, line: number, fn: string | null): boolean {
-    // Path binding method sinks: p.unlink(), p.rmdir(); also rimraf default-call shape
-    // is handled through module bindings; only value receivers are covered here.
+    // 路径绑定的方法 sink：p.unlink()、p.rmdir()；rimraf 的默认调用形态通过模块
+    // 绑定处理；这里只覆盖值接收者。
     const ts = this.ts
     const expression = node.expression as TS.PropertyAccessExpression
     const attr = expression.name.text
@@ -812,7 +805,7 @@ class Analyzer {
     node: TS.CallExpression,
     scope: Scope,
   ): { value?: string; candidateReason?: string; knownScope?: unknown } {
-    // Returns {value} or {candidateReason, knownScope?}
+    // 返回 {value} 或 {candidateReason, knownScope?}
     const args = node.arguments
     if (args.length === 0) return { candidateReason: 'sink called without a positional target' }
     try {
@@ -1121,7 +1114,7 @@ class Analyzer {
     })
   }
 
-  // ---------------- local function inlining ----------------
+  // ---------------- 局部函数内联 ----------------
 
   inlineFunction(
     binding: { k: 'func'; node: FunctionLikeNode; name: string },
@@ -1183,7 +1176,7 @@ class Analyzer {
     }
   }
 
-  // ---------------- reachability ----------------
+  // ---------------- 可达性 ----------------
 
   collectSymbols(sf: TS.SourceFile, scope: Scope): void {
     const ts = this.ts
@@ -1389,7 +1382,7 @@ export function createJsProvider(options: { typescript?: unknown } = {}) {
   }
 
   return {
-    /** Parse one inline JS/TS unit into fact objects. Throws on provider failure. */
+    /** 将一个内联 JS/TS 单元解析为事实对象。提供方失败时抛出。 */
     analyze(
       source: string,
       {
@@ -1424,7 +1417,7 @@ export function createJsProvider(options: { typescript?: unknown } = {}) {
         analyzer.run(sourceFile)
       } catch (signal2) {
         if (signal2 === 'steps' || signal2 === 'facts') truncated = signal2
-        else throw signal2 // 'cancelled' | 'timeout' | real error: never a result
+        else throw signal2 // 'cancelled' | 'timeout' | 真实错误：绝不作为结果
       }
       const parseDiagnostics = (sourceFile as unknown as { parseDiagnostics?: unknown[] }).parseDiagnostics
       return {

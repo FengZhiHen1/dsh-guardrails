@@ -1,16 +1,15 @@
-// Bounded official shfmt (mvdan/sh v3.12.0) client for POSIX-family shell text.
+// 面向 POSIX 家族 shell 文本的有界官方 shfmt（mvdan/sh v3.12.0）客户端。
 //
-// The analyzed text is DATA: it is passed to the checksum-verified vendored shfmt
-// binary as stdin and never executed or interpreted. This module reuses the
-// verified vendor asset and mirrors the parser-pool budget mechanics, but keeps
-// WORD-LEVEL quoting and glob facts that the shared pool mapper flattens away,
-// so the analysis layer can emit accurate `patterns` and `literalOperands`.
+// 被分析文本是数据：它以 stdin 交给经校验和验证的 vendored shfmt 二进制，
+// 绝不执行或解释。本模块复用已验证的 vendor 资产并沿用解析器池的预算机制，
+// 但保留共享池映射器会抹平的字级（WORD-LEVEL）引号与 glob 事实，使分析层能产出
+// 准确的 `patterns` 与 `literalOperands`。
 //
-// Error codes follow the analyzer's failure split:
-// - `SYNTAX`   : shfmt rejected the input (parser syntax failure -> partial gap).
-// - everything else (`UNAVAILABLE`, `INTEGRITY`, `TIMEOUT`, `IO`, `INPUT_LIMIT`,
-//   `OUTPUT_LIMIT`, `PROTOCOL`, `CANCELLED`) is a resource or infrastructure
-//   failure and must propagate (fail-closed at the caller).
+// 错误码遵循分析器的失败划分：
+// - `SYNTAX`   ：shfmt 拒绝了输入（解析器语法失败 -> 部分覆盖缺口）。
+// - 其余全部（`UNAVAILABLE`、`INTEGRITY`、`TIMEOUT`、`IO`、`INPUT_LIMIT`、
+//   `OUTPUT_LIMIT`、`PROTOCOL`、`CANCELLED`）属于资源或基础设施失败，必须向上
+//   传播（由调用方 fail-closed 处理）。
 
 import { spawn } from 'node:child_process'
 import { readFile, chmod } from 'node:fs/promises'
@@ -26,8 +25,8 @@ export class PosixParseError extends Error {
   }
 }
 
-// Node types the official typed JSON may contain; anything else is refused
-// instead of guessed (same contract as the shared parser pool).
+// 官方类型化 JSON 可能包含的节点类型；其他任何类型一律拒绝而非猜测
+//（与共享解析器池相同的约定）。
 const STRUCTURAL_TYPES = new Set([
   'File',
   'CallExpr',
@@ -68,15 +67,15 @@ const STRUCTURAL_TYPES = new Set([
 const REDIRECT_OPERATORS = ['>', '>>', '<', '<>', '<&', '>&', '>|', '<<', '<<-', '<<<', '&>', '&>>']
 const AST_NODE_BUDGET = 200000
 
-// shfmt emits a typed-JSON AST from an external binary; no TypeScript types exist for it,
-// so nodes are an explicit dynamic seam, re-validated structurally at every access below.
+// shfmt 从外部二进制产出类型化 JSON AST；TypeScript 没有为其定义类型，
+// 因此节点是一个显式的动态接缝，下文每次访问都做结构再校验。
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type ShfmtNode = any
 
-/** One reduced shell word (provable facts only). */
+/** 一个规约后的 shell 单词（仅含可证明的事实）。 */
 type WordInfo = { dynamic: true } | { dynamic: false; text: string; quoted: boolean; glob: boolean }
 
-/** One redirect fact attached to a command. */
+/** 附着于命令的一条重定向事实。 */
 interface ShellRedirect {
   operator: string
   target: string | null
@@ -84,7 +83,7 @@ interface ShellRedirect {
   heredocBody?: string
 }
 
-/** One command fact emitted from the AST. */
+/** 从 AST 产出的一条命令事实。 */
 interface ShellCommand {
   name: string | null
   args: (string | null)[]
@@ -94,7 +93,7 @@ interface ShellCommand {
   condition: string
 }
 
-/** One pending iterative-traversal frame. */
+/** 一个待处理的迭代遍历帧。 */
 interface PendingFrame {
   node: ShfmtNode
   scope: string
@@ -102,7 +101,7 @@ interface PendingFrame {
   gated: boolean
 }
 
-// Verified vendored binary, resolved and checksum-checked once per process.
+// 已验证的 vendored 二进制，每进程解析并校验校验和一次。
 let verifiedBinary: string | null = null
 
 async function verifiedShfmt(): Promise<string> {
@@ -122,19 +121,18 @@ async function verifiedShfmt(): Promise<string> {
   }
   if (createHash('sha256').update(binary).digest('hex') !== entry.sha256)
     throw new PosixParseError('INTEGRITY', 'shfmt SHA256 mismatch')
-  // npm packing on Windows drops Unix executable bits; restore only the verified binary.
+  // Windows 上的 npm 打包会丢弃 Unix 可执行位；只恢复已验证的二进制。
   if (process.platform !== 'win32') await chmod(binPath, 0o755)
   verifiedBinary = binPath
   return verifiedBinary
 }
 
 /**
- * Reduce one shell word (list of typed parts) to provable facts.
- * Returns `{ dynamic: true }` when the word needs expansion the parser cannot
- * prove; otherwise `{ dynamic: false, text, quoted, glob }` where `quoted` means
- * at least one part was quoted (so a leading `-` is a literal operand, not a
- * flag) and `glob` means an UNQUOTED glob metacharacter stays in the word (the
- * shell will expand it into a pattern target at run time).
+ * 将一个 shell 单词（类型化部分组成的列表）规约为可证明的事实。
+ * 当该单词需要解析器无法证明的展开时返回 `{ dynamic: true }`；否则返回
+ * `{ dynamic: false, text, quoted, glob }`，其中 `quoted` 表示至少有一个部分
+ * 被引号包裹（因此前导 `-` 是字面操作数而非标志），`glob` 表示单词中留有
+ * 未加引号的 glob 元字符（shell 会在运行时将其展开为模式目标）。
  */
 function wordInfo(parts: unknown, quoted = false): WordInfo {
   if (!Array.isArray(parts)) throw new TypeError('Missing shell word parts')
@@ -148,37 +146,34 @@ function wordInfo(parts: unknown, quoted = false): WordInfo {
     } else if (part.Type === 'DblQuoted' && !part.Dollar) {
       const nested = wordInfo(part.Parts ?? [], true)
       if (nested.dynamic) return { dynamic: true }
-      // Glob characters inside quotes are literal data in POSIX shells; the
-      // nested `glob` flag is intentionally NOT propagated.
+      // 引号内的 glob 字符在 POSIX shell 中是字面数据；嵌套的 `glob` 标志
+      // 有意不向上传播。
       text += nested.text
       quotedAny = true
     } else if (part.Type === 'Lit') {
       if (typeof part.Value !== 'string') return { dynamic: true }
-      if (part.Value.includes('\\')) return { dynamic: true } // escape needs expansion; never guess
+      if (part.Value.includes('\\')) return { dynamic: true } // 转义需要展开；绝不猜测
       if (!quoted) {
         if (/[*?[]/.test(part.Value)) glob = true
-        if (part.Value.includes('{') || part.Value.includes('}')) return { dynamic: true } // brace expansion is unprovable
-        // An unquoted `~` no longer forces a dynamic word: tilde expansion happens
-        // only at the start of a word and resolves to the host home directory, which
-        // commands.js normalizes against os.homedir() (an adapter fact, same trust
-        // level as a verified cd). `~user` forms reach commands.js too and stay
-        // unresolvable there; a tilde mid-word is literal data.
+        if (part.Value.includes('{') || part.Value.includes('}')) return { dynamic: true } // 花括号展开无法证明
+        // 未加引号的 `~` 不再强制为动态单词：波浪号展开只发生在单词开头，
+        // 并解析到宿主主目录，commands.js 会用 os.homedir() 对其归一化（一项
+        // 适配器事实，与已验证的 cd 同等信任级别）。`~user` 形式同样到达
+        // commands.js，并在那里保持不可解析；单词中部的波浪号是字面数据。
       }
       text += part.Value
-    } else return { dynamic: true } // ParamExp/CmdSubst/ProcSubst/ArithmExp/ExtGlob/... unprovable
+    } else return { dynamic: true } // ParamExp/CmdSubst/ProcSubst/ArithmExp/ExtGlob/... 无法证明
   }
   return { dynamic: false, text, quoted: quotedAny, glob }
 }
 
 /**
- * Raw text of one heredoc body — exactly what the receiver reads from stdin.
- * The typed AST keeps the clean literal text in Lit values; the last part's
- * position span extends through the delimiter line, so non-literal parts are
- * sliced raw from the source and bounded by the next part or the delimiter.
- * Quoted and unquoted delimiters both produce the executable body text;
- * expansions inside stay in the text and are re-analyzed as shell data.
- * Unavailable positions leave the body unextractable (undefined), which keeps
- * the existing coverage-gap behavior instead of guessing.
+ * 一个 heredoc 正文的原始文本——恰是接收方从 stdin 读取的内容。
+ * 类型化 AST 把纯字面文本保存在 Lit 值中；最后一部分的位置区间会延伸到分隔符
+ * 行，因此非字面部分直接从源码切片，并以下一部分或分隔符为界。加引号与不加
+ * 引号的分隔符都产出可执行的正文文本；其中的展开保留在文本中，会作为 shell
+ * 数据重新分析。位置不可用时正文无法提取（undefined），从而保持既有的覆盖缺口
+ * 行为而不是猜测。
  */
 function heredocBodyText(redir: ShfmtNode, sourceBytes: Buffer): string | undefined {
   const hdoc = redir.Hdoc
@@ -220,11 +215,11 @@ function heredocBodyText(redir: ShfmtNode, sourceBytes: Buffer): string | undefi
 }
 
 /**
- * Convert the official typed JSON AST to command facts without evaluating shell
- * expansion. Each command carries `condition` ('certain' outside any loop or
- * conditional, 'possible' inside one) and the full word facts of its arguments.
- * @throws {TypeError} If AST structure or operators are unsupported.
- * @throws {RangeError} If the AST exceeds the traversal budget.
+ * 将官方类型化 JSON AST 转换为命令事实，且不求值 shell 展开。每条命令携带
+ * `condition`（在任何循环或条件之外为 'certain'，之内为 'possible'）及其参数
+ * 的完整单词事实。
+ * @throws {TypeError} AST 结构或运算符不受支持时抛出。
+ * @throws {RangeError} AST 超出遍历预算时抛出。
  */
 export function posixCommands(ast: ShfmtNode, sourceBytes: Buffer): { commands: ShellCommand[]; unknown: string[] } {
   if (ast?.Type !== 'File' || (ast.Stmts !== undefined && !Array.isArray(ast.Stmts)))
@@ -232,7 +227,7 @@ export function posixCommands(ast: ShfmtNode, sourceBytes: Buffer): { commands: 
   const commands: ShellCommand[] = []
   const unknown = new Set<string>()
   const functions = new Set<string>()
-  // Iterative traversal bounds JS stack use even for deeply nested valid ASTs.
+  // 迭代式遍历限制 JS 栈占用，即使 AST 合法但嵌套很深也如此。
   const pending: PendingFrame[] = [{ node: ast, scope: 'script', redirects: [], gated: false }]
   let nodes = 0
   while (pending.length) {
@@ -247,8 +242,8 @@ export function posixCommands(ast: ShfmtNode, sourceBytes: Buffer): { commands: 
       functions.add(node.Name?.Value)
       continue
     }
-    // An assignment (`x=/srv`, `export X=..`) changes shell state, so any fixed
-    // target set derived from the literal command list is not trustworthy.
+    // 赋值（`x=/srv`、`export X=..`）改变 shell 状态，因此由字面命令列表推导出的
+    // 任何固定操作目标集合都不可信。
     if (node.Assigns?.length) unknown.add('Bash assignment changes state')
     if (node.Type && !STRUCTURAL_TYPES.has(node.Type)) throw new TypeError(`Unsupported Bash AST ${node.Type}`)
     if (
@@ -309,7 +304,7 @@ export function posixCommands(ast: ShfmtNode, sourceBytes: Buffer): { commands: 
         condition: childGated ? 'possible' : 'certain',
       })
     } else if ((node.Type === 'CallExpr' && nextRedirects.length) || (node.Redirs?.length && !node.Cmd)) {
-      // Redirection without a command word still opens the target file.
+      // 没有命令词的重定向仍会打开目标文件。
       commands.push({
         name: null,
         args: [],
@@ -330,8 +325,8 @@ export function posixCommands(ast: ShfmtNode, sourceBytes: Buffer): { commands: 
 }
 
 /**
- * Parse POSIX-family shell text through the official shfmt binary.
- * @param {'bash'|'posix'} dialect Language dialect; never guessed.
+ * 通过官方 shfmt 二进制解析 POSIX 家族 shell 文本。
+ * @param {'bash'|'posix'} dialect 语言方言；绝不猜测。
  * @param {{timeoutMs:number,maxInputBytes:number,maxOutputBytes:number}} limits
  * @param {AbortSignal=} signal
  * @returns {Promise<{commands:Array,unknown:string[]}>}
@@ -347,7 +342,7 @@ export async function parsePosix(
   }
   if (signal?.aborted) throw new PosixParseError('CANCELLED', 'Shell parsing cancelled')
   const binary = await verifiedShfmt()
-  // `-ln` selects the language dialect: bash or posix (shfmt's POSIX mode). Never guess.
+  // `-ln` 选择语言方言：bash 或 posix（shfmt 的 POSIX 模式）。绝不猜测。
   const languageDialect = dialect === 'posix' ? 'posix' : 'bash'
   const text = await new Promise<string>((resolve, reject) => {
     const child = spawn(binary, ['-ln', languageDialect, '--to-json'], {
@@ -358,7 +353,7 @@ export async function parsePosix(
     let size = 0
     let diagnostics = 0
     let settled = false
-    // Promise settle helper: resolve and reject share one guarded call path.
+    // Promise 完成辅助函数：resolve 与 reject 共用一条带守卫的调用路径。
     /* eslint-disable @typescript-eslint/no-explicit-any */
     const finish =
       (fn: (value: any) => void) =>

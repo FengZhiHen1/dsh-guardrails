@@ -1,12 +1,10 @@
-// Declarative rule format and its runtime-validated loader, plus the bounded
-// argv matcher. The format is plain JSON (strings, arrays, finite flags); it is
-// validated field-by-field at load time and rejects unknown keys, so a rule
-// cannot smuggle in an authorising field or an executable hook. Only literal
-// equality/prefix checks are performed — no regex, no evaluation, no network,
-// no unbounded scan.
+// 声明式规则格式及其经运行时校验的加载器，还有有界的 argv 匹配器。该格式是纯
+// JSON（字符串、数组、有限标志）；它在加载时逐字段校验并拒绝未知键，因此规则无法
+// 走私进授权字段或可执行钩子。只做字面相等/前缀检查——没有正则、没有求值、没有
+// 网络、没有无界扫描。
 //
-// The matcher is pure: it reads a normalised argv vector (string tokens plus
-// `null` for a value the shell could not prove) and returns a MatchOutcome.
+// 匹配器是纯的：它读取归一化的 argv 向量（字符串 token，加上 `null` 表示 shell
+// 无法证明的值）并返回一个 MatchOutcome。
 
 import {
   RuleValidationError,
@@ -28,7 +26,7 @@ import {
 const DIALECTS: readonly Dialect[] = ['posix', 'powershell', 'cmd', 'unknown']
 
 // ---------------------------------------------------------------------------
-// Runtime validation helpers
+// 运行时校验辅助函数
 // ---------------------------------------------------------------------------
 
 function fail(path: string, message: string): never {
@@ -60,7 +58,7 @@ function readStringArray(raw: unknown, path: string): string[] {
   return raw.map((entry, index) => readString(entry, `${path}[${index}]`))
 }
 
-/** Reject any key not in `allowed` so a pack cannot smuggle extra fields. */
+/** 拒绝任何不在 `allowed` 中的键，使规则包无法走私额外字段。 */
 function assertKeys(raw: Record<string, unknown>, allowed: readonly string[], path: string): void {
   for (const key of Object.keys(raw)) {
     if (!allowed.includes(key)) fail(`${path}.${key}`, 'unknown field')
@@ -158,7 +156,7 @@ function readScopeSpec(raw: unknown, path: string): ScopeSpec {
   return fail(`${path}.kind`, `unknown scope kind "${kind}"`)
 }
 
-/** A fact action may name an operation, never an authorisation verdict. */
+/** 事实 action 只能命名操作，绝不能是授权判定。 */
 const FORBIDDEN_ACTIONS = new Set(['allow', 'deny', 'confirm', 'permit', 'approve', 'reject'])
 
 function readFactSpec(raw: unknown, path: string): DeclarativeFactSpec {
@@ -187,7 +185,7 @@ function readDialects(raw: unknown, path: string): Dialect[] {
   return values as Dialect[]
 }
 
-/** Validate one command rule object (JSON or TS-authored) and return a copy. */
+/** 校验一个命令规则对象（JSON 或 TS 编写）并返回副本。 */
 export function loadCommandRule(raw: unknown, path = 'rule'): CommandRule {
   const rule = readObject(raw, path)
   assertKeys(rule, ['category', 'id', 'description', 'program', 'dialect', 'match', 'emit'], path)
@@ -204,7 +202,7 @@ export function loadCommandRule(raw: unknown, path = 'rule'): CommandRule {
   }
 }
 
-/** Validate one policy binding (JSON or TS-authored) and return a copy. */
+/** 校验一个策略绑定（JSON 或 TS 编写）并返回副本。 */
 export function loadPolicyRule(raw: unknown, path = 'policy'): PolicyRule {
   const policy = readObject(raw, path)
   assertKeys(policy, ['category', 'id', 'description', 'appliesTo', 'coreRuleIds'], path)
@@ -222,8 +220,8 @@ export function loadPolicyRule(raw: unknown, path = 'policy'): PolicyRule {
   }
 }
 
-/** Load a JSON pack whose rules and policies are declarative data (no handlers).
- * Semantic analyzers are trusted code and must be attached in TS, never JSON. */
+/** 加载一个 JSON 规则包，其规则和策略是声明式数据（无处理器）。
+ * 语义分析器是受信任的代码，必须在 TS 中附加，绝不能来自 JSON。 */
 export function loadDeclarativePack(raw: unknown, path = 'pack'): Pack {
   const pack = readObject(raw, path)
   assertKeys(pack, ['id', 'name', 'description', 'rules', 'policies'], path)
@@ -249,7 +247,7 @@ export function loadDeclarativePack(raw: unknown, path = 'pack'): Pack {
 }
 
 // ---------------------------------------------------------------------------
-// Bounded argv matcher
+// 有界 argv 匹配器
 // ---------------------------------------------------------------------------
 
 function normalizeFlag(value: string, caseInsensitive: boolean): string {
@@ -338,7 +336,7 @@ function buildFact(rule: CommandRule, scopeText: string, input: MatchInput): Nat
   }
 }
 
-/** Match one declarative rule against an argv vector. Pure and bounded. */
+/** 用一条声明式规则匹配一个 argv 向量。纯函数且有界。 */
 export function matchDeclarative(rule: CommandRule, input: MatchInput): MatchOutcome {
   if (rule.program.toLowerCase() !== input.program.toLowerCase()) return { status: 'no-match' }
   const dialect = input.dialect ?? 'unknown'
