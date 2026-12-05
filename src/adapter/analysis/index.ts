@@ -7,7 +7,13 @@ import { createShellAnalyzer } from './shell.js'
 import { createProgramAnalyzer } from './program.js'
 import { inlineCredentialDecision } from '../../core/redaction.js'
 import { textMentionsCredential } from '../../core/rules.js'
-import type { CoverageGap, CoverageStatus, EmittedOperationFact, ExecutionCondition } from '../../core/facts.js'
+import type {
+  CoverageGap,
+  CoverageStatus,
+  EmittedOperationFact,
+  EmittedRiskFinding,
+  ExecutionCondition,
+} from '../../core/facts.js'
 import type { ExecutionContext } from '../context.js'
 
 /** 单个分析器实例的有界资源包络。 */
@@ -70,12 +76,9 @@ interface Frame {
  * 动态值）。唯一权威定义见 `src/core/facts.ts`。 */
 type Operation = EmittedOperationFact
 
-interface Candidate {
-  kind: unknown
-  reason: unknown
-  knownScope: unknown
-  origin: Record<string, unknown>
-}
+/** 一条已发出的风险发现（`kind`/`reason`/`knownScope` 为动态值）——公共契约
+ * `EmittedRiskFinding`，唯一权威定义见 `src/core/facts.ts`。 */
+type Candidate = EmittedRiskFinding
 
 /** 一条覆盖缺口——公共契约 `CoverageGap`。 */
 type Gap = CoverageGap

@@ -125,6 +125,16 @@ export interface RiskFinding {
   knownScope?: string[]
 }
 
+/** 分析层发出的原始风险发现：`kind`/`reason`/`knownScope` 尚未规范化的动态值
+ * （`env.candidate` 直接接收解析器产出的任意值），另带来源。是 `RiskFinding` 的
+ * 动态发出边界形态，由分析入口消费；规范化为 `RiskFinding` 在证据/决策侧完成。 */
+export interface EmittedRiskFinding {
+  kind: unknown
+  reason: unknown
+  knownScope: unknown
+  origin: Record<string, unknown>
+}
+
 /** 一条灾难性身份命中（规则 id + 观察到的路径 + 动作）。 */
 export interface OperationIdentity {
   ruleId: string
