@@ -641,7 +641,7 @@ export function installGate(
   }
 
   /**
-   * Issue #9 最小自保护。会削弱、禁用、移除或替换 dsh-guardrails 自身的 `plugin_manager` 调用
+   * 最小自保护。会削弱、禁用、移除或替换 dsh-guardrails 自身的 `plugin_manager` 调用
    * 在此解析，位于分析流水线之前，且独立于所有配置开关：
    *   - 存在人类通道 → 一次有界的一次性确认；只有 `allowed-once` 才释放这一次调用；
    *   - 无人类通道（无头 / 委派 / approval 为 `never` 且 alwaysAsk 关闭）→ 以既有 APPROVAL_*
@@ -717,7 +717,7 @@ export function installGate(
     }
   }
 
-  /** 针对一个 signal、策略与领域包集合，为一个计划运行一次分析阶段。 */
+  /** 针对一个 signal、策略与领域包集合，为一个计划运行一次分析。 */
   async function analyzePlan(
     execution: Execution,
     plan: AnalyzedPlan,
@@ -923,7 +923,7 @@ export function installGate(
 
   ctx.effect(() =>
     ctx.on('tools/pre-execute', async (execution: Execution, next: () => Promise<unknown>): Promise<unknown> => {
-      // Issue #9 自保护：会削弱、禁用、移除或替换 dsh-guardrails 自身的 plugin_manager 调用，
+      // 自保护：会削弱、禁用、移除或替换 dsh-guardrails 自身的 plugin_manager 调用，
       // 经人类通道确认一次（无通道时失败关闭）。此分支独立于分析流水线与所有配置开关；
       // 其他所有调用保留下方既有行为不变。
       if (execution && execution.name === 'plugin_manager') {
