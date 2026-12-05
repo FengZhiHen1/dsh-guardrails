@@ -40,7 +40,7 @@ export function delegateRemote(program: string, input: HandlerInput): HandlerRes
         target: target as NativeFact['target'],
         recursive: (captured.recursive as boolean | 'unknown' | undefined) ?? false,
         preview: captured.preview === true,
-        condition: (captured.condition as string | undefined) ?? input.condition,
+        condition: ((captured.condition as string | undefined) ?? input.condition) as NativeFact['condition'],
         domain: input.domain,
         origin: input.origin,
         ...(captured.details !== undefined ? { details: captured.details as Readonly<Record<string, unknown>> } : {}),

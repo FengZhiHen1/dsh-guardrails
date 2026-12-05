@@ -329,7 +329,7 @@ function buildFact(rule: CommandRule, scopeText: string, input: MatchInput): Nat
     target: { kind: 'unknown', reason: rule.emit.targetReason, knownScope: [scopeText] },
     recursive: rule.emit.recursive ?? false,
     preview: false,
-    condition: input.condition ?? 'certain',
+    condition: (input.condition ?? 'certain') as NativeFact['condition'],
     ...(input.domain !== undefined ? { domain: input.domain } : {}),
     ...(input.origin !== undefined ? { origin: input.origin } : {}),
     details: { remote: { provider: rule.emit.provider, scope: scopeText } },

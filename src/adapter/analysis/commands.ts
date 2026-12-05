@@ -4141,10 +4141,11 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
   // 在这里解析；其他 docker 子命令（prune/rm/rmi/volume）留给 commands-remote.js。
   // `docker` 在每种方言中都是外部程序，包括 PowerShell。
   if (name === 'docker' && !unit.cmdDialect && dockerPayloadCommand(args, options, env)) return
-  // Terraform/Pulumi 以原生规则注册表作为前置入口。识别出的简单子命令直接从
-  // 声明式事实发出；其他所有形式（动态/未建模/预览/`--`/无匹配）落到 legacy
+  // 原生规则注册表作为前置入口。主分派不硬编码任何程序名：注册表按自身覆盖范围
+  //（`handlesProgram`，由本次调用启用的领域包决定）判定是否处理该程序。识别出的简单
+  // 子命令直接从声明式事实发出；其余所有形式（动态/未建模/预览/`--`/无匹配）回退到
   // commands-remote 处理器，那里保持权威，并使事实与决策保持一致。
-  if (name === 'terraform' || name === 'pulumi') {
+  {
     const facts = matchPilotCommand({
       program: name,
       args,

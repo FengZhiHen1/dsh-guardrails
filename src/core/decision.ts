@@ -81,6 +81,15 @@
 import { CRED_BASENAMES, CRED_BASENAME_PREFIXES, CRED_COMBOS, PUBLIC_KEY_SUFFIX } from './rules.js'
 import { redactText } from './redaction.js'
 import { isAbsolutePath, segmentsOf, slash } from './path-check.js'
+import type {
+  CoverageIssue,
+  GitRisk as GitRiskBase,
+  OperationFact,
+  OperationIdentity,
+  OperationTarget,
+  ProtectedHit as ProtectedHitBase,
+  RiskFinding,
+} from './facts.js'
 import path from 'node:path'
 
 // ---------------------------------------------------------------------------
@@ -133,23 +142,13 @@ import path from 'node:path'
 // @property {object[]} [issues]
 
 // 上述结构化契约的具体 TypeScript 形状。机器逻辑消费它们；展示文本由其派生，绝不
-// 反向解析。
-export interface ScopeIdentity {
-  ruleId: string
-  path: string
-  action: string
-}
+// 反向解析。身份/受保护命中/Git 风险的形状源自公共契约 `./facts.js`。
+export type ScopeIdentity = OperationIdentity
 
-export interface ScopeProtectedHit {
-  path: string
-  action: string
-}
+export type ScopeProtectedHit = ProtectedHitBase
 
-export interface ScopeIssue {
-  kind: string
-  reason?: string
-  path?: string
-}
+/** 一条结构化检查问题——公共契约 `CoverageIssue`。 */
+export type ScopeIssue = CoverageIssue
 
 export interface Scope {
   identities: ScopeIdentity[]
@@ -205,25 +204,15 @@ export interface Policy {
   configIssues: ConfigIssue[]
 }
 
-/** 归一化后的操作目标，与证据层的 target 形状一致。 */
-export type OperationTarget =
-  | { kind: 'exact'; paths: string[] }
-  | { kind: 'subtree'; root: string }
-  | { kind: 'pattern'; base: string; pattern: string }
-  | { kind: 'unknown'; reason: string; knownScope: string[] }
+/** 归一化后的操作目标——公共契约 `OperationTarget` 的唯一权威定义见 `./facts.js`
+ *（此处转出以保持既有引用路径不变）。 */
+export type { OperationTarget } from './facts.js'
 
-export interface Operation {
-  action: string
-  target: OperationTarget
-  recursive: true | false | 'unknown'
-  preview: boolean
-}
+/** 决策点读取的操作投影：从结构化操作事实中取出的最小只读子集。 */
+export type Operation = Pick<OperationFact, 'action' | 'target' | 'recursive' | 'preview'>
 
-export interface Candidate {
-  kind: string
-  reason: string
-  knownScope: string[]
-}
+/** 一条已归一化的风险候选（`knownScope` 必填）；定义源自公共契约 `RiskFinding`。 */
+export type Candidate = RiskFinding & { knownScope: string[] }
 
 export interface Inventory {
   kind: 'exact' | 'lower-bound' | 'unreliable'
@@ -236,21 +225,14 @@ export interface Inventory {
   fingerprint?: string
 }
 
-export interface ProtectedHit {
-  path: string
-  action: string
-}
+/** 受保护路径命中——公共契约 `ProtectedHit`。 */
+export type ProtectedHit = ProtectedHitBase
 
-export interface EvidenceIssue {
-  kind: string
-  reason: string
-  path?: string
-}
+/** 证据层上报的检查问题读取结果——公共契约 `CoverageIssue`。 */
+export type EvidenceIssue = CoverageIssue
 
-export interface GitRisk {
-  paths: string[]
-  reason: string
-}
+/** Git 风险观察——公共契约 `GitRisk`。 */
+export type GitRisk = GitRiskBase
 
 /** 在逐规则豁免与种类聚合之前收集到的单个命中。 */
 export interface Hit {
@@ -1583,7 +1565,7 @@ function scopeText(scope: Scope | null | undefined): string {
   if (Array.isArray(scope.notes) && scope.notes.length > 0) parts.push(`notes: ${renderList(scope.notes)}`)
   if (Array.isArray(scope.issues) && scope.issues.length > 0) {
     parts.push(
-      `failed checks: ${renderList(scope.issues.map((issue) => issue.kind || issue.reason || 'unspecified stage'))}`,
+      `failed checks: ${renderList(scope.issues.map((issue) => issue.kind || (typeof issue.reason === 'string' ? issue.reason : '') || 'unspecified stage'))}`,
     )
   }
   if (scope.exemptCount !== undefined) parts.push(`rebuildable-exempt entries observed: ${scope.exemptCount}`)
