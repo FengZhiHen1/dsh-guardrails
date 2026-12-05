@@ -82,7 +82,9 @@ function readGlobalFlagTable(raw: unknown, path: string): GlobalFlagTable {
   return {
     ...(table.valueFlags !== undefined ? { valueFlags: readStringArray(table.valueFlags, `${path}.valueFlags`) } : {}),
     ...(table.boolFlags !== undefined ? { boolFlags: readStringArray(table.boolFlags, `${path}.boolFlags`) } : {}),
-    ...(table.skipAssigned !== undefined ? { skipAssigned: readOptionalBoolean(table.skipAssigned, `${path}.skipAssigned`) } : {}),
+    ...(table.skipAssigned !== undefined
+      ? { skipAssigned: readOptionalBoolean(table.skipAssigned, `${path}.skipAssigned`) }
+      : {}),
   }
 }
 
@@ -90,7 +92,16 @@ function readMatchSpec(raw: unknown, path: string): DeclarativeMatchSpec {
   const spec = readObject(raw, path)
   assertKeys(
     spec,
-    ['subcommands', 'caseInsensitiveFlags', 'caseInsensitiveTokens', 'globalFlags', 'operandFlags', 'previewFlags', 'requireAnyFlags', 'literalOnly'],
+    [
+      'subcommands',
+      'caseInsensitiveFlags',
+      'caseInsensitiveTokens',
+      'globalFlags',
+      'operandFlags',
+      'previewFlags',
+      'requireAnyFlags',
+      'literalOnly',
+    ],
     path,
   )
   const subcommands = spec.subcommands === undefined ? [] : readStringArray(spec.subcommands, `${path}.subcommands`)
@@ -102,13 +113,21 @@ function readMatchSpec(raw: unknown, path: string): DeclarativeMatchSpec {
     ...(spec.caseInsensitiveTokens !== undefined
       ? { caseInsensitiveTokens: readOptionalBoolean(spec.caseInsensitiveTokens, `${path}.caseInsensitiveTokens`) }
       : {}),
-    ...(spec.globalFlags !== undefined ? { globalFlags: readGlobalFlagTable(spec.globalFlags, `${path}.globalFlags`) } : {}),
-    ...(spec.operandFlags !== undefined ? { operandFlags: readFlagTable(spec.operandFlags, `${path}.operandFlags`) } : {}),
-    ...(spec.previewFlags !== undefined ? { previewFlags: readStringArray(spec.previewFlags, `${path}.previewFlags`) } : {}),
+    ...(spec.globalFlags !== undefined
+      ? { globalFlags: readGlobalFlagTable(spec.globalFlags, `${path}.globalFlags`) }
+      : {}),
+    ...(spec.operandFlags !== undefined
+      ? { operandFlags: readFlagTable(spec.operandFlags, `${path}.operandFlags`) }
+      : {}),
+    ...(spec.previewFlags !== undefined
+      ? { previewFlags: readStringArray(spec.previewFlags, `${path}.previewFlags`) }
+      : {}),
     ...(spec.requireAnyFlags !== undefined
       ? { requireAnyFlags: readStringArray(spec.requireAnyFlags, `${path}.requireAnyFlags`) }
       : {}),
-    ...(spec.literalOnly !== undefined ? { literalOnly: readOptionalBoolean(spec.literalOnly, `${path}.literalOnly`) } : {}),
+    ...(spec.literalOnly !== undefined
+      ? { literalOnly: readOptionalBoolean(spec.literalOnly, `${path}.literalOnly`) }
+      : {}),
   }
 }
 
@@ -211,12 +230,15 @@ export function loadDeclarativePack(raw: unknown, path = 'pack'): Pack {
   if (!isStableId(pack.id)) fail(`${path}.id`, `"${String(pack.id)}" is not a stable id`)
   if (!Array.isArray(pack.rules)) fail(`${path}.rules`, 'expected an array')
   const rules = pack.rules.map((rule, index) => loadCommandRule(rule, `${path}.rules[${index}]`))
-  const policies = pack.policies === undefined
-    ? []
-    : ((): PolicyRule[] => {
-        if (!Array.isArray(pack.policies)) fail(`${path}.policies`, 'expected an array')
-        return (pack.policies as unknown[]).map((policy, index) => loadPolicyRule(policy, `${path}.policies[${index}]`))
-      })()
+  const policies =
+    pack.policies === undefined
+      ? []
+      : ((): PolicyRule[] => {
+          if (!Array.isArray(pack.policies)) fail(`${path}.policies`, 'expected an array')
+          return (pack.policies as unknown[]).map((policy, index) =>
+            loadPolicyRule(policy, `${path}.policies[${index}]`),
+          )
+        })()
   return {
     id: pack.id,
     name: readString(pack.name, `${path}.name`),
@@ -234,7 +256,11 @@ function normalizeFlag(value: string, caseInsensitive: boolean): string {
   return caseInsensitive ? value.toLowerCase() : value
 }
 
-function matchesPreview(args: readonly (string | null)[], flags: readonly string[], caseInsensitive: boolean): string | null {
+function matchesPreview(
+  args: readonly (string | null)[],
+  flags: readonly string[],
+  caseInsensitive: boolean,
+): string | null {
   for (const value of args) {
     if (typeof value !== 'string') continue
     const key = normalizeFlag(value, caseInsensitive)
@@ -369,7 +395,9 @@ export function matchDeclarative(rule: CommandRule, input: MatchInput): MatchOut
     const present = args.some(
       (value) =>
         typeof value === 'string' &&
-        required.some((flag) => normalizeFlag(value, caseInsensitiveFlags) === normalizeFlag(flag, caseInsensitiveFlags)),
+        required.some(
+          (flag) => normalizeFlag(value, caseInsensitiveFlags) === normalizeFlag(flag, caseInsensitiveFlags),
+        ),
     )
     if (!present) return { status: 'no-match' }
   }

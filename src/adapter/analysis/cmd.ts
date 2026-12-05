@@ -83,12 +83,19 @@ function tokenize(segment: string): string[] | null {
 }
 
 /** Analyze one inline cmd.exe text unit (provider-style entry for the pipeline). */
-export function analyzeCmdInline(unit: { source: { text: unknown }; origin?: unknown; condition?: string }, env: CmdEnv): void {
+export function analyzeCmdInline(
+  unit: { source: { text: unknown }; origin?: unknown; condition?: string },
+  env: CmdEnv,
+): void {
   resolveCmdText(unit.source.text, { origin: unit.origin, condition: unit.condition }, env)
 }
 
 /** Split and tokenize cmd text, re-emitting each segment as a command fact. */
-export function resolveCmdText(text: unknown, { origin, condition }: { origin?: unknown; condition?: string }, env: CmdEnv): void {
+export function resolveCmdText(
+  text: unknown,
+  { origin, condition }: { origin?: unknown; condition?: string },
+  env: CmdEnv,
+): void {
   const segments = typeof text === 'string' ? splitSegments(text) : null
   if (segments === null) {
     env.gap('cmd-inline', origin)
@@ -109,7 +116,10 @@ export function resolveCmdText(text: unknown, { origin, condition }: { origin?: 
     }
     const [name, ...rest] = tokens
     env.command(name, rest, {
-      origin: origin && typeof origin === 'object' ? { ...(origin as Record<string, unknown>), commandIndex: index - 1, commandName: name } : origin,
+      origin:
+        origin && typeof origin === 'object'
+          ? { ...(origin as Record<string, unknown>), commandIndex: index - 1, commandName: name }
+          : origin,
       condition: condition ?? 'certain',
       cmdDialect: true,
       // cmd.exe does not expand wildcards itself: the invoked program does, so a

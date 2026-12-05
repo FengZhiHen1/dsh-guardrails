@@ -41,7 +41,8 @@ function validateAnalyzer(raw: unknown, path: string): SemanticAnalyzer {
   const analyzer = raw
   if (analyzer.category !== 'semantic-analyzer') invalid(`${path}.category`, 'expected "semantic-analyzer"')
   if (!isStableId(analyzer.id)) invalid(`${path}.id`, `"${String(analyzer.id)}" is not a stable id`)
-  if (typeof analyzer.program !== 'string' || analyzer.program.length === 0) invalid(`${path}.program`, 'expected a non-empty string')
+  if (typeof analyzer.program !== 'string' || analyzer.program.length === 0)
+    invalid(`${path}.program`, 'expected a non-empty string')
   if (typeof analyzer.description !== 'string' || analyzer.description.length === 0) {
     invalid(`${path}.description`, 'expected a non-empty string')
   }
@@ -72,18 +73,24 @@ function validatePack(input: unknown, path: string): ValidatedPack {
   }
   if (!Array.isArray(pack.rules)) invalid(`${path}.rules`, 'expected an array')
   const rules = pack.rules.map((rule, index) => loadCommandRule(rule, `${path}.rules[${index}]`))
-  const analyzers = pack.analyzers === undefined
-    ? []
-    : ((): SemanticAnalyzer[] => {
-        if (!Array.isArray(pack.analyzers)) invalid(`${path}.analyzers`, 'expected an array')
-        return (pack.analyzers as unknown[]).map((analyzer, index) => validateAnalyzer(analyzer, `${path}.analyzers[${index}]`))
-      })()
-  const policies = pack.policies === undefined
-    ? []
-    : ((): PolicyRule[] => {
-        if (!Array.isArray(pack.policies)) invalid(`${path}.policies`, 'expected an array')
-        return (pack.policies as unknown[]).map((policy, index) => loadPolicyRule(policy, `${path}.policies[${index}]`))
-      })()
+  const analyzers =
+    pack.analyzers === undefined
+      ? []
+      : ((): SemanticAnalyzer[] => {
+          if (!Array.isArray(pack.analyzers)) invalid(`${path}.analyzers`, 'expected an array')
+          return (pack.analyzers as unknown[]).map((analyzer, index) =>
+            validateAnalyzer(analyzer, `${path}.analyzers[${index}]`),
+          )
+        })()
+  const policies =
+    pack.policies === undefined
+      ? []
+      : ((): PolicyRule[] => {
+          if (!Array.isArray(pack.policies)) invalid(`${path}.policies`, 'expected an array')
+          return (pack.policies as unknown[]).map((policy, index) =>
+            loadPolicyRule(policy, `${path}.policies[${index}]`),
+          )
+        })()
 
   const entries: RuleEntry[] = [...rules, ...analyzers, ...policies]
 

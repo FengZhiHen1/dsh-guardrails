@@ -134,14 +134,17 @@ export function resolveDefinition(ctx: DshCtx, execution: Execution): ToolDefini
 /** Whether a PTC runtime is actually mounted for this context (run_code's carrier). */
 function ptcRuntimeActive(ctx: DshCtx): boolean {
   const runtime = ctx.get('ptcRuntime') as { language?: unknown } | null | undefined
-  return Boolean(runtime && typeof runtime === 'object'
-    && typeof runtime.language === 'string' && runtime.language.length > 0)
+  return Boolean(
+    runtime && typeof runtime === 'object' && typeof runtime.language === 'string' && runtime.language.length > 0,
+  )
 }
 
 /** The declared parameter map of a ToolSchema/ToolDefinition, when inspectable. */
 function declaredParams(source: unknown): Record<string, unknown> | undefined {
   const params = (source as { parameters?: unknown } | null | undefined)?.parameters
-  return params && typeof params === 'object' && !Array.isArray(params) ? params as Record<string, unknown> : undefined
+  return params && typeof params === 'object' && !Array.isArray(params)
+    ? (params as Record<string, unknown>)
+    : undefined
 }
 
 /**
@@ -244,10 +247,15 @@ export function workspaceRootOf(ctx: DshCtx, execution: Execution): string | und
  * the official session-workspace default; with neither, the base is unknown
  * and no directory is invented.
  */
-export function effectiveCwd(ctx: DshCtx, execution: Execution, args: Record<string, unknown> | undefined): string | undefined {
-  const workdir = SHELL_TOOLS.has(execution.name as string) &&
-    args && typeof args.workdir === 'string' && args.workdir.length > 0
-    ? args.workdir : undefined
+export function effectiveCwd(
+  ctx: DshCtx,
+  execution: Execution,
+  args: Record<string, unknown> | undefined,
+): string | undefined {
+  const workdir =
+    SHELL_TOOLS.has(execution.name as string) && args && typeof args.workdir === 'string' && args.workdir.length > 0
+      ? args.workdir
+      : undefined
   const base = sessionCwd(ctx, execution) ?? workspaceRootOf(ctx, execution)
   if (workdir) {
     if (base === undefined || base.length === 0) {
@@ -277,21 +285,35 @@ function resolveRelative(base: string, value: string): string {
  * it names the terminal backend, not a shell dialect, so callers treat it as
  * optional context and fall back to nothing (no assumptions) when absent.
  */
-export function terminalSnapshotOf(ctx: DshCtx, execution: Execution, args: Record<string, unknown> | undefined): { sessionId?: unknown; type?: unknown } | undefined {
+export function terminalSnapshotOf(
+  ctx: DshCtx,
+  execution: Execution,
+  args: Record<string, unknown> | undefined,
+): { sessionId?: unknown; type?: unknown } | undefined {
   const terminals = ctx.get('terminals') as { list?: (agent: unknown) => unknown } | null | undefined
   if (!terminals || typeof terminals.list !== 'function') return undefined
   if (!execution?.agent || !args || typeof args.sessionId !== 'string') return undefined
   try {
     const snapshots = terminals.list(execution.agent)
     if (!Array.isArray(snapshots)) return undefined
-    return (snapshots as { sessionId?: unknown; type?: unknown }[]).find((snapshot) => snapshot?.sessionId === args.sessionId)
+    return (snapshots as { sessionId?: unknown; type?: unknown }[]).find(
+      (snapshot) => snapshot?.sessionId === args.sessionId,
+    )
   } catch {
     return undefined
   }
 }
 
 /** Build one inline-source analysis unit for the shell/program analyzer. */
-function inlineUnit({ text, domain, cwd, platform, language, execution, terminal }: {
+function inlineUnit({
+  text,
+  domain,
+  cwd,
+  platform,
+  language,
+  execution,
+  terminal,
+}: {
   text: string
   domain: string
   cwd?: string
@@ -304,20 +326,26 @@ function inlineUnit({ text, domain, cwd, platform, language, execution, terminal
     source: { kind: 'inline', text },
     context: {
       domain,
-      ...cwd !== undefined ? { cwd } : {},
-      ...platform !== undefined ? { platform } : {},
+      ...(cwd !== undefined ? { cwd } : {}),
+      ...(platform !== undefined ? { platform } : {}),
     },
     origin: {
       entry: execution.name,
       callId: execution.callId,
-      ...terminal !== undefined ? { terminal } : {},
+      ...(terminal !== undefined ? { terminal } : {}),
     },
-    ...language !== undefined ? { language } : {},
+    ...(language !== undefined ? { language } : {}),
   }
 }
 
 /** One structured target operation; the raw path stays unresolved until evidence. */
-function targetOperation({ action, execution, cwd, fsTarget, recursive = false }: {
+function targetOperation({
+  action,
+  execution,
+  cwd,
+  fsTarget,
+  recursive = false,
+}: {
   action: string
   execution: Execution
   cwd: string | undefined
@@ -326,7 +354,7 @@ function targetOperation({ action, execution, cwd, fsTarget, recursive = false }
 }): Record<string, unknown> {
   return {
     action,
-    context: { domain: 'fs', ...cwd !== undefined ? { cwd } : {} },
+    context: { domain: 'fs', ...(cwd !== undefined ? { cwd } : {}) },
     target: { kind: 'exact', paths: [fsTarget] },
     recursive,
     preview: false,
@@ -355,7 +383,13 @@ export function hasInlineHttpCredential(url: unknown): boolean {
 }
 
 /** Synthesize the analysis shape shared with the analyzer members (structured faces). */
-function structuredAnalysis({ status, operations, candidates = [], gaps = [], inlineCredential }: {
+function structuredAnalysis({
+  status,
+  operations,
+  candidates = [],
+  gaps = [],
+  inlineCredential,
+}: {
   status: string
   operations: Record<string, unknown>[]
   candidates?: Record<string, unknown>[]
@@ -367,7 +401,7 @@ function structuredAnalysis({ status, operations, candidates = [], gaps = [], in
     operations,
     candidates,
     gaps,
-    ...inlineCredential === true ? { inlineCredential: true } : {},
+    ...(inlineCredential === true ? { inlineCredential: true } : {}),
   }
 }
 
@@ -392,12 +426,15 @@ async function planApplyPatch(ctx: DshCtx, execution: Execution, patch: string, 
   const cwd = sessionCwd(ctx, execution)
   const parsePatch = typeof deps.parsePatch === 'function' ? deps.parsePatch : undefined
   if (parsePatch === undefined) {
-    return { kind: 'structured', analysis: structuredAnalysis({
-      status: 'fault',
-      operations: [],
-      candidates: [{ kind: 'unknown', reason: 'patch-parser-unavailable' }],
-      gaps: [{ code: 'GUARD_PATCH_PARSE_FAILED' }],
-    }) }
+    return {
+      kind: 'structured',
+      analysis: structuredAnalysis({
+        status: 'fault',
+        operations: [],
+        candidates: [{ kind: 'unknown', reason: 'patch-parser-unavailable' }],
+        gaps: [{ code: 'GUARD_PATCH_PARSE_FAILED' }],
+      }),
+    }
   }
   let parsed: unknown
   try {
@@ -406,20 +443,29 @@ async function planApplyPatch(ctx: DshCtx, execution: Execution, patch: string, 
     parsed = undefined
   }
   if (!Array.isArray(parsed)) {
-    return { kind: 'structured', analysis: structuredAnalysis({
-      status: 'fault',
-      operations: [],
-      candidates: [{ kind: 'unknown', reason: 'patch-unparsed' }],
-      gaps: [{ code: 'GUARD_PATCH_PARSE_FAILED' }],
-    }) }
+    return {
+      kind: 'structured',
+      analysis: structuredAnalysis({
+        status: 'fault',
+        operations: [],
+        candidates: [{ kind: 'unknown', reason: 'patch-unparsed' }],
+        gaps: [{ code: 'GUARD_PATCH_PARSE_FAILED' }],
+      }),
+    }
   }
   const operations: Record<string, unknown>[] = []
   for (const operation of parsed as Record<string, unknown>[]) {
     if (!operation || typeof operation.path !== 'string' || operation.path.length === 0) continue
     if (operation.kind === 'delete') {
-      operations.push(targetOperation({
-        action: 'delete', execution, cwd, fsTarget: operation.path, recursive: false,
-      }))
+      operations.push(
+        targetOperation({
+          action: 'delete',
+          execution,
+          cwd,
+          fsTarget: operation.path,
+          recursive: false,
+        }),
+      )
     } else if (operation.kind === 'update') {
       if (typeof operation.moveTo === 'string' && operation.moveTo.length > 0) {
         operations.push(targetOperation({ action: 'move-source', execution, cwd, fsTarget: operation.path }))
@@ -439,7 +485,12 @@ function contentActionOf(name: string): string {
   return name === 'write' || name === 'edit' ? 'write-content' : 'read-content'
 }
 
-async function planStructuredTool(ctx: DshCtx, execution: Execution, args: Record<string, unknown> | undefined, deps: PlanDeps): Promise<Plan> {
+async function planStructuredTool(
+  ctx: DshCtx,
+  execution: Execution,
+  args: Record<string, unknown> | undefined,
+  deps: PlanDeps,
+): Promise<Plan> {
   const name = execution.name as string
   if (name === 'apply_patch') {
     if (typeof args?.input !== 'string') return { kind: 'skip' }
@@ -455,26 +506,36 @@ async function planStructuredTool(ctx: DshCtx, execution: Execution, args: Recor
   if (cwd === undefined) {
     // No authoritative base directory: record the gap honestly instead of
     // substituting an unproven process cwd. The target itself is still exact.
-    return { kind: 'structured', analysis: structuredAnalysis({
-      status: 'partial',
-      operations: [targetOperation({
-        action: contentActionOf(name),
-        execution,
-        cwd: undefined,
-        fsTarget: target,
-      })],
-      gaps: [{ code: 'GUARD_TARGET_BASE_UNKNOWN' }],
-    }) }
+    return {
+      kind: 'structured',
+      analysis: structuredAnalysis({
+        status: 'partial',
+        operations: [
+          targetOperation({
+            action: contentActionOf(name),
+            execution,
+            cwd: undefined,
+            fsTarget: target,
+          }),
+        ],
+        gaps: [{ code: 'GUARD_TARGET_BASE_UNKNOWN' }],
+      }),
+    }
   }
-  return { kind: 'structured', analysis: structuredAnalysis({
-    status: 'complete',
-    operations: [targetOperation({
-      action: contentActionOf(name),
-      execution,
-      cwd,
-      fsTarget: target,
-    })],
-  }) }
+  return {
+    kind: 'structured',
+    analysis: structuredAnalysis({
+      status: 'complete',
+      operations: [
+        targetOperation({
+          action: contentActionOf(name),
+          execution,
+          cwd,
+          fsTarget: target,
+        }),
+      ],
+    }),
+  }
 }
 
 /**
@@ -485,23 +546,31 @@ async function planStructuredTool(ctx: DshCtx, execution: Execution, args: Recor
  */
 function planGlob(ctx: DshCtx, execution: Execution, args: Record<string, unknown> | undefined): Plan {
   const cwd = sessionCwd(ctx, execution)
-  const base = typeof args?.path === 'string' && args.path.length > 0
-    ? args.path
-    : (typeof cwd === 'string' && cwd.length > 0 ? cwd : undefined)
+  const base =
+    typeof args?.path === 'string' && args.path.length > 0
+      ? args.path
+      : typeof cwd === 'string' && cwd.length > 0
+        ? cwd
+        : undefined
   if (base === undefined) return { kind: 'skip' }
   const pattern = typeof args?.pattern === 'string' && args.pattern.length > 0 ? args.pattern : undefined
-  return { kind: 'structured', analysis: structuredAnalysis({
-    status: 'complete',
-    operations: [{
-      action: 'metadata',
-      context: { domain: 'fs', ...cwd !== undefined ? { cwd } : {} },
-      target: { kind: 'pattern', base, ...(pattern !== undefined ? { pattern } : {}) },
-      recursive: false,
-      preview: false,
-      condition: 'certain',
-      origin: { entry: execution.name, callId: execution.callId },
-    }],
-  }) }
+  return {
+    kind: 'structured',
+    analysis: structuredAnalysis({
+      status: 'complete',
+      operations: [
+        {
+          action: 'metadata',
+          context: { domain: 'fs', ...(cwd !== undefined ? { cwd } : {}) },
+          target: { kind: 'pattern', base, ...(pattern !== undefined ? { pattern } : {}) },
+          recursive: false,
+          preview: false,
+          condition: 'certain',
+          origin: { entry: execution.name, callId: execution.callId },
+        },
+      ],
+    }),
+  }
 }
 
 /**
@@ -531,14 +600,17 @@ export async function planExecution(ctx: DshCtx, execution: Execution, deps: Pla
         reason: 'GUARD_WORKDIR_UNRESOLVED: the relative workdir has no resolvable base directory; invocation refused.',
       }
     }
-    return { kind: 'command', unit: inlineUnit({
-      text: args.command,
-      domain: 'host',
-      cwd,
-      platform: process.platform,
-      language: SHELL_TOOLS.get(name),
-      execution,
-    }) }
+    return {
+      kind: 'command',
+      unit: inlineUnit({
+        text: args.command,
+        domain: 'host',
+        cwd,
+        platform: process.platform,
+        language: SHELL_TOOLS.get(name),
+        execution,
+      }),
+    }
   }
   if (name === 'terminal_send') {
     if (typeof args?.text !== 'string') return invalidUnitFault('GUARD_INVALID_SHELL_INPUT')
@@ -546,36 +618,45 @@ export async function planExecution(ctx: DshCtx, execution: Execution, deps: Pla
     // carries no cwd/platform assumption; only the authoritative backend type
     // when the terminals service knows this session.
     const snapshot = terminalSnapshotOf(ctx, execution, args)
-    return { kind: 'command', unit: inlineUnit({
-      text: args.text,
-      domain: 'host',
-      execution,
-      terminal: snapshot ? { type: snapshot.type } : undefined,
-    }) }
+    return {
+      kind: 'command',
+      unit: inlineUnit({
+        text: args.text,
+        domain: 'host',
+        execution,
+        terminal: snapshot ? { type: snapshot.type } : undefined,
+      }),
+    }
   }
   if (name === RUN_CODE) {
     if (typeof args?.code !== 'string') return invalidUnitFault('GUARD_INVALID_SHELL_INPUT')
     // Official contract: each program starts in the Session's current directory.
     const ptc = ctx.get('ptcRuntime') as { language?: unknown } | null | undefined
-    return { kind: 'command', unit: inlineUnit({
-      text: args.code,
-      domain: 'host',
-      cwd: sessionCwd(ctx, execution),
-      platform: process.platform,
-      language: typeof ptc?.language === 'string' ? ptc.language : undefined,
-      execution,
-    }) }
+    return {
+      kind: 'command',
+      unit: inlineUnit({
+        text: args.code,
+        domain: 'host',
+        cwd: sessionCwd(ctx, execution),
+        platform: process.platform,
+        language: typeof ptc?.language === 'string' ? ptc.language : undefined,
+        execution,
+      }),
+    }
   }
 
   // Standalone HTTP face: credential-inline determination inside the one real
   // official parameter; no deletion analysis (DSR-022 leaves network tools to pass).
   if (name === 'web_fetch') {
     if (typeof args?.url !== 'string') return { kind: 'skip' }
-    return { kind: 'structured', analysis: structuredAnalysis({
-      status: 'complete',
-      operations: [],
-      inlineCredential: hasInlineHttpCredential(args.url),
-    }) }
+    return {
+      kind: 'structured',
+      analysis: structuredAnalysis({
+        status: 'complete',
+        operations: [],
+        inlineCredential: hasInlineHttpCredential(args.url),
+      }),
+    }
   }
 
   // Official search tools (架构「前门分类」+ DSR-015).

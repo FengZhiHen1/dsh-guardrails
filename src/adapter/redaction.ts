@@ -9,9 +9,11 @@ const MAX_DEPTH = 32
 const MAX_ARRAY_ITEMS = 65536
 const MAX_OBJECT_KEYS = 65536
 const MAX_STRING_LENGTH = 8 * 1024 * 1024
-const WITHHELD = '[Guardrails] This result was withheld: it contained a recognizable credential that could not be masked without breaking the tool output schema.'
+const WITHHELD =
+  '[Guardrails] This result was withheld: it contained a recognizable credential that could not be masked without breaking the tool output schema.'
 const WITHHELD_ERROR = '[Guardrails] This error result was withheld: it contained a recognizable credential.'
-const WITHHELD_CONTEXT = '[Guardrails] This result was withheld: its attached context could not be proven free of credentials.'
+const WITHHELD_CONTEXT =
+  '[Guardrails] This result was withheld: its attached context could not be proven free of credentials.'
 const LOG_WITHHELD_TEXT = '[Guardrails] log content withheld'
 const LOG_BLOCK_TYPES = new Set(['text', 'reasoning', 'image', 'file', 'tool-call', 'tool-addition', 'tool-removal'])
 const REDACTED_INFO = { name: 'Guardrails', code: 'REDACTED' }
@@ -40,7 +42,10 @@ interface ExecLike {
 /** Result tri-state for the value scan. */
 type ScanState = 'hit' | 'clean' | 'unknown'
 /** One log-node redaction result: the mapped value and whether anything changed. */
-interface LogNodeResult { value: unknown; changed: boolean }
+interface LogNodeResult {
+  value: unknown
+  changed: boolean
+}
 
 /** Cordis plugin context subset used by the redaction hooks (structural boundary). */
 interface RedactionCtx {
@@ -53,7 +58,9 @@ function plainStringSchema(schema: unknown): boolean {
   const typed = schema as { type?: unknown } | null | undefined
   if (typed?.type !== 'string') return false
   // Only annotations may accompany type: no enum, const, composition, or constraints.
-  return Object.keys(schema as object).every(key => ['type', 'description', 'title', 'default', 'examples'].includes(key))
+  return Object.keys(schema as object).every((key) =>
+    ['type', 'description', 'title', 'default', 'examples'].includes(key),
+  )
 }
 
 /** Check one in-place string replacement, calling each projector exactly once. */
@@ -62,7 +69,15 @@ function safeStringReplacement(tool: ToolLike | undefined, exec: ExecLike, value
   if (tool.projectContent || tool.finalizeContent) return false
   try {
     const rendered = tool.output!.render!(exec.arguments, value)
-    if (!Array.isArray(rendered) || rendered.some(block => (block as { type?: unknown } | null | undefined)?.type !== 'text' || typeof (block as { text?: unknown }).text !== 'string')) return false
+    if (
+      !Array.isArray(rendered) ||
+      rendered.some(
+        (block) =>
+          (block as { type?: unknown } | null | undefined)?.type !== 'text' ||
+          typeof (block as { text?: unknown }).text !== 'string',
+      )
+    )
+      return false
     if (unsafe(rendered)) return false
     if (typeof tool.output!.presentationMeta === 'function') {
       if (scan(tool.output!.presentationMeta(exec.arguments, value)) !== 'clean') return false
@@ -252,7 +267,12 @@ function redactLogContent(content: unknown): unknown[] {
 /** Mask a value in place only under a schema the mask still satisfies; else withhold it.
  * The tool resolver is lazy: unchanged values never touch the registry.
  */
-function resolveValue(decision: Projection, value: unknown, exec: ExecLike, executable: () => ToolLike | undefined): Projection {
+function resolveValue(
+  decision: Projection,
+  value: unknown,
+  exec: ExecLike,
+  executable: () => ToolLike | undefined,
+): Projection {
   if (typeof value === 'string') {
     const replacement = redactText(value)
     if (!replacement.changed) return decision
@@ -266,83 +286,95 @@ function resolveValue(decision: Projection, value: unknown, exec: ExecLike, exec
 /** Install effect-owned post-result and PTC log masking; return the exact disposer. */
 export function installRedaction(ctx: RedactionCtx): unknown {
   return ctx.effect(() => {
-    const post = ctx.on('tools/post-execute', async (exec: ExecLike, result: Projection, next: () => Promise<Projection>): Promise<Projection> => {
-      const decision = await next()
-      const executable = (): ToolLike | undefined => ctx.tools.executable(exec.name, exec.agent, exec.toolSet) as ToolLike | undefined
+    const post = ctx.on(
+      'tools/post-execute',
+      async (exec: ExecLike, result: Projection, next: () => Promise<Projection>): Promise<Projection> => {
+        const decision = await next()
+        const executable = (): ToolLike | undefined =>
+          ctx.tools.executable(exec.name, exec.agent, exec.toolSet) as ToolLike | undefined
 
-      // Another hook's block decision becomes the error result: only its own
-      // feedback, info, and contexts can leak.
-      if (decision.kind === 'block') {
-        let resolved = decision
-        const feedback = maskContent(decision.feedback)
-        if (feedback === undefined) resolved = { ...resolved, feedback: [{ type: 'text', text: WITHHELD }] }
-        else if (feedback !== decision.feedback) resolved = { ...resolved, feedback }
-        if (resolved.info !== undefined && unsafe(resolved.info)) resolved = { ...resolved, info: REDACTED_INFO }
-        return safeContexts(resolved)
-      }
-
-      // Tool-supplied contexts are merged into the final result and cannot be
-      // replaced through a post-execute decision, so anything unprovable withholds.
-      if (!resultContextsSafe(result)) return withheldDecision(WITHHELD_CONTEXT)
-
-      // A failed result keeps its error text durably (PTC and UI), so unsafe error
-      // text or info withholds the whole result instead of rewriting the error.
-      if (result.isError) {
-        const error = result.error as { message?: unknown; info?: unknown } | null | undefined
-        if (unsafe(error?.message) || unsafe(error?.info) || unsafe(result.meta)) {
-          return withheldDecision(WITHHELD_ERROR)
+        // Another hook's block decision becomes the error result: only its own
+        // feedback, info, and contexts can leak.
+        if (decision.kind === 'block') {
+          let resolved = decision
+          const feedback = maskContent(decision.feedback)
+          if (feedback === undefined) resolved = { ...resolved, feedback: [{ type: 'text', text: WITHHELD }] }
+          else if (feedback !== decision.feedback) resolved = { ...resolved, feedback }
+          if (resolved.info !== undefined && unsafe(resolved.info)) resolved = { ...resolved, info: REDACTED_INFO }
+          return safeContexts(resolved)
         }
-        // Defense in depth: a failed result must never carry a credential-bearing
-        // value. The current runtime rejects such a replacement, but an upstream
-        // hook or a future runtime must not be able to leak it.
-        if (Object.hasOwn(result, 'value') && unsafe(result.value)) return withheldDecision(WITHHELD_ERROR)
-        if (Object.hasOwn(decision, 'value') && unsafe(decision.value)) return withheldDecision(WITHHELD_ERROR)
+
+        // Tool-supplied contexts are merged into the final result and cannot be
+        // replaced through a post-execute decision, so anything unprovable withholds.
+        if (!resultContextsSafe(result)) return withheldDecision(WITHHELD_CONTEXT)
+
+        // A failed result keeps its error text durably (PTC and UI), so unsafe error
+        // text or info withholds the whole result instead of rewriting the error.
+        if (result.isError) {
+          const error = result.error as { message?: unknown; info?: unknown } | null | undefined
+          if (unsafe(error?.message) || unsafe(error?.info) || unsafe(result.meta)) {
+            return withheldDecision(WITHHELD_ERROR)
+          }
+          // Defense in depth: a failed result must never carry a credential-bearing
+          // value. The current runtime rejects such a replacement, but an upstream
+          // hook or a future runtime must not be able to leak it.
+          if (Object.hasOwn(result, 'value') && unsafe(result.value)) return withheldDecision(WITHHELD_ERROR)
+          if (Object.hasOwn(decision, 'value') && unsafe(decision.value)) return withheldDecision(WITHHELD_ERROR)
+          if (Object.hasOwn(decision, 'value')) {
+            // A clean replacement is left to the runtime, which currently rejects it.
+            return decision
+          }
+          const source = Object.hasOwn(decision, 'content') ? decision.content : result.content
+          const masked = maskContent(source)
+          if (masked === undefined) return withheldDecision(WITHHELD_ERROR)
+          return safeContexts(masked === source ? decision : { ...decision, content: masked })
+        }
+
         if (Object.hasOwn(decision, 'value')) {
-          // A clean replacement is left to the runtime, which currently rejects it.
-          return decision
+          const resolved = resolveValue(decision, decision.value, exec, executable)
+          if (resolved !== decision) return resolved
+          // The runtime re-derives the projection from this value, so its candidate
+          // meta must also be provably clean before the value is accepted as-is.
+          if (!candidateMetaSafe(executable(), exec, decision.value)) return withheldDecision(WITHHELD)
+          return safeContexts(decision)
         }
-        const source = Object.hasOwn(decision, 'content') ? decision.content : result.content
-        const masked = maskContent(source)
-        if (masked === undefined) return withheldDecision(WITHHELD_ERROR)
-        return safeContexts(masked === source ? decision : { ...decision, content: masked })
-      }
 
-      if (Object.hasOwn(decision, 'value')) {
-        const resolved = resolveValue(decision, decision.value, exec, executable)
+        // A content-only replacement still exposes result.value to PTC programs.
+        if (Object.hasOwn(decision, 'content')) {
+          if (unsafe(decision.value) || unsafe(result.value) || unsafe(result.meta)) {
+            return withheldDecision(WITHHELD)
+          }
+          const masked = maskContent(decision.content)
+          if (masked === undefined) return withheldDecision(WITHHELD)
+          return safeContexts(masked === decision.content ? decision : { ...decision, content: masked })
+        }
+
+        const resolved = resolveValue(decision, result.value, exec, executable)
         if (resolved !== decision) return resolved
-        // The runtime re-derives the projection from this value, so its candidate
-        // meta must also be provably clean before the value is accepted as-is.
-        if (!candidateMetaSafe(executable(), exec, decision.value)) return withheldDecision(WITHHELD)
-        return safeContexts(decision)
-      }
-
-      // A content-only replacement still exposes result.value to PTC programs.
-      if (Object.hasOwn(decision, 'content')) {
-        if (unsafe(decision.value) || unsafe(result.value) || unsafe(result.meta)) {
-          return withheldDecision(WITHHELD)
-        }
-        const masked = maskContent(decision.content)
+        if (unsafe(result.meta)) return withheldDecision(WITHHELD)
+        const masked = maskContent(result.content)
         if (masked === undefined) return withheldDecision(WITHHELD)
-        return safeContexts(masked === decision.content ? decision : { ...decision, content: masked })
-      }
-
-      const resolved = resolveValue(decision, result.value, exec, executable)
-      if (resolved !== decision) return resolved
-      if (unsafe(result.meta)) return withheldDecision(WITHHELD)
-      const masked = maskContent(result.content)
-      if (masked === undefined) return withheldDecision(WITHHELD)
-      return safeContexts(masked === result.content ? decision : { ...decision, content: masked })
-    }, { prepend: true })
-    const log = ctx.on('tools/ptc-dispatch-log', async (_dispatch: unknown, next: () => Promise<unknown>): Promise<unknown> => {
-      let content: unknown
-      try {
-        content = await next()
-      } catch {
-        // The runtime otherwise falls back to logging the original content.
-        return [logWithheldBlock()]
-      }
-      return redactLogContent(content)
-    }, { prepend: true })
-    return () => { log(); post() }
+        return safeContexts(masked === result.content ? decision : { ...decision, content: masked })
+      },
+      { prepend: true },
+    )
+    const log = ctx.on(
+      'tools/ptc-dispatch-log',
+      async (_dispatch: unknown, next: () => Promise<unknown>): Promise<unknown> => {
+        let content: unknown
+        try {
+          content = await next()
+        } catch {
+          // The runtime otherwise falls back to logging the original content.
+          return [logWithheldBlock()]
+        }
+        return redactLogContent(content)
+      },
+      { prepend: true },
+    )
+    return () => {
+      log()
+      post()
+    }
   })
 }

@@ -25,7 +25,12 @@ const GIT_MAX_BUFFER = 1 << 20 // 1 MiB of porcelain/clean output
 type GitRun = (argv: string[], options: { timeout: number }) => Promise<{ stdout?: unknown }>
 
 /** One probe outcome: ok with stdout, or failure with optional numeric code / deadline flag. */
-interface ProbeResult { ok: boolean; stdout?: string; code?: number | null; deadline?: boolean }
+interface ProbeResult {
+  ok: boolean
+  stdout?: string
+  code?: number | null
+  deadline?: boolean
+}
 
 /** Parsed proof result for a bounded dry-run git probe. */
 interface ProofResult {
@@ -62,7 +67,10 @@ function callTimeout(deadlineAt?: number): number {
  * Run one git probe. `run` (tests) receives the argv and supplies stdout; the default
  * runner spawns `git` with a sanitized environment, bounded timeout and bounded buffer.
  */
-async function probe(argv: string[], { deadlineAt, signal, run }: { deadlineAt?: number; signal?: AbortSignal; run?: GitRun }): Promise<ProbeResult> {
+async function probe(
+  argv: string[],
+  { deadlineAt, signal, run }: { deadlineAt?: number; signal?: AbortSignal; run?: GitRun },
+): Promise<ProbeResult> {
   const timeout = callTimeout(deadlineAt)
   if (timeout === 0) return { ok: false, deadline: true }
   try {
@@ -71,7 +79,12 @@ async function probe(argv: string[], { deadlineAt, signal, run }: { deadlineAt?:
       stdout = (await run(argv, { timeout })).stdout
     } else {
       ;({ stdout } = await runFile('git', argv, {
-        shell: false, windowsHide: true, timeout, maxBuffer: GIT_MAX_BUFFER, signal, env: gitEnvironment(),
+        shell: false,
+        windowsHide: true,
+        timeout,
+        maxBuffer: GIT_MAX_BUFFER,
+        signal,
+        env: gitEnvironment(),
       }))
     }
     return { ok: true, stdout: typeof stdout === 'string' ? stdout : String(stdout ?? '') }
@@ -104,7 +117,19 @@ export function parseCleanProof(stdout: unknown): ProofResult {
 }
 
 /** Probe what a real `git clean -d [-x]` in `cwd` would remove (always a dry run). */
-export async function proveClean({ cwd, ignored = false, deadlineAt, signal, run }: { cwd?: string; ignored?: boolean; deadlineAt?: number; signal?: AbortSignal; run?: GitRun } = {}): Promise<ProofResult> {
+export async function proveClean({
+  cwd,
+  ignored = false,
+  deadlineAt,
+  signal,
+  run,
+}: {
+  cwd?: string
+  ignored?: boolean
+  deadlineAt?: number
+  signal?: AbortSignal
+  run?: GitRun
+} = {}): Promise<ProofResult> {
   const argv = ['-C', cwd as string, 'clean', '-n', '-d']
   if (ignored === true) argv.push('-x')
   const result = await probe(argv, { deadlineAt, signal, run })
@@ -139,9 +164,25 @@ export function parseRestoreProof(stdout: unknown): ProofResult {
  * branch, so only an explicit `--` makes them provable. The caller owns the ambiguity
  * decision: the provided `paths` are already the resolved pathspec set.
  */
-export async function proveRestore({ cwd, paths, deadlineAt, signal, run }: { cwd?: string; paths?: string[]; deadlineAt?: number; signal?: AbortSignal; run?: GitRun } = {}): Promise<ProofResult> {
+export async function proveRestore({
+  cwd,
+  paths,
+  deadlineAt,
+  signal,
+  run,
+}: {
+  cwd?: string
+  paths?: string[]
+  deadlineAt?: number
+  signal?: AbortSignal
+  run?: GitRun
+} = {}): Promise<ProofResult> {
   if (!Array.isArray(paths) || paths.length === 0) return { state: 'known', paths: [] }
-  const result = await probe(['-C', cwd as string, 'status', '--porcelain', '-uno', '--', ...paths], { deadlineAt, signal, run })
+  const result = await probe(['-C', cwd as string, 'status', '--porcelain', '-uno', '--', ...paths], {
+    deadlineAt,
+    signal,
+    run,
+  })
   if (!result.ok) return { state: 'unknown', reason: result.deadline ? 'deadline' : 'git-restore-failed' }
   return parseRestoreProof(result.stdout)
 }
@@ -152,7 +193,12 @@ export async function proveRestore({ cwd, paths, deadlineAt, signal, run }: { cw
  * `run` injection is forwarded so tests stay deterministic. Verdicts are
  * { kind: 'count' | 'deny' | 'unknown', ... } and every failure stays fail-closed.
  */
-export async function proveWorktreeRemove({ cwd, path: targetPath, deadlineAt, run }: { cwd?: string; path?: string; deadlineAt?: number; run?: GitRun } = {}): Promise<WorktreeVerdict> {
+export async function proveWorktreeRemove({
+  cwd,
+  path: targetPath,
+  deadlineAt,
+  run,
+}: { cwd?: string; path?: string; deadlineAt?: number; run?: GitRun } = {}): Promise<WorktreeVerdict> {
   // The decision module bounds every probe with deadlineAt and its own sanitized
   // environment; a past deadline yields `unknown` without spawning git.
   return gitWorktreeRemoveDecision({ cwd, path: targetPath, deadlineAt, run })
@@ -188,12 +234,27 @@ const ABORT_STATE_MARKERS = Object.freeze([
  * `consume` (shared evidence budget) is optional; each marker lstat consumes one unit.
  * The shared deadline bounds the git call AND the marker checks; cancellation rethrows.
  */
-export async function proveAbortState({ cwd, deadlineAt, signal, run, consume }: { cwd?: string; deadlineAt?: number; signal?: AbortSignal; run?: GitRun; consume?: () => boolean } = {}): Promise<ProofResult> {
+export async function proveAbortState({
+  cwd,
+  deadlineAt,
+  signal,
+  run,
+  consume,
+}: {
+  cwd?: string
+  deadlineAt?: number
+  signal?: AbortSignal
+  run?: GitRun
+  consume?: () => boolean
+} = {}): Promise<ProofResult> {
   if (typeof cwd !== 'string' || cwd === '') return { state: 'unknown', reason: 'git-cwd-unresolved' }
   if (signal?.aborted) throw signal.reason ?? new Error('guardrails: evidence cancelled')
   const directory = await probe(['-C', cwd, 'rev-parse', '--absolute-git-dir'], { deadlineAt, signal, run })
   if (!directory.ok) return { state: 'unknown', reason: directory.deadline ? 'deadline' : 'git-dir-unresolved' }
-  const gitDir = String(directory.stdout).split(/\r?\n/).map((line) => line.trim()).find((line) => line !== '')
+  const gitDir = String(directory.stdout)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line !== '')
   // A NUL or replacement character cannot address a real directory reliably: stay unknown
   // instead of probing a mangled path.
   if (!gitDir || gitDir.includes('\u0000') || gitDir.includes('\uFFFD')) {
@@ -202,7 +263,8 @@ export async function proveAbortState({ cwd, deadlineAt, signal, run, consume }:
   const markers = []
   for (const marker of ABORT_STATE_MARKERS) {
     if (signal?.aborted) throw signal.reason ?? new Error('guardrails: evidence cancelled')
-    if (Number.isFinite(deadlineAt) && Date.now() > (deadlineAt as number)) return { state: 'unknown', reason: 'deadline' }
+    if (Number.isFinite(deadlineAt) && Date.now() > (deadlineAt as number))
+      return { state: 'unknown', reason: 'deadline' }
     if (typeof consume === 'function' && !consume()) return { state: 'unknown', reason: 'budget' }
     let info
     try {

@@ -12,10 +12,12 @@ export { readResource } from './resource.js'
 export const name = 'ts-esm-sample'
 export const inject = ['tools'] as const
 
-export const Config = z.object({
-  greeting: z.string().default('hello from TS'),
-  probeToolName: z.string().default('ts_esm_sample_probe'),
-}).default({})
+export const Config = z
+  .object({
+    greeting: z.string().default('hello from TS'),
+    probeToolName: z.string().default('ts_esm_sample_probe'),
+  })
+  .default({})
 
 export interface SampleConfig {
   greeting?: string

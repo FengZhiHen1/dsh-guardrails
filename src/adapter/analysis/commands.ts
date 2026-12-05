@@ -6,17 +6,39 @@ import { matchPilotCommand } from './native/dispatch.js'
 import type { Argv, CommandContext, CommandEnv, CommandOptions, Operand, ResolveUnit } from './command-types.js'
 
 const deleting = new Set(['rm', 'rmdir', 'unlink', 'mv'])
-const deviceUtilities = new Set(['mkfs', 'mkfs.ext2', 'mkfs.ext3', 'mkfs.ext4', 'mkfs.xfs', 'mkfs.btrfs', 'mke2fs', 'wipefs'])
+const deviceUtilities = new Set([
+  'mkfs',
+  'mkfs.ext2',
+  'mkfs.ext3',
+  'mkfs.ext4',
+  'mkfs.xfs',
+  'mkfs.btrfs',
+  'mke2fs',
+  'wipefs',
+])
 const contentReaders = new Set(['cat', 'head', 'tail', 'less', 'more', 'grep', 'rg'])
 const windowsDeviceCommands = new Map([
-  ['clear-disk', 'number'], ['initialize-disk', 'number'], ['format-volume', 'driveletter'],
+  ['clear-disk', 'number'],
+  ['initialize-disk', 'number'],
+  ['format-volume', 'driveletter'],
   ['remove-partition', 'driveletter'],
 ])
 const interpreters = new Map([
-  ['bash', 'bash'], ['sh', 'posix'], ['dash', 'posix'], ['pwsh', 'powershell'], ['powershell', 'powershell'],
-  ['python', 'python'], ['python3', 'python'], ['py', 'python'], ['node', 'javascript'],
-  ['tsx', 'typescript'], ['ruby', 'unknown'], ['perl', 'unknown'], ['php', 'unknown'],
-  ['zsh', 'unknown'], ['fish', 'unknown'],
+  ['bash', 'bash'],
+  ['sh', 'posix'],
+  ['dash', 'posix'],
+  ['pwsh', 'powershell'],
+  ['powershell', 'powershell'],
+  ['python', 'python'],
+  ['python3', 'python'],
+  ['py', 'python'],
+  ['node', 'javascript'],
+  ['tsx', 'typescript'],
+  ['ruby', 'unknown'],
+  ['perl', 'unknown'],
+  ['php', 'unknown'],
+  ['zsh', 'unknown'],
+  ['fish', 'unknown'],
 ])
 
 /** Normalize a leading unquoted tilde operand to the host home directory
@@ -49,16 +71,26 @@ function emitTargets(action: string, operands: Operand[], options: CommandOption
   // D2 (非宿主域): a deletion whose execution domain is not the host never walks
   // host paths. The literal operands become the known scope with the domain label;
   // the evidence layer records the domain boundary as a deliberate unknown.
-  if (typeof context?.domain === 'string' && context.domain !== 'host' && (action === 'delete' || action === 'move-source')) {
+  if (
+    typeof context?.domain === 'string' &&
+    context.domain !== 'host' &&
+    (action === 'delete' || action === 'move-source')
+  ) {
     const literals = normalized.filter(({ value }) => typeof value === 'string').map(({ value }) => value)
     if (literals.length > 0 || normalized.some(({ value }) => value == null)) {
-      env.operation(action, {
-        kind: 'unknown',
-        reason: 'non-host-domain',
-        ...(literals.length > 0 && {
-          knownScope: literals.map((value) => `${context.domain}: ${value}${recursive === true ? ' (recursive)' : ''}`),
-        }),
-      }, options)
+      env.operation(
+        action,
+        {
+          kind: 'unknown',
+          reason: 'non-host-domain',
+          ...(literals.length > 0 && {
+            knownScope: literals.map(
+              (value) => `${context.domain}: ${value}${recursive === true ? ' (recursive)' : ''}`,
+            ),
+          }),
+        },
+        options,
+      )
       return
     }
     // An operand-less destructive call in a non-host domain has nothing to express.
@@ -67,7 +99,9 @@ function emitTargets(action: string, operands: Operand[], options: CommandOption
   }
   const api = context.platform === 'win32' ? path.win32 : path.posix
   const known = normalized.filter(({ value, index }) => typeof value === 'string' && !patterns[index])
-  const usable = known.filter(({ value }) => typeof value === 'string' && (api.isAbsolute(value) || api.isAbsolute(context.cwd ?? '')))
+  const usable = known.filter(
+    ({ value }) => typeof value === 'string' && (api.isAbsolute(value) || api.isAbsolute(context.cwd ?? '')),
+  )
   if (recursive === true && ['delete', 'move-source'].includes(action)) {
     if (options.exactRecursive === true) {
       // Archive tools remove exactly the members they archived and recurse into
@@ -89,8 +123,12 @@ function emitTargets(action: string, operands: Operand[], options: CommandOption
     const split = Math.max(root.length, prefix.lastIndexOf('/') + 1, prefix.lastIndexOf(api.sep) + 1)
     const directory = value.slice(0, split)
     const base = api.isAbsolute(directory) ? directory : context.cwd && api.resolve(context.cwd, directory)
-    if (base) env.operation(action, { kind: 'pattern', base, pattern: value.slice(split),
-      dialect: options.powershell ? 'powershell' : 'posix' }, options)
+    if (base)
+      env.operation(
+        action,
+        { kind: 'pattern', base, pattern: value.slice(split), dialect: options.powershell ? 'powershell' : 'posix' },
+        options,
+      )
     else env.operation(action, { kind: 'unknown', reason: 'relative-pattern' }, options)
   }
   if (normalized.some(({ value }) => value == null) || known.length > usable.length) {
@@ -106,7 +144,10 @@ function posixFileCommand(name: string, args: Argv, options: CommandOptions, env
   let unmodeled = false
   for (let i = 0; i < args.length; i++) {
     const value = args[i]
-    if (!end && value === '--') { end = true; continue }
+    if (!end && value === '--') {
+      end = true
+      continue
+    }
     if (!end && value?.startsWith('-') && value !== '-') {
       if ((name === 'mv' || name === 'cp') && (value === '-t' || value === '--target-directory')) {
         destination = { value: args[++i] ?? null, index: i }
@@ -117,22 +158,52 @@ function posixFileCommand(name: string, args: Argv, options: CommandOptions, env
         continue
       }
       if (name === 'rm' && (/^-[firdvIR]+$/u.test(value) || value === '--recursive')) recursive ||= /[rR]/u.test(value)
-      else if (name === 'rm' && /^(?:--force|--interactive(?:=(?:never|once|always))?|--one-file-system|--no-preserve-root|--preserve-root(?:=all)?|--dir|--verbose)$/u.test(value)) continue
+      else if (
+        name === 'rm' &&
+        /^(?:--force|--interactive(?:=(?:never|once|always))?|--one-file-system|--no-preserve-root|--preserve-root(?:=all)?|--dir|--verbose)$/u.test(
+          value,
+        )
+      )
+        continue
       else if (name === 'rmdir' && (value === '-p' || value === '--parents')) unmodeled = true
-      else if (!['-v', '-f', '-i', '-n', '-T', '-r', '-R', '-a', '-p', '-d', '--verbose', '--force', '--no-clobber', '--no-target-directory'].includes(value)) unmodeled = true
+      else if (
+        ![
+          '-v',
+          '-f',
+          '-i',
+          '-n',
+          '-T',
+          '-r',
+          '-R',
+          '-a',
+          '-p',
+          '-d',
+          '--verbose',
+          '--force',
+          '--no-clobber',
+          '--no-target-directory',
+        ].includes(value)
+      )
+        unmodeled = true
       continue
     }
     operands.push({ value, index: i })
   }
   if (unmodeled) {
     env.gap('command-options', options.origin)
-    if (deleting.has(name) && operands.length) env.candidate('unverified-effect', 'Deletion options could not be interpreted', undefined, options.origin)
+    if (deleting.has(name) && operands.length)
+      env.candidate('unverified-effect', 'Deletion options could not be interpreted', undefined, options.origin)
     return
   }
   if (name === 'mv' || name === 'cp') {
     destination ??= operands.pop()
     if (!destination || !operands.length) return
-    emitTargets(name === 'mv' ? 'move-source' : 'copy-content', operands, { ...options, recursive: name === 'mv' || recursive }, env)
+    emitTargets(
+      name === 'mv' ? 'move-source' : 'copy-content',
+      operands,
+      { ...options, recursive: name === 'mv' || recursive },
+      env,
+    )
     emitTargets('write-content', [destination], options, env)
   } else {
     emitTargets('delete', operands, { ...options, recursive }, env)
@@ -151,7 +222,10 @@ function contentCommand(name: string, args: Argv, options: CommandOptions, env: 
       expects = undefined
       continue
     }
-    if (!end && value === '--') { end = true; continue }
+    if (!end && value === '--') {
+      end = true
+      continue
+    }
     if (!end && typeof value === 'string' && value.startsWith('-') && value !== '-') {
       if (searching && /^(?:-e|--regexp)(?:=.*)?$/u.test(value)) {
         needPattern = false
@@ -159,26 +233,52 @@ function contentCommand(name: string, args: Argv, options: CommandOptions, env: 
       } else if (searching && ['-f', '--file'].includes(value)) {
         needPattern = false
         expects = 'file'
-      } else if (['head', 'tail'].includes(name) && ['-n', '-c', '--lines', '--bytes'].includes(value)) expects = 'value'
-      else if (searching && ['-g', '--glob', '--include', '--exclude', '-A', '-B', '-C', '-m', '--max-count'].includes(value)) expects = 'value'
+      } else if (['head', 'tail'].includes(name) && ['-n', '-c', '--lines', '--bytes'].includes(value))
+        expects = 'value'
+      else if (
+        searching &&
+        ['-g', '--glob', '--include', '--exclude', '-A', '-B', '-C', '-m', '--max-count'].includes(value)
+      )
+        expects = 'value'
       continue
     }
-    if (needPattern) { needPattern = false; continue }
+    if (needPattern) {
+      needPattern = false
+      continue
+    }
     if (value !== '-') targets.push({ value, index })
   }
   emitTargets('read-content', targets, options, env)
 }
 
 const psActions = new Map([
-  ['remove-item', 'delete'], ['move-item', 'move-source'], ['rename-item', 'move-source'],
-  ['copy-item', 'copy-content'], ['get-content', 'read-content'], ['select-string', 'read-content'],
-  ['set-content', 'write-content'], ['add-content', 'write-content'], ['clear-content', 'truncate-content'],
-  ['out-file', 'write-content'], ['get-item', 'metadata'], ['get-childitem', 'metadata'], ['test-path', 'metadata'],
+  ['remove-item', 'delete'],
+  ['move-item', 'move-source'],
+  ['rename-item', 'move-source'],
+  ['copy-item', 'copy-content'],
+  ['get-content', 'read-content'],
+  ['select-string', 'read-content'],
+  ['set-content', 'write-content'],
+  ['add-content', 'write-content'],
+  ['clear-content', 'truncate-content'],
+  ['out-file', 'write-content'],
+  ['get-item', 'metadata'],
+  ['get-childitem', 'metadata'],
+  ['test-path', 'metadata'],
 ])
 const psAliases = new Map([
-  ['ri', 'remove-item'], ['mi', 'move-item'], ['ren', 'rename-item'], ['cpi', 'copy-item'],
-  ['gc', 'get-content'], ['sls', 'select-string'], ['sc', 'set-content'], ['ac', 'add-content'], ['clc', 'clear-content'],
-  ['gi', 'get-item'], ['gci', 'get-childitem'], ['ls', 'get-childitem'],
+  ['ri', 'remove-item'],
+  ['mi', 'move-item'],
+  ['ren', 'rename-item'],
+  ['cpi', 'copy-item'],
+  ['gc', 'get-content'],
+  ['sls', 'select-string'],
+  ['sc', 'set-content'],
+  ['ac', 'add-content'],
+  ['clc', 'clear-content'],
+  ['gi', 'get-item'],
+  ['gci', 'get-childitem'],
+  ['ls', 'get-childitem'],
 ])
 
 function psFileCommand(name: string, args: Argv, options: CommandOptions, env: CommandEnv) {
@@ -190,27 +290,82 @@ function psFileCommand(name: string, args: Argv, options: CommandOptions, env: C
   let paths = []
   const positionals = []
   const patterns = []
-  const namedValues = new Set(['filter', 'include', 'exclude', 'credential', 'erroraction', 'errorvariable',
-    'warningaction', 'warningvariable', 'informationaction', 'informationvariable', 'outvariable', 'outbuffer',
-    'pipelinevariable', 'progressaction', 'value', 'encoding', 'stream', 'totalcount', 'readcount', 'tail',
-    'delimiter', 'depth', 'width', 'inputobject', 'context', 'pattern'])
+  const namedValues = new Set([
+    'filter',
+    'include',
+    'exclude',
+    'credential',
+    'erroraction',
+    'errorvariable',
+    'warningaction',
+    'warningvariable',
+    'informationaction',
+    'informationvariable',
+    'outvariable',
+    'outbuffer',
+    'pipelinevariable',
+    'progressaction',
+    'value',
+    'encoding',
+    'stream',
+    'totalcount',
+    'readcount',
+    'tail',
+    'delimiter',
+    'depth',
+    'width',
+    'inputobject',
+    'context',
+    'pattern',
+  ])
   for (let i = 0; i < args.length; i++) {
     const value = args[i]
-    if (options.literalOperands?.[i]) { positionals.push({ value, index: i }); continue }
-    if (typeof value !== 'string' || !value.startsWith('-')) { positionals.push({ value, index: i }); continue }
+    if (options.literalOperands?.[i]) {
+      positionals.push({ value, index: i })
+      continue
+    }
+    if (typeof value !== 'string' || !value.startsWith('-')) {
+      positionals.push({ value, index: i })
+      continue
+    }
     const arg = /^-([^:]+)(?::(.*))?$/u.exec(value)
     const option = arg?.[1]?.toLowerCase() ?? ''
     const attached = arg?.[2]
-    const operand = () => attached === undefined ? { value: args[++i] ?? null, index: i } : { value: attached, index: i }
+    const operand = () =>
+      attached === undefined ? { value: args[++i] ?? null, index: i } : { value: attached, index: i }
     if (['path', 'literalpath', 'pspath', 'lp', 'filepath'].includes(option)) {
       const target = operand()
       paths.push(target)
       patterns[target.index] = option === 'path' && typeof target.value === 'string' && /[*?[]/u.test(target.value)
     } else if (['destination', 'newname'].includes(option)) destination = operand()
-    else if (option === 'recurse') recursive = attached === undefined || /^\$?true$/iu.test(attached) ? true : /^\$?false$/iu.test(attached) ? false : 'unknown'
-    else if (option === 'whatif' || option === 'wi') preview = !['read-content', 'metadata'].includes(action) && (attached === undefined || /^\$?true$/iu.test(attached))
+    else if (option === 'recurse')
+      recursive =
+        attached === undefined || /^\$?true$/iu.test(attached)
+          ? true
+          : /^\$?false$/iu.test(attached)
+            ? false
+            : 'unknown'
+    else if (option === 'whatif' || option === 'wi')
+      preview =
+        !['read-content', 'metadata'].includes(action) && (attached === undefined || /^\$?true$/iu.test(attached))
     else if (namedValues.has(option)) operand()
-    else if (!['force', 'confirm', 'cf', 'verbose', 'debug', 'raw', 'passthru', 'name', 'file', 'directory', 'append', 'nonewline'].includes(option)) unmodeled = true
+    else if (
+      ![
+        'force',
+        'confirm',
+        'cf',
+        'verbose',
+        'debug',
+        'raw',
+        'passthru',
+        'name',
+        'file',
+        'directory',
+        'append',
+        'nonewline',
+      ].includes(option)
+    )
+      unmodeled = true
   }
   if (!paths.length) {
     paths = positionals.slice(name === 'select-string' ? 1 : 0, name === 'select-string' ? 2 : 1)
@@ -220,10 +375,12 @@ function psFileCommand(name: string, args: Argv, options: CommandOptions, env: C
       for (const item of paths) patterns[item.index] = typeof item.value === 'string' && /[*?[]/u.test(item.value)
     }
   }
-  if ((action === 'move-source' || action === 'copy-content') && !destination) destination = positionals.find((item) => !paths.includes(item))
+  if ((action === 'move-source' || action === 'copy-content') && !destination)
+    destination = positionals.find((item) => !paths.includes(item))
   if (unmodeled) {
     env.gap('command-options', options.origin)
-    if (['delete', 'move-source'].includes(action)) env.candidate('unverified-effect', 'File operation options could not be interpreted', undefined, options.origin)
+    if (['delete', 'move-source'].includes(action))
+      env.candidate('unverified-effect', 'File operation options could not be interpreted', undefined, options.origin)
   }
   // DSR-031 决定 9: a PowerShell deletion with no explicit path consumes the
   // pipeline input (`Get-ChildItem … | Remove-Item`). Only the deletion intent and
@@ -233,13 +390,18 @@ function psFileCommand(name: string, args: Argv, options: CommandOptions, env: C
   if (action === 'delete' && paths.length === 0 && (options.pipeline?.index ?? 0) > 0) {
     if (!preview) {
       const pipelineSource = options.pipeline?.source
-      const source = typeof pipelineSource === 'string' && pipelineSource.length > 0
-        ? pipelineSource : null
-      env.operation('delete', {
-        kind: 'unknown',
-        reason: 'pipeline-input',
-        knownScope: [source ? `pipeline input of \`${source}\`` : 'pipeline input (adjacent upstream element is not provable)'],
-      }, { ...options, recursive })
+      const source = typeof pipelineSource === 'string' && pipelineSource.length > 0 ? pipelineSource : null
+      env.operation(
+        'delete',
+        {
+          kind: 'unknown',
+          reason: 'pipeline-input',
+          knownScope: [
+            source ? `pipeline input of \`${source}\`` : 'pipeline input (adjacent upstream element is not provable)',
+          ],
+        },
+        { ...options, recursive },
+      )
     }
     return
   }
@@ -268,24 +430,76 @@ function windowsDeviceCommand(name: string, args: Argv, options: CommandOptions,
   }
   if (preview) return
   const [value] = matches
-  const diskNumber = parameter === 'number' && typeof value === 'string' && /^\d{1,8}$/u.test(value) ? Number(value) : undefined
-  const driveLetter = parameter === 'driveletter' && typeof value === 'string' && /^[a-z]$/iu.test(value) ? value.toUpperCase() : undefined
+  const diskNumber =
+    parameter === 'number' && typeof value === 'string' && /^\d{1,8}$/u.test(value) ? Number(value) : undefined
+  const driveLetter =
+    parameter === 'driveletter' && typeof value === 'string' && /^[a-z]$/iu.test(value)
+      ? value.toUpperCase()
+      : undefined
   if (matches.length !== 1 || (diskNumber === undefined && driveLetter === undefined)) {
     env.candidate('unverified-effect', 'Storage mutation selector could not be determined', undefined, options.origin)
     return
   }
   const deviceMutation = diskNumber === undefined ? { driveLetter } : { diskNumber }
-  env.operation('write-content', { kind: 'unknown', reason: 'storage-selector' }, { ...options, details: { deviceMutation } })
+  env.operation(
+    'write-content',
+    { kind: 'unknown', reason: 'storage-selector' },
+    { ...options, details: { deviceMutation } },
+  )
 }
 
 // --- coverage additions: find, stream-fed deletion, shred, rsync, wrappers, cmd ---
 
-const FIND_VALUE_PREDICATES = new Set(['-maxdepth', '-mindepth', '-type', '-size', '-mtime', '-mmin',
-  '-atime', '-amin', '-ctime', '-cmin', '-perm', '-user', '-group', '-uid', '-gid', '-links', '-newer',
-  '-lname', '-printf', '-fprintf', '-fstype', '-context', '-samefile'])
-const FIND_FLAG_PREDICATES = new Set(['-print', '-print0', '-ls', '-quit', '-prune', '-depth', '-xdev',
-  '-mount', '-noleaf', '-daystart', '-follow', '-not', '-a', '-o', '-and', '-or', '-L', '-P', '-H',
-  '-true', '-false', '-empty', '-d'])
+const FIND_VALUE_PREDICATES = new Set([
+  '-maxdepth',
+  '-mindepth',
+  '-type',
+  '-size',
+  '-mtime',
+  '-mmin',
+  '-atime',
+  '-amin',
+  '-ctime',
+  '-cmin',
+  '-perm',
+  '-user',
+  '-group',
+  '-uid',
+  '-gid',
+  '-links',
+  '-newer',
+  '-lname',
+  '-printf',
+  '-fprintf',
+  '-fstype',
+  '-context',
+  '-samefile',
+])
+const FIND_FLAG_PREDICATES = new Set([
+  '-print',
+  '-print0',
+  '-ls',
+  '-quit',
+  '-prune',
+  '-depth',
+  '-xdev',
+  '-mount',
+  '-noleaf',
+  '-daystart',
+  '-follow',
+  '-not',
+  '-a',
+  '-o',
+  '-and',
+  '-or',
+  '-L',
+  '-P',
+  '-H',
+  '-true',
+  '-false',
+  '-empty',
+  '-d',
+])
 const FIND_EXEC_FAMILY = new Set(['rm', 'rmdir', 'unlink'])
 
 /** `find` deletion forms (F-01/F-02): `-delete` and `-exec <rm family>`. All
@@ -300,7 +514,11 @@ function findCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   let dynamicBase = false
   while (index < args.length) {
     const cur = args[index]
-    if (typeof cur !== 'string') { dynamicBase = true; index += 1; continue } // a dynamic start point
+    if (typeof cur !== 'string') {
+      dynamicBase = true
+      index += 1
+      continue
+    } // a dynamic start point
     if (cur.startsWith('-') || cur === '!') break
     bases.push(cur)
     index += 1
@@ -328,11 +546,26 @@ function findCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
       strayBases.push(value) // an extra start point: it joins the scope, never dropped
       continue
     }
-    if (value === '-delete') { deleteMode = true; continue }
-    if (value === '-name' || value === '-iname') { matchPattern ??= { kind: 'name', value: rest[++i] }; continue }
-    if (value === '-path' || value === '-ipath' || value === '-wholename') { matchPattern ??= { kind: 'path', value: rest[++i] }; continue }
-    if (value === '-regex' || value === '-iregex') { matchPattern ??= { kind: 'regex', value: rest[++i] }; continue }
-    if (FIND_VALUE_PREDICATES.has(value)) { i += 1; continue }
+    if (value === '-delete') {
+      deleteMode = true
+      continue
+    }
+    if (value === '-name' || value === '-iname') {
+      matchPattern ??= { kind: 'name', value: rest[++i] }
+      continue
+    }
+    if (value === '-path' || value === '-ipath' || value === '-wholename') {
+      matchPattern ??= { kind: 'path', value: rest[++i] }
+      continue
+    }
+    if (value === '-regex' || value === '-iregex') {
+      matchPattern ??= { kind: 'regex', value: rest[++i] }
+      continue
+    }
+    if (FIND_VALUE_PREDICATES.has(value)) {
+      i += 1
+      continue
+    }
     if (FIND_FLAG_PREDICATES.has(value)) continue
     if (value === '-exec' || value === '-execdir' || value === '-ok' || value === '-okdir') {
       const tokens = []
@@ -343,14 +576,27 @@ function findCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
         if (token === ';' || token === '+') break
         // An escaped `\;` reaches the analyzer as a dynamic word; the `{}` the
         // syntax requires proves the terminator reading.
-        if (token === null) { if (tokens.includes('{}')) break; unmodeled = true; break }
+        if (token === null) {
+          if (tokens.includes('{}')) break
+          unmodeled = true
+          break
+        }
         tokens.push(token)
       }
       i = end
-      if (value === '-ok' || value === '-okdir') { execPrompted = true; continue }
+      if (value === '-ok' || value === '-okdir') {
+        execPrompted = true
+        continue
+      }
       const program = tokens[0]
-      if (typeof program !== 'string' || !FIND_EXEC_FAMILY.has(program)) { execOther = true; continue }
-      if (tokens.slice(1).some((token) => token === '-i' || token === '--interactive')) { execPrompted = true; continue }
+      if (typeof program !== 'string' || !FIND_EXEC_FAMILY.has(program)) {
+        execOther = true
+        continue
+      }
+      if (tokens.slice(1).some((token) => token === '-i' || token === '--interactive')) {
+        execPrompted = true
+        continue
+      }
       execRm = true
       continue
     }
@@ -358,15 +604,26 @@ function findCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   }
   if (!deleteMode && !execRm) {
     // No confirmed deletion: coverage gap only (D3), never an operation or candidate.
-    if (unmodeled || execPrompted) { env.gap('command-options', options.origin); return }
+    if (unmodeled || execPrompted) {
+      env.gap('command-options', options.origin)
+      return
+    }
     if (execOther) env.gap('unmodeled-command', options.origin)
     return
   }
   // A confirmed deletion must produce a decision-grade fact (D1), never a bare gap.
-  if (execPrompted) { env.gap('command-options', options.origin); return } // prompts gate the deletion (F-02)
+  if (execPrompted) {
+    env.gap('command-options', options.origin)
+    return
+  } // prompts gate the deletion (F-02)
   if (execOther) env.gap('unmodeled-command', options.origin) // non-rm exec stays allowed; -delete still applies
   if (dynamicBase) {
-    env.candidate('unverified-effect', 'Find deletion scope could not be resolved: the start point is not statically known', undefined, options.origin)
+    env.candidate(
+      'unverified-effect',
+      'Find deletion scope could not be resolved: the start point is not statically known',
+      undefined,
+      options.origin,
+    )
     return
   }
   if (bases.length + strayBases.length === 0) {
@@ -375,18 +632,26 @@ function findCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   }
   const api = options.context.platform === 'win32' ? path.win32 : path.posix
   const cwd = options.context.cwd
-  const starts = [...bases, ...strayBases].map((base) => api.isAbsolute(base)
-    ? base
-    : typeof cwd === 'string' && api.isAbsolute(cwd) ? api.resolve(cwd, base) : null)
+  const starts = [...bases, ...strayBases].map((base) =>
+    api.isAbsolute(base) ? base : typeof cwd === 'string' && api.isAbsolute(cwd) ? api.resolve(cwd, base) : null,
+  )
   if (starts.some((start) => start === null)) {
     // The start point cannot be anchored; the literal text stays the scope (F-01b).
-    env.operation('delete', { kind: 'unknown', reason: 'find-base-unresolved', knownScope: [...bases, ...strayBases] }, options)
+    env.operation(
+      'delete',
+      { kind: 'unknown', reason: 'find-base-unresolved', knownScope: [...bases, ...strayBases] },
+      options,
+    )
     return
   }
   if (unmodeled || (matchPattern !== undefined && typeof matchPattern.value !== 'string')) {
     // The predicate set is not fully provable, but every match lies inside the
     // start points: the literal starts stay the decision scope (dynamic confirm).
-    env.operation('delete', { kind: 'unknown', reason: 'find-predicate-unresolved', knownScope: starts }, { ...options, recursive: true })
+    env.operation(
+      'delete',
+      { kind: 'unknown', reason: 'find-predicate-unresolved', knownScope: starts },
+      { ...options, recursive: true },
+    )
     return
   }
   if (execRm) {
@@ -397,10 +662,17 @@ function findCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   if (deleteMode) {
     for (const start of starts) {
       if (matchPattern?.kind === 'name') {
-        env.operation('delete', { kind: 'pattern', base: start, pattern: matchPattern.value, dialect: 'posix' },
-          { ...options, recursive: true })
+        env.operation(
+          'delete',
+          { kind: 'pattern', base: start, pattern: matchPattern.value, dialect: 'posix' },
+          { ...options, recursive: true },
+        )
       } else if (matchPattern !== undefined) {
-        env.operation('delete', { kind: 'unknown', reason: 'find-path-match', knownScope: [`${start} matching ${matchPattern.value}`] }, options)
+        env.operation(
+          'delete',
+          { kind: 'unknown', reason: 'find-path-match', knownScope: [`${start} matching ${matchPattern.value}`] },
+          options,
+        )
       } else {
         env.operation('delete', { kind: 'subtree', root: start }, { ...options, recursive: true })
       }
@@ -409,11 +681,44 @@ function findCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
 }
 
 const XARGS_VALUE_FLAGS = new Set(['-n', '-P', '-s', '-d', '-I', '-E', '-e', '-L', '-a'])
-const XARGS_FLAGS = new Set(['-0', '-r', '-t', '-p', '-x', '-q', '-o', '--null', '--no-run-if-empty',
-  '--exit', '--verbose', '--interactive'])
-const PARALLEL_VALUE_FLAGS = new Set(['-j', '-a', '-S', '-d', '-I', '-N', '-L', '-t', '--jobs', '--arg-file',
-  '--sshlogin', '--workdir', '--delimiter', '--replace-str', '--timeout', '--tagstring', '--retries',
-  '--block', '--results', '--joblog', '--env', '--files'])
+const XARGS_FLAGS = new Set([
+  '-0',
+  '-r',
+  '-t',
+  '-p',
+  '-x',
+  '-q',
+  '-o',
+  '--null',
+  '--no-run-if-empty',
+  '--exit',
+  '--verbose',
+  '--interactive',
+])
+const PARALLEL_VALUE_FLAGS = new Set([
+  '-j',
+  '-a',
+  '-S',
+  '-d',
+  '-I',
+  '-N',
+  '-L',
+  '-t',
+  '--jobs',
+  '--arg-file',
+  '--sshlogin',
+  '--workdir',
+  '--delimiter',
+  '--replace-str',
+  '--timeout',
+  '--tagstring',
+  '--retries',
+  '--block',
+  '--results',
+  '--joblog',
+  '--env',
+  '--files',
+])
 const STREAM_FED_FAMILY = new Set(['rm', 'rmdir', 'shred', 'unlink', 'mv'])
 
 /** `xargs`/`parallel` with a literal destructive inner argv (F-03, D5): the fed
@@ -427,12 +732,24 @@ function streamFedCommand(name: string, args: Argv, options: CommandOptions, env
   let i = 0
   while (i < args.length) {
     const value = args[i]
-    if (typeof value !== 'string') { unmodeled = true; break }
+    if (typeof value !== 'string') {
+      unmodeled = true
+      break
+    }
     if (value === separator) break
     if (!value.startsWith('-') || value === '-' || value === '--') break
-    if (valueFlags.has(value)) { i += 2; continue }
-    if (/^--[^=\s]+=/u.test(value) || /^-[a-z]\d/iu.test(value)) { i += 1; continue }
-    if (flags === null || flags.has(value)) { i += 1; continue }
+    if (valueFlags.has(value)) {
+      i += 2
+      continue
+    }
+    if (/^--[^=\s]+=/u.test(value) || /^-[a-z]\d/iu.test(value)) {
+      i += 1
+      continue
+    }
+    if (flags === null || flags.has(value)) {
+      i += 1
+      continue
+    }
     i += 1 // an unknown flag would be rejected at run time; it cannot hide the inner command
   }
   const program = args[i]
@@ -440,7 +757,10 @@ function streamFedCommand(name: string, args: Argv, options: CommandOptions, env
   for (let j = i + 1; j < args.length; j++) {
     const value = args[j]
     if (value === separator) break
-    if (typeof value !== 'string') { unmodeled = true; break }
+    if (typeof value !== 'string') {
+      unmodeled = true
+      break
+    }
     innerFlags.push(value)
   }
   if (unmodeled || program === null) {
@@ -453,7 +773,11 @@ function streamFedCommand(name: string, args: Argv, options: CommandOptions, env
     env.gap('unmodeled-command', options.origin)
     return
   }
-  env.operation('delete', { kind: 'unknown', reason: 'stream-fed-targets', knownScope: ['stdin stream', [program, ...innerFlags].join(' ')] }, options)
+  env.operation(
+    'delete',
+    { kind: 'unknown', reason: 'stream-fed-targets', knownScope: ['stdin stream', [program, ...innerFlags].join(' ')] },
+    options,
+  )
 }
 
 /** `shred` (F-04, lead ruling 2026-11-18): shredding always tiers as a deletion,
@@ -463,41 +787,131 @@ function shredCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   let unmodeled = false
   for (let i = 0; i < args.length; i++) {
     const value = args[i]
-    if (typeof value !== 'string') { operands.push({ value, index: i }); continue }
+    if (typeof value !== 'string') {
+      operands.push({ value, index: i })
+      continue
+    }
     if (value === '--') {
       for (let j = i + 1; j < args.length; j++) operands.push({ value: args[j], index: j })
       break
     }
     if (value === '--help' || value === '--version') return
     if (value.startsWith('-') && value !== '-') {
-      if (['-n', '--iterations', '-s', '--size', '--random-source'].includes(value)) { i += 1; continue }
-      if (/^-[fuzwxv]+$/u.test(value) || value === '--remove' || /^--(?:remove|iterations|size|random-source)=/u.test(value) ||
-        value === '--zero' || value === '--force') continue
+      if (['-n', '--iterations', '-s', '--size', '--random-source'].includes(value)) {
+        i += 1
+        continue
+      }
+      if (
+        /^-[fuzwxv]+$/u.test(value) ||
+        value === '--remove' ||
+        /^--(?:remove|iterations|size|random-source)=/u.test(value) ||
+        value === '--zero' ||
+        value === '--force'
+      )
+        continue
       unmodeled = true
       continue
     }
     operands.push({ value, index: i })
   }
-  if (unmodeled) { env.gap('command-options', options.origin); return }
-  if (operands.length === 0) { env.gap('command-options', options.origin); return }
+  if (unmodeled) {
+    env.gap('command-options', options.origin)
+    return
+  }
+  if (operands.length === 0) {
+    env.gap('command-options', options.origin)
+    return
+  }
   emitTargets('delete', operands, options, env)
 }
 
 const RSYNC_FLAG_LETTERS = new Set([...'arRvzqnclptgodDHXASKuibWLPCE0kfh8Ixm'])
-const RSYNC_VALUE_FLAGS = new Set(['--exclude', '--exclude-from', '--include', '--include-from', '--filter',
-  '--rsh', '--block-size', '--max-size', '--min-size', '--max-delete', '--timeout', '--contimeout',
-  '--bwlimit', '--temp-dir', '--compare-dest', '--copy-dest', '--link-dest', '--backup-dir', '--files-from',
-  '--rsync-path', '--port', '--password-file', '--out-format', '--log-file', '--log-file-format',
-  '--modify-window', '--usermap', '--groupmap', '--chown', '--iconv', '--protocol', '--sockopts'])
-const RSYNC_BOOL_FLAGS = new Set(['--archive', '--recursive', '--relative', '--verbose', '--quiet',
-  '--checksum', '--links', '--copy-links', '--copy-dirlinks', '--copy-unsafe-links', '--safe-links',
-  '--perms', '--executability', '--times', '--group', '--owner', '--devices', '--specials', '--dry-run',
-  '--whole-file', '--one-file-system', '--ignore-times', '--size-only', '--stats', '--progress', '--partial',
-  '--prune-empty-dirs', '--numeric-ids', '--super', '--8-bit-output', '--human-readable', '--itemize-changes',
-  '--ignore-existing', '--ignore-errors', '--keep-dirlinks', '--hard-links', '--sparse', '--append',
-  '--append-verify', '--list-only', '--no-implied-dirs'])
-const RSYNC_DELETE_FLAGS = new Set(['--delete', '--delete-before', '--delete-during', '--delete-delay',
-  '--delete-after', '--delete-excluded', '--delete-missing-args'])
+const RSYNC_VALUE_FLAGS = new Set([
+  '--exclude',
+  '--exclude-from',
+  '--include',
+  '--include-from',
+  '--filter',
+  '--rsh',
+  '--block-size',
+  '--max-size',
+  '--min-size',
+  '--max-delete',
+  '--timeout',
+  '--contimeout',
+  '--bwlimit',
+  '--temp-dir',
+  '--compare-dest',
+  '--copy-dest',
+  '--link-dest',
+  '--backup-dir',
+  '--files-from',
+  '--rsync-path',
+  '--port',
+  '--password-file',
+  '--out-format',
+  '--log-file',
+  '--log-file-format',
+  '--modify-window',
+  '--usermap',
+  '--groupmap',
+  '--chown',
+  '--iconv',
+  '--protocol',
+  '--sockopts',
+])
+const RSYNC_BOOL_FLAGS = new Set([
+  '--archive',
+  '--recursive',
+  '--relative',
+  '--verbose',
+  '--quiet',
+  '--checksum',
+  '--links',
+  '--copy-links',
+  '--copy-dirlinks',
+  '--copy-unsafe-links',
+  '--safe-links',
+  '--perms',
+  '--executability',
+  '--times',
+  '--group',
+  '--owner',
+  '--devices',
+  '--specials',
+  '--dry-run',
+  '--whole-file',
+  '--one-file-system',
+  '--ignore-times',
+  '--size-only',
+  '--stats',
+  '--progress',
+  '--partial',
+  '--prune-empty-dirs',
+  '--numeric-ids',
+  '--super',
+  '--8-bit-output',
+  '--human-readable',
+  '--itemize-changes',
+  '--ignore-existing',
+  '--ignore-errors',
+  '--keep-dirlinks',
+  '--hard-links',
+  '--sparse',
+  '--append',
+  '--append-verify',
+  '--list-only',
+  '--no-implied-dirs',
+])
+const RSYNC_DELETE_FLAGS = new Set([
+  '--delete',
+  '--delete-before',
+  '--delete-during',
+  '--delete-delay',
+  '--delete-after',
+  '--delete-excluded',
+  '--delete-missing-args',
+])
 
 // DSR-031 第二轮 A: `host:path` / `user@host:path` / `[ipv6]:path` is a remote
 // target; a Windows drive path (`C:\...`, `C:/...`) stays local.
@@ -526,7 +940,10 @@ function rsyncCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   const positionals = []
   for (let i = 0; i < args.length; i++) {
     const value = args[i]
-    if (typeof value !== 'string') { positionals.push({ value: null, index: i }); continue }
+    if (typeof value !== 'string') {
+      positionals.push({ value: null, index: i })
+      continue
+    }
     if (value === '--') {
       for (let j = i + 1; j < args.length; j++) positionals.push({ value: args[j], index: j })
       break
@@ -534,11 +951,24 @@ function rsyncCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     if (value === '--help' || value === '--version') return
     if (value.startsWith('-') && value !== '-') {
       if (value.startsWith('--')) {
-        if (RSYNC_DELETE_FLAGS.has(value)) { deleteMode = true; continue }
-        if (value === '--dry-run') { preview = true; continue }
-        if (RSYNC_VALUE_FLAGS.has(value)) { i += 1; continue }
+        if (RSYNC_DELETE_FLAGS.has(value)) {
+          deleteMode = true
+          continue
+        }
+        if (value === '--dry-run') {
+          preview = true
+          continue
+        }
+        if (RSYNC_VALUE_FLAGS.has(value)) {
+          i += 1
+          continue
+        }
         if (/^--[^=\s]+=/u.test(value)) {
-          if (RSYNC_VALUE_FLAGS.has(value.slice(0, value.indexOf('='))) || RSYNC_BOOL_FLAGS.has(value.slice(0, value.indexOf('=')))) continue
+          if (
+            RSYNC_VALUE_FLAGS.has(value.slice(0, value.indexOf('='))) ||
+            RSYNC_BOOL_FLAGS.has(value.slice(0, value.indexOf('=')))
+          )
+            continue
           unmodeled = true
           continue
         }
@@ -546,11 +976,17 @@ function rsyncCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
         unmodeled = true
         continue
       }
-      if (value === '-e') { i += 1; continue }
+      if (value === '-e') {
+        i += 1
+        continue
+      }
       if (/^-[a-z]+$/iu.test(value)) {
         for (const letter of value.slice(1)) {
           if (letter === 'n') preview = true
-          else if (!RSYNC_FLAG_LETTERS.has(letter)) { unmodeled = true; break }
+          else if (!RSYNC_FLAG_LETTERS.has(letter)) {
+            unmodeled = true
+            break
+          }
         }
         continue
       }
@@ -559,7 +995,10 @@ function rsyncCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     }
     positionals.push({ value, index: i })
   }
-  if (unmodeled) { env.gap('command-options', options.origin); return }
+  if (unmodeled) {
+    env.gap('command-options', options.origin)
+    return
+  }
   // Upload direction: a remote destination means the literal local sources are
   // read (DSR-031 決定 6 / 第二轮 A). Independent of --delete, so the read fact
   // can coexist with the deletion branch below; that branch is unchanged.
@@ -573,8 +1012,14 @@ function rsyncCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
       }
     }
   }
-  if (!deleteMode) { env.gap('unmodeled-command', options.origin); return }
-  if (positionals.length < 2) { env.gap('command-options', options.origin); return }
+  if (!deleteMode) {
+    env.gap('unmodeled-command', options.origin)
+    return
+  }
+  if (positionals.length < 2) {
+    env.gap('command-options', options.origin)
+    return
+  }
   // The delete scope is the LAST positional (the destination copy); dynamic
   // sources do not affect it.
   const destination = positionals[positionals.length - 1]
@@ -586,22 +1031,30 @@ function rsyncCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     const sourceText = sources.some((source) => source.value === null)
       ? '(unresolved source)'
       : sources.map((source) => source.value).join(' ')
-    env.operation('delete', {
-      kind: 'unknown',
-      reason: 'rsync-remote-delete-target',
-      knownScope: [`rsync --delete ${sourceText} -> ${destination.value}`],
-    }, { ...options, recursive: true, preview, details: { rsyncDelete: true } })
+    env.operation(
+      'delete',
+      {
+        kind: 'unknown',
+        reason: 'rsync-remote-delete-target',
+        knownScope: [`rsync --delete ${sourceText} -> ${destination.value}`],
+      },
+      { ...options, recursive: true, preview, details: { rsyncDelete: true } },
+    )
     return
   }
   if (destination.value === null) {
     const sourceText = sources.some((source) => source.value === null)
       ? '(unresolved source)'
       : sources.map((source) => source.value).join(' ')
-    env.operation('delete', {
-      kind: 'unknown',
-      reason: 'rsync-delete-target',
-      knownScope: [`rsync --delete ${sourceText} -> (unresolved destination expression)`],
-    }, { ...options, recursive: true, preview, details: { rsyncDelete: true } })
+    env.operation(
+      'delete',
+      {
+        kind: 'unknown',
+        reason: 'rsync-delete-target',
+        knownScope: [`rsync --delete ${sourceText} -> (unresolved destination expression)`],
+      },
+      { ...options, recursive: true, preview, details: { rsyncDelete: true } },
+    )
     return
   }
   emitTargets('delete', [destination], { ...options, recursive: true, preview, details: { rsyncDelete: true } }, env)
@@ -621,7 +1074,20 @@ interface WrapperSpec {
 
 const WRAPPER_SPECS: Record<string, WrapperSpec> = {
   sudo: {
-    valueFlags: new Set(['-u', '-g', '-p', '-C', '-e', '-h', '-D', '--user', '--group', '--prompt', '--host', '--chdir']),
+    valueFlags: new Set([
+      '-u',
+      '-g',
+      '-p',
+      '-C',
+      '-e',
+      '-h',
+      '-D',
+      '--user',
+      '--group',
+      '--prompt',
+      '--host',
+      '--chdir',
+    ]),
     boolFlags: new Set(['-E', '-H', '-b', '-l', '-v', '-n', '-A', '-k', '-K', '-B', '--reset-timestamp']),
     interactive: new Set(['-i', '-s', '--login', '--shell']),
     skipUnknown: true,
@@ -663,16 +1129,40 @@ function wrapperUnwrap(name: string, args: Argv, options: CommandOptions, env: C
   let i = 0
   while (i < args.length) {
     const value = args[i]
-    if (typeof value !== 'string') { env.gap('unmodeled-command', options.origin); return -1 }
-    if (spec.assignments && /^[A-Za-z_][A-Za-z_0-9]*=/u.test(value)) { i += 1; continue }
-    if (value === '--') { i += 1; break }
+    if (typeof value !== 'string') {
+      env.gap('unmodeled-command', options.origin)
+      return -1
+    }
+    if (spec.assignments && /^[A-Za-z_][A-Za-z_0-9]*=/u.test(value)) {
+      i += 1
+      continue
+    }
+    if (value === '--') {
+      i += 1
+      break
+    }
     if (!value.startsWith('-') || value === '-') break
     if (spec.query?.has(value)) return -2
-    if (spec.interactive?.has(value)) { env.gap('unmodeled-command', options.origin); return -1 }
-    if (spec.valueFlags?.has(value)) { i += 2; continue }
-    if (spec.attached?.test(value) || /^--[^=\s]+=/u.test(value) || /^-[a-z]\d/iu.test(value)) { i += 1; continue }
-    if (spec.boolFlags?.has(value)) { i += 1; continue }
-    if (spec.skipUnknown === true) { i += 1; continue }
+    if (spec.interactive?.has(value)) {
+      env.gap('unmodeled-command', options.origin)
+      return -1
+    }
+    if (spec.valueFlags?.has(value)) {
+      i += 2
+      continue
+    }
+    if (spec.attached?.test(value) || /^--[^=\s]+=/u.test(value) || /^-[a-z]\d/iu.test(value)) {
+      i += 1
+      continue
+    }
+    if (spec.boolFlags?.has(value)) {
+      i += 1
+      continue
+    }
+    if (spec.skipUnknown === true) {
+      i += 1
+      continue
+    }
     env.gap('unmodeled-command', options.origin)
     return -1
   }
@@ -740,7 +1230,11 @@ function cmdSegments(text: string) {
       current += ' '
       continue
     }
-    if (ch === '"') { quoted = !quoted; current += ch; continue }
+    if (ch === '"') {
+      quoted = !quoted
+      current += ch
+      continue
+    }
     if (!quoted && (ch === '&' || ch === '|' || ch === '\n' || ch === '\r')) {
       segments.push(current)
       current = ''
@@ -761,7 +1255,11 @@ function cmdWordAt(segment: string, index: number) {
   let quoted = false
   while (at < segment.length) {
     const ch = segment[at]
-    if (ch === '"') { quoted = !quoted; at += 1; continue }
+    if (ch === '"') {
+      quoted = !quoted
+      at += 1
+      continue
+    }
     if (!quoted && /\s/u.test(ch)) break
     word += ch
     at += 1
@@ -811,7 +1309,10 @@ function cmdGroupEnd(segment: string, index: number) {
   let quoted = false
   for (let at = index; at < segment.length; at++) {
     const ch = segment[at]
-    if (ch === '"') { quoted = !quoted; continue }
+    if (ch === '"') {
+      quoted = !quoted
+      continue
+    }
     if (!quoted && ch === ')') return at
   }
   return -1
@@ -862,7 +1363,10 @@ function cmdSegmentDeletesAtCommandPosition(segment: string) {
       }
       continue
     }
-    if (CMD_COMMAND_INTRODUCERS.has(word)) { at = token.next; continue }
+    if (CMD_COMMAND_INTRODUCERS.has(word)) {
+      at = token.next
+      continue
+    }
     return CMD_DELETE_FAMILY.has(word)
   }
 }
@@ -881,11 +1385,15 @@ function cmdControlFlowDeletes(text: string) {
  * execution context so the ssh channel's payload stays in its own domain (D2). */
 function emitCmdControlFlowDelete(text: string, options: CommandOptions, env: CommandEnv) {
   if (!(CMD_CONTROL_FLOW.test(text) && cmdControlFlowDeletes(text))) return false
-  env.operation('delete', {
-    kind: 'unknown',
-    reason: 'cmd-control-flow',
-    knownScope: [text.slice(0, CMD_CONTROL_FLOW_SCOPE_LIMIT)],
-  }, options)
+  env.operation(
+    'delete',
+    {
+      kind: 'unknown',
+      reason: 'cmd-control-flow',
+      knownScope: [text.slice(0, CMD_CONTROL_FLOW_SCOPE_LIMIT)],
+    },
+    options,
+  )
   return true
 }
 
@@ -894,12 +1402,19 @@ function emitCmdControlFlowDelete(text: string, options: CommandOptions, env: Co
  * cmd lexer. `/c` and `/k` run the same body; `/k` only keeps the prompt open. */
 function cmdCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   const payload = cmdPayload(args)
-  if (payload === null) { env.gap('cmd-inline', options.origin); return }
+  if (payload === null) {
+    env.gap('cmd-inline', options.origin)
+    return
+  }
   const text = payload.join(' ')
   // DSR-032 决定 8: control flow plus a deletion family cannot be shadowed by the
   // lexer's `cmd-inline` gap. The literal (bounded) text is the known scope.
   if (emitCmdControlFlowDelete(text, options, env)) return
-  resolveCmdText(text, { origin: options.origin, condition: options.condition }, env as unknown as Parameters<typeof resolveCmdText>[2])
+  resolveCmdText(
+    text,
+    { origin: options.origin, condition: options.condition },
+    env as unknown as Parameters<typeof resolveCmdText>[2],
+  )
 }
 
 /** cmd.exe builtin deletion family (F-09/F-10): `rmdir`/`rd` and `del`/`erase`
@@ -911,34 +1426,57 @@ function cmdInline(name: string, args: Argv, options: CommandOptions, env: Comma
   let subDirs = false
   let unmodeled = false
   for (const value of args) {
-    if (typeof value !== 'string') { unmodeled = true; continue }
+    if (typeof value !== 'string') {
+      unmodeled = true
+      continue
+    }
     if (value.startsWith('/')) {
       const flag = value.toLowerCase()
-      if (flag === '/?') { env.gap('command-options', options.origin); return }
-      if (flag === '/s') { subDirs = true; if (!delFamily) recursive = true; continue }
-      if (delFamily ? (['/p', '/f', '/q', '/a'].includes(flag) || flag.startsWith('/a:')) : flag === '/q') continue
+      if (flag === '/?') {
+        env.gap('command-options', options.origin)
+        return
+      }
+      if (flag === '/s') {
+        subDirs = true
+        if (!delFamily) recursive = true
+        continue
+      }
+      if (delFamily ? ['/p', '/f', '/q', '/a'].includes(flag) || flag.startsWith('/a:') : flag === '/q') continue
       unmodeled = true
       continue
     }
     paths.push({ value, index: paths.length })
   }
-  if (unmodeled) { env.gap('command-options', options.origin); return }
-  if (paths.length === 0) return
-  if (delFamily && subDirs) {
-    env.operation('delete', {
-      kind: 'unknown',
-      reason: 'cmd-del-recursive-match',
-      knownScope: [`files matching ${paths.map(({ value }) => value).join(', ')} in the working directory tree (del /s)`],
-    }, options)
+  if (unmodeled) {
+    env.gap('command-options', options.origin)
     return
   }
-  emitTargets('delete', paths, {
-    ...options,
-    recursive,
-    ...(delFamily && { patterns: args.map((value) => typeof value === 'string' && /[*?]/u.test(value)) }),
-  }, env)
+  if (paths.length === 0) return
+  if (delFamily && subDirs) {
+    env.operation(
+      'delete',
+      {
+        kind: 'unknown',
+        reason: 'cmd-del-recursive-match',
+        knownScope: [
+          `files matching ${paths.map(({ value }) => value).join(', ')} in the working directory tree (del /s)`,
+        ],
+      },
+      options,
+    )
+    return
+  }
+  emitTargets(
+    'delete',
+    paths,
+    {
+      ...options,
+      recursive,
+      ...(delFamily && { patterns: args.map((value) => typeof value === 'string' && /[*?]/u.test(value)) }),
+    },
+    env,
+  )
 }
-
 
 // --- heredoc-fed stdin scripts -------------------------------------------------
 
@@ -975,7 +1513,13 @@ function readsStdinScript(args: Argv) {
  * stdin-script mode the body now proves, login/interactive flags still load
  * startup code, anything else stays an unmodeled option (gap, no candidate).
  * Returns true when the heredoc body was consumed. */
-function emitHeredocShellChild(name: string, args: Argv, options: CommandOptions, env: CommandEnv, context: CommandContext = options.context) {
+function emitHeredocShellChild(
+  name: string,
+  args: Argv,
+  options: CommandOptions,
+  env: CommandEnv,
+  context: CommandContext = options.context,
+) {
   const heredocs = Array.isArray(options.heredocs) ? options.heredocs : []
   const bodies = heredocs.filter((entry) => typeof entry?.body === 'string' && entry.body !== '')
   if (bodies.length === 0 || !readsStdinScript(args)) return false
@@ -988,7 +1532,9 @@ function emitHeredocShellChild(name: string, args: Argv, options: CommandOptions
   env.child({
     source: { kind: 'inline', text: bodies.map((entry) => entry.body).join('\n') },
     language: name === 'bash' ? 'bash' : 'posix',
-    context, condition: options.condition, origin: options.origin,
+    context,
+    condition: options.condition,
+    origin: options.origin,
   })
   return true
 }
@@ -999,8 +1545,53 @@ function emitHeredocShellChild(name: string, args: Argv, options: CommandOptions
  * cannot be split safely and stays an unmodeled option (gap). The boolean set
  * only changes local behavior; `-t`/`-T` affect only the TTY and never
  * introduce a remote command. */
-const SSH_VALUE_FLAGS = new Set(['-b', '-c', '-D', '-E', '-e', '-F', '-I', '-i', '-J', '-L', '-l', '-m', '-O', '-o', '-p', '-Q', '-R', '-S', '-w', '-W'])
-const SSH_BOOLEAN_FLAGS = new Set(['-4', '-6', '-A', '-a', '-B', '-C', '-f', '-G', '-g', '-K', '-k', '-M', '-N', '-n', '-q', '-s', '-T', '-t', '-v', '-x', '-X', '-Y', '-y'])
+const SSH_VALUE_FLAGS = new Set([
+  '-b',
+  '-c',
+  '-D',
+  '-E',
+  '-e',
+  '-F',
+  '-I',
+  '-i',
+  '-J',
+  '-L',
+  '-l',
+  '-m',
+  '-O',
+  '-o',
+  '-p',
+  '-Q',
+  '-R',
+  '-S',
+  '-w',
+  '-W',
+])
+const SSH_BOOLEAN_FLAGS = new Set([
+  '-4',
+  '-6',
+  '-A',
+  '-a',
+  '-B',
+  '-C',
+  '-f',
+  '-G',
+  '-g',
+  '-K',
+  '-k',
+  '-M',
+  '-N',
+  '-n',
+  '-q',
+  '-s',
+  '-T',
+  '-t',
+  '-v',
+  '-x',
+  '-X',
+  '-Y',
+  '-y',
+])
 const SSH_VALUE_LETTERS = new Set([...'bDEeFIiJLlmOopQRSwWc'])
 
 /** Remote receivers whose payload is another interpreter dialect (DSR-031 决定 2).
@@ -1038,8 +1629,12 @@ function emitSshTunnel(flag: string, value: string | null, options: CommandOptio
     return
   }
   if (!['-R', '-D'].includes(flag)) return
-  env.candidate('unverified-effect', 'ssh remote forwarding or SOCKS proxy could expose local services / tunnel traffic',
-    [`ssh ${flag} ${value}`], options.origin)
+  env.candidate(
+    'unverified-effect',
+    'ssh remote forwarding or SOCKS proxy could expose local services / tunnel traffic',
+    [`ssh ${flag} ${value}`],
+    options.origin,
+  )
 }
 
 /** `ssh [options] <host> [command…]`: everything after the destination is one
@@ -1052,11 +1647,20 @@ function sshCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   let index = 0
   while (index < args.length) {
     const value = args[index]
-    if (typeof value !== 'string') { env.gap('unmodeled-command', options.origin); return }
-    if (value === '--') { index += 1; break }
+    if (typeof value !== 'string') {
+      env.gap('unmodeled-command', options.origin)
+      return
+    }
+    if (value === '--') {
+      index += 1
+      break
+    }
     if (value.startsWith('-') && value !== '-') {
       if (SSH_VALUE_FLAGS.has(value)) {
-        if (index + 1 >= args.length) { env.gap('unmodeled-command', options.origin); return }
+        if (index + 1 >= args.length) {
+          env.gap('unmodeled-command', options.origin)
+          return
+        }
         emitSshTunnel(value, args[index + 1], options, env)
         index += 2
         continue
@@ -1067,7 +1671,10 @@ function sshCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
           env.gap('unmodeled-command', options.origin) // a value letter in a cluster cannot be split safely
           return
         }
-        if (letters.every((letter) => SSH_BOOLEAN_FLAGS.has(`-${letter}`))) { index += 1; continue }
+        if (letters.every((letter) => SSH_BOOLEAN_FLAGS.has(`-${letter}`))) {
+          index += 1
+          continue
+        }
         env.gap('unmodeled-command', options.origin)
         return
       }
@@ -1077,19 +1684,29 @@ function sshCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
         index += 1
         continue
       }
-      if (value.length === 2 && SSH_BOOLEAN_FLAGS.has(value)) { index += 1; continue }
+      if (value.length === 2 && SSH_BOOLEAN_FLAGS.has(value)) {
+        index += 1
+        continue
+      }
       env.gap('unmodeled-command', options.origin)
       return
     }
     break
   }
   const destination = args[index]
-  if (typeof destination !== 'string') { env.gap('unmodeled-command', options.origin); return }
+  if (typeof destination !== 'string') {
+    env.gap('unmodeled-command', options.origin)
+    return
+  }
   const rest = args.slice(index + 1)
   const receiver = rest[0]
   const loweredReceiver = typeof receiver === 'string' ? receiver.toLowerCase() : ''
-  if (typeof receiver === 'string' && HEREDOC_SHELL_RECEIVERS.has(receiver) &&
-    emitHeredocShellChild(receiver, rest.slice(1), options, env, { domain: 'ssh', platform: 'linux' })) return
+  if (
+    typeof receiver === 'string' &&
+    HEREDOC_SHELL_RECEIVERS.has(receiver) &&
+    emitHeredocShellChild(receiver, rest.slice(1), options, env, { domain: 'ssh', platform: 'linux' })
+  )
+    return
   // DSR-031 决定 2: a remote PowerShell receiver analyzes the payload as PowerShell.
   // The sub-unit carries ONLY the ssh domain: `platform: 'win32'` would make `rm`
   // take the Windows alias and path semantics on a remote that may run pwsh on Linux,
@@ -1100,7 +1717,10 @@ function sshCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   }
   if (SSH_CMD_RECEIVERS.has(loweredReceiver)) {
     const payload = cmdPayload(rest.slice(1))
-    if (payload === null) { env.gap('cmd-inline', options.origin); return }
+    if (payload === null) {
+      env.gap('cmd-inline', options.origin)
+      return
+    }
     const text = payload.join(' ')
     // DSR-032 决定 8 applies to the ssh cmd channel too; the fact keeps the ssh
     // domain so it never enters the host inventory.
@@ -1109,17 +1729,25 @@ function sshCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
       source: { kind: 'inline', text },
       language: 'cmd',
       context: { domain: 'ssh' },
-      condition: options.condition, origin: options.origin,
+      condition: options.condition,
+      origin: options.origin,
     })
     return
   }
   // DSR-031 决定 1: `ssh host <<EOF` — a bare destination plus a heredoc is that
   // remote shell's stdin script (no remote command is given, so posix is the
   // receiver language). Without either, the host stays a coverage gap (放行).
-  if (rest.length === 0 && emitHeredocShellChild('posix', [], options, env, { domain: 'ssh', platform: 'linux' })) return
-  if (rest.length === 0) { env.gap('unmodeled-command', options.origin); return }
+  if (rest.length === 0 && emitHeredocShellChild('posix', [], options, env, { domain: 'ssh', platform: 'linux' }))
+    return
+  if (rest.length === 0) {
+    env.gap('unmodeled-command', options.origin)
+    return
+  }
   const literals = rest.filter((value) => typeof value === 'string')
-  if (literals.length === 0) { env.gap('unmodeled-command', options.origin); return }
+  if (literals.length === 0) {
+    env.gap('unmodeled-command', options.origin)
+    return
+  }
   if (literals.length < rest.length) env.gap('unmodeled-command', options.origin)
   // The joined text is the literal remainder of the remote argv; local shell
   // operators cannot appear between the arguments (they never reach ssh).
@@ -1127,7 +1755,8 @@ function sshCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     source: { kind: 'inline', text: literals.join(' ') },
     language: 'posix',
     context: { domain: 'ssh', platform: 'linux' },
-    condition: options.condition, origin: options.origin,
+    condition: options.condition,
+    origin: options.origin,
   })
 }
 
@@ -1175,14 +1804,20 @@ function socatNetworkAddress(address: unknown) {
  * UNIX-CONNECT:…`) is local-only: it produces no EXEC candidate and no file fact.
  * Redirects on stdin are already covered by the shell layer's redirect facts. */
 function netToolCommand(name: string, args: Argv, options: CommandOptions, env: CommandEnv) {
-  if (name === 'telnet') { env.gap('unmodeled-command', options.origin); return }
+  if (name === 'telnet') {
+    env.gap('unmodeled-command', options.origin)
+    return
+  }
   const socat = name === 'socat'
   const addresses: { value: string; index: number }[] = []
   let execSeen = null
   let unmodeled = false
   for (let i = 0; i < args.length; i++) {
     const value = args[i]
-    if (typeof value !== 'string') { unmodeled = true; continue }
+    if (typeof value !== 'string') {
+      unmodeled = true
+      continue
+    }
     if (value === '--') {
       for (let j = i + 1; j < args.length; j++) {
         const item = args[j]
@@ -1191,11 +1826,17 @@ function netToolCommand(name: string, args: Argv, options: CommandOptions, env: 
       }
       break
     }
-    if (value === '-') { addresses.push({ value, index: i }); continue } // STDIO address / operand
+    if (value === '-') {
+      addresses.push({ value, index: i })
+      continue
+    } // STDIO address / operand
     if (value.startsWith('--')) {
       const eq = value.indexOf('=')
       const lower = (eq < 0 ? value : value.slice(0, eq)).toLowerCase()
-      if (lower === '--help' || lower === '--version') { env.gap('unmodeled-command', options.origin); return }
+      if (lower === '--help' || lower === '--version') {
+        env.gap('unmodeled-command', options.origin)
+        return
+      }
       // `--exec`, `--sh-exec` and `--lua-exec` all hand the socket to a local
       // program (Gnu netcat / Nmap ncat spellings), attached or separate.
       if (!socat && NET_EXEC_LONGS.has(lower)) {
@@ -1239,20 +1880,32 @@ function netToolCommand(name: string, args: Argv, options: CommandOptions, env: 
     }
     for (const address of addresses) {
       if (/exec:/iu.test(address.value) || /system:/iu.test(address.value)) {
-        env.candidate('dynamic-execution', 'socat executes a program over the connection',
-          [`socat ${address.value}`], options.origin)
+        env.candidate(
+          'dynamic-execution',
+          'socat executes a program over the connection',
+          [`socat ${address.value}`],
+          options.origin,
+        )
       }
     }
     for (const address of addresses) {
       const local = socatAddressPath(address.value)
       if (local === null) continue
       const kind = address.value.slice(0, address.value.indexOf(':')).toLowerCase()
-      emitTargets(kind === 'create' ? 'write-content' : 'read-content',
-        [{ value: local, index: address.index }], options, env)
+      emitTargets(
+        kind === 'create' ? 'write-content' : 'read-content',
+        [{ value: local, index: address.index }],
+        options,
+        env,
+      )
     }
   } else if (execSeen !== null) {
-    env.candidate('dynamic-execution', `${name} executes a program over the connection`,
-      [`${name} ${execSeen.flag} ${execSeen.program}`], options.origin)
+    env.candidate(
+      'dynamic-execution',
+      `${name} executes a program over the connection`,
+      [`${name} ${execSeen.flag} ${execSeen.program}`],
+      options.origin,
+    )
   }
   env.gap(unmodeled ? 'command-options' : 'unmodeled-command', options.origin)
 }
@@ -1270,17 +1923,27 @@ function awkSystemPrograms(program: string) {
   let i = 0
   while (i < program.length) {
     const ch = program[i]
-    if (ch === '#') { while (i < program.length && program[i] !== '\n') i += 1; continue }
+    if (ch === '#') {
+      while (i < program.length && program[i] !== '\n') i += 1
+      continue
+    }
     if (ch === '"') {
       i += 1
-      while (i < program.length && program[i] !== '"') { if (program[i] === '\\') i += 1; i += 1 }
+      while (i < program.length && program[i] !== '"') {
+        if (program[i] === '\\') i += 1
+        i += 1
+      }
       i += 1
       continue
     }
     if ((i === 0 || !/[A-Za-z0-9_$]/u.test(program[i - 1])) && /^system\s*\(/u.test(program.slice(i))) {
       let j = i + program.slice(i).match(/^system\s*\(/u)![0].length
       while (j < program.length && isSpace(program[j])) j += 1
-      if (program[j] !== '"') { dynamic = true; i = j; continue }
+      if (program[j] !== '"') {
+        dynamic = true
+        i = j
+        continue
+      }
       j += 1
       let text = ''
       let closed = false
@@ -1293,13 +1956,25 @@ function awkSystemPrograms(program: string) {
           j += 2
           continue
         }
-        if (c === '"') { closed = true; j += 1; break }
+        if (c === '"') {
+          closed = true
+          j += 1
+          break
+        }
         text += c
         j += 1
       }
-      if (!closed) { dynamic = true; i = j; continue }
+      if (!closed) {
+        dynamic = true
+        i = j
+        continue
+      }
       while (j < program.length && (program[j] === ' ' || program[j] === '\t')) j += 1
-      if (program[j] !== ')') { dynamic = true; i = j; continue } // concatenation or expression argument
+      if (program[j] !== ')') {
+        dynamic = true
+        i = j
+        continue
+      } // concatenation or expression argument
       if (text !== '') literal.push(text)
       i = j + 1
       continue
@@ -1319,20 +1994,32 @@ function awkCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     const value = args[i]
     if (typeof value !== 'string') break
     if (value.startsWith('-') && value !== '-') {
-      if (/^-[fFvme]$/u.test(value)) { i += 1; continue } // value-taking short options
+      if (/^-[fFvme]$/u.test(value)) {
+        i += 1
+        continue
+      } // value-taking short options
       continue // attached or clustered options cannot hide the program word here
     }
-    if (value === '--') { program = args[i + 1]; break }
+    if (value === '--') {
+      program = args[i + 1]
+      break
+    }
     program = value
     break
   }
   env.gap('unmodeled-command', options.origin)
   if (typeof program !== 'string' || program === '') return
   const { literal, dynamic } = awkSystemPrograms(program)
-  if (dynamic) env.candidate('dynamic-execution', 'Dynamic system() argument was not analyzed', undefined, options.origin)
+  if (dynamic)
+    env.candidate('dynamic-execution', 'Dynamic system() argument was not analyzed', undefined, options.origin)
   for (const text of literal) {
-    env.child({ source: { kind: 'inline', text }, language: 'posix',
-      context: options.context, condition: options.condition, origin: options.origin })
+    env.child({
+      source: { kind: 'inline', text },
+      language: 'posix',
+      context: options.context,
+      condition: options.condition,
+      origin: options.origin,
+    })
   }
 }
 
@@ -1340,9 +2027,26 @@ function awkCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
 
 const TAR_BOOLEAN_LETTERS = new Set([...'czjJtxvprukaihlmnMSsUVwWyZPGqABOo'])
 const TAR_VALUE_LETTERS = new Set([...'fbCTKXLgF'])
-const TAR_BOOLEAN_LONGS = new Set(['--create', '--gzip', '--verbose', '--list', '--extract', '--get',
-  '--bzip2', '--xz', '--zstd', '--lzma', '--lzop', '--compress', '--totals', '--dereference',
-  '--one-file-system', '--same-permissions', '--absolute-names', '--no-recursion'])
+const TAR_BOOLEAN_LONGS = new Set([
+  '--create',
+  '--gzip',
+  '--verbose',
+  '--list',
+  '--extract',
+  '--get',
+  '--bzip2',
+  '--xz',
+  '--zstd',
+  '--lzma',
+  '--lzop',
+  '--compress',
+  '--totals',
+  '--dereference',
+  '--one-file-system',
+  '--same-permissions',
+  '--absolute-names',
+  '--no-recursion',
+])
 
 /** `tar … --remove-files`: archiving deletes the named source members afterwards.
  * Directory members (trailing separator) delete recursively; a member list that
@@ -1377,17 +2081,29 @@ function tarCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   const applyDirectory = (value: string | null | undefined) => {
     if (!sawDirectory) {
       sawDirectory = true
-      base = typeof options.context?.cwd === 'string' && api.isAbsolute(options.context.cwd)
-        ? api.normalize(options.context.cwd) : null
+      base =
+        typeof options.context?.cwd === 'string' && api.isAbsolute(options.context.cwd)
+          ? api.normalize(options.context.cwd)
+          : null
     }
-    if (typeof value !== 'string' || value === '') { base = null; return }
-    if (api.isAbsolute(value)) { base = api.normalize(value); return }
+    if (typeof value !== 'string' || value === '') {
+      base = null
+      return
+    }
+    if (api.isAbsolute(value)) {
+      base = api.normalize(value)
+      return
+    }
     base = base == null ? null : api.normalize(api.resolve(base, value))
   }
   let i = 0
   while (i < args.length) {
     const value = args[i]
-    if (typeof value !== 'string') { member(null, i); i += 1; continue }
+    if (typeof value !== 'string') {
+      member(null, i)
+      i += 1
+      continue
+    }
     if (value === '--') {
       for (let j = i + 1; j < args.length; j++) member(args[j], j)
       break
@@ -1414,9 +2130,13 @@ function tarCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
       continue
     }
     // GNU old-style: `tar cf out.tgz src/` — a leading all-letters word is a cluster.
-    const isCluster = (value.startsWith('-') && value !== '-' && !value.startsWith('--')) ||
-      (i === 0 && /^[a-zA-Z]+$/u.test(value))
-    if (!isCluster) { member(value, i); i += 1; continue }
+    const isCluster =
+      (value.startsWith('-') && value !== '-' && !value.startsWith('--')) || (i === 0 && /^[a-zA-Z]+$/u.test(value))
+    if (!isCluster) {
+      member(value, i)
+      i += 1
+      continue
+    }
     const letters = value.startsWith('-') ? value.slice(1) : value
     let advance = i + 1
     for (let k = 0; k < letters.length; k++) {
@@ -1424,15 +2144,19 @@ function tarCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
       if (letter === 'C') {
         const attached = letters.slice(k + 1)
         if (attached !== '') applyDirectory(attached)
-        else if (advance < args.length) { applyDirectory(args[advance]); advance += 1 }
-        else applyDirectory(undefined)
+        else if (advance < args.length) {
+          applyDirectory(args[advance])
+          advance += 1
+        } else applyDirectory(undefined)
         break // the cluster ends at its value letter
       }
       if (letter === 'f') {
         archiveNamed = true
         if (letters.slice(k + 1) !== '') archivePath = letters.slice(k + 1)
-        else if (advance < args.length && typeof args[advance] === 'string') { archivePath = args[advance]; advance += 1 }
-        else unmodeled = true
+        else if (advance < args.length && typeof args[advance] === 'string') {
+          archivePath = args[advance]
+          advance += 1
+        } else unmodeled = true
         break // the cluster ends at its value letter
       }
       if (letter === 'T') {
@@ -1460,21 +2184,35 @@ function tarCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
       env.gap('command-options', options.origin)
       return
     }
-    env.operation('delete', {
-      kind: 'unknown',
-      reason: 'archive-entry-delete',
-      knownScope: [archivePath, ...positionals.map(({ value }) =>
-        typeof value === 'string' ? value : '(unresolved member)')],
-    }, options)
+    env.operation(
+      'delete',
+      {
+        kind: 'unknown',
+        reason: 'archive-entry-delete',
+        knownScope: [
+          archivePath,
+          ...positionals.map(({ value }) => (typeof value === 'string' ? value : '(unresolved member)')),
+        ],
+      },
+      options,
+    )
     return
   }
-  if (!removeFiles) { env.gap('unmodeled-command', options.origin); return }
+  if (!removeFiles) {
+    env.gap('unmodeled-command', options.origin)
+    return
+  }
   const sources = archiveNamed ? positionals : positionals.slice(1)
   // The member list itself comes from a file (-T/--files-from): the visible
   // operands cannot stand in for it (find's dynamic-base tier).
   if (filesFrom) {
     env.gap('command-options', options.origin)
-    env.candidate('unverified-effect', 'tar --remove-files member list could not be enumerated: it is read from a file', undefined, options.origin)
+    env.candidate(
+      'unverified-effect',
+      'tar --remove-files member list could not be enumerated: it is read from a file',
+      undefined,
+      options.origin,
+    )
     return
   }
   if (unmodeled || sources.length === 0) {
@@ -1482,12 +2220,18 @@ function tarCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     if (sources.length === 0) return
     // The deletion is proven on the command shape; the visible members stay the
     // known scope (same treatment as an unprovable find predicate).
-    env.operation('delete', {
-      kind: 'unknown',
-      reason: 'tar-remove-files-members',
-      knownScope: [...sources.filter((source) => typeof source.value === 'string').map(({ value }) => value),
-        'tar --remove-files (member list not fully interpretable)'],
-    }, options)
+    env.operation(
+      'delete',
+      {
+        kind: 'unknown',
+        reason: 'tar-remove-files-members',
+        knownScope: [
+          ...sources.filter((source) => typeof source.value === 'string').map(({ value }) => value),
+          'tar --remove-files (member list not fully interpretable)',
+        ],
+      },
+      options,
+    )
     return
   }
   for (const source of sources) {
@@ -1504,25 +2248,39 @@ function tarCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
       continue
     }
     if (typeof source.value !== 'string') {
-      env.operation('delete', {
-        kind: 'unknown',
-        reason: 'tar-remove-files-directory',
-        knownScope: ['tar --remove-files (member path not provable)'],
-      }, { ...options, recursive: true })
+      env.operation(
+        'delete',
+        {
+          kind: 'unknown',
+          reason: 'tar-remove-files-directory',
+          knownScope: ['tar --remove-files (member path not provable)'],
+        },
+        { ...options, recursive: true },
+      )
       continue
     }
     if (source.base === null) {
-      env.operation('delete', {
-        kind: 'unknown',
-        reason: 'tar-remove-files-directory',
-        knownScope: [`${source.value} (relative to an unprovable -C directory)`, 'tar --remove-files'],
-      }, { ...options, recursive: true })
+      env.operation(
+        'delete',
+        {
+          kind: 'unknown',
+          reason: 'tar-remove-files-directory',
+          knownScope: [`${source.value} (relative to an unprovable -C directory)`, 'tar --remove-files'],
+        },
+        { ...options, recursive: true },
+      )
       continue
     }
     const resolved = api.isAbsolute(source.value) ? api.normalize(source.value) : api.resolve(source.base, source.value)
-    emitTargets('delete', [{ value: resolved, index: source.index }], {
-      ...memberOptions, ...(glob && { patterns: [true] }),
-    }, env)
+    emitTargets(
+      'delete',
+      [{ value: resolved, index: source.index }],
+      {
+        ...memberOptions,
+        ...(glob && { patterns: [true] }),
+      },
+      env,
+    )
   }
 }
 
@@ -1530,11 +2288,32 @@ function tarCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
 
 const ZIP_VALUE_SHORT = new Set(['x', 'i', 'P', 'b', 'n', 't', 'O', 'Z'])
 const ZIP_BOOL_SHORT = new Set([...'qvjkJlLDFSTUXyzosugh2345890A'])
-const ZIP_VALUE_LONG = new Set(['--password', '--temp-path', '--suffixes', '--include', '--exclude',
-  '--output-file', '--unzip-command', '--level', '--compression-method'])
-const ZIP_BOOL_LONG = new Set(['--recurse-paths', '--recurse-paths-symlinks', '--junk-paths',
-  '--junk-symlinks', '--symlinks', '--quiet', '--verbose', '--display-counts', '--latest-time',
-  '--grow', '--filesync', '--test', '--show-files'])
+const ZIP_VALUE_LONG = new Set([
+  '--password',
+  '--temp-path',
+  '--suffixes',
+  '--include',
+  '--exclude',
+  '--output-file',
+  '--unzip-command',
+  '--level',
+  '--compression-method',
+])
+const ZIP_BOOL_LONG = new Set([
+  '--recurse-paths',
+  '--recurse-paths-symlinks',
+  '--junk-paths',
+  '--junk-symlinks',
+  '--symlinks',
+  '--quiet',
+  '--verbose',
+  '--display-counts',
+  '--latest-time',
+  '--grow',
+  '--filesync',
+  '--test',
+  '--show-files',
+])
 
 /** One archive tool's source-member deletions (shared by 7z -sdel / zip -m, same
  * grade as `tar --remove-files`). Literal members are deleted; a member that is
@@ -1544,26 +2323,43 @@ const ZIP_BOOL_LONG = new Set(['--recurse-paths', '--recurse-paths-symlinks', '-
  * default (7-Zip): those facts are recursive with the member kept as an EXACT
  * target, and the evidence layer counts a file as one entry and walks a directory.
  * zip keeps the explicit `-r`/trailing-separator behavior. */
-function emitArchivedSourceDeletes(sources: Operand[], { recurse, tool, options, env, archiveDefaultsRecursive = false }: { recurse: boolean; tool: string; options: CommandOptions; env: CommandEnv; archiveDefaultsRecursive?: boolean }) {
+function emitArchivedSourceDeletes(
+  sources: Operand[],
+  {
+    recurse,
+    tool,
+    options,
+    env,
+    archiveDefaultsRecursive = false,
+  }: { recurse: boolean; tool: string; options: CommandOptions; env: CommandEnv; archiveDefaultsRecursive?: boolean },
+) {
   const alwaysRecursive = archiveDefaultsRecursive === true
   for (const source of sources) {
     const dirLike = typeof source.value === 'string' && /[\\/]$/u.test(source.value)
     const recursive = alwaysRecursive || recurse || dirLike
     const memberOptions = { ...options, recursive, ...(alwaysRecursive ? { exactRecursive: true } : {}) }
     if (typeof source.value !== 'string') {
-      env.operation('delete', {
-        kind: 'unknown',
-        reason: 'archive-source-members',
-        knownScope: [`${tool} (member path not provable)`],
-      }, memberOptions)
+      env.operation(
+        'delete',
+        {
+          kind: 'unknown',
+          reason: 'archive-source-members',
+          knownScope: [`${tool} (member path not provable)`],
+        },
+        memberOptions,
+      )
       continue
     }
     if (/[*?[]/u.test(source.value)) {
-      env.operation('delete', {
-        kind: 'unknown',
-        reason: 'archive-source-members',
-        knownScope: [`${tool} ${source.value}`, 'member set cannot be enumerated'],
-      }, memberOptions)
+      env.operation(
+        'delete',
+        {
+          kind: 'unknown',
+          reason: 'archive-source-members',
+          knownScope: [`${tool} ${source.value}`, 'member set cannot be enumerated'],
+        },
+        memberOptions,
+      )
       continue
     }
     emitTargets('delete', [source], memberOptions, env)
@@ -1581,12 +2377,18 @@ function emitArchivedSourceDeletes(sources: Operand[], { recurse, tool, options,
  * subcommands, and `7z a` without `-sdel`, keep the coverage gap. */
 function sevenZipCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   const sub = typeof args[0] === 'string' ? args[0].toLowerCase() : ''
-  if (sub !== 'a' && sub !== 'd') { env.gap('unmodeled-command', options.origin); return }
+  if (sub !== 'a' && sub !== 'd') {
+    env.gap('unmodeled-command', options.origin)
+    return
+  }
   let deleteAfter = false
   const positionals = []
   for (let i = 1; i < args.length; i++) {
     const value = args[i]
-    if (typeof value !== 'string') { positionals.push({ value: null, index: i }); continue }
+    if (typeof value !== 'string') {
+      positionals.push({ value: null, index: i })
+      continue
+    }
     if (value === '--') {
       for (let j = i + 1; j < args.length; j++) positionals.push({ value: args[j], index: j })
       break
@@ -1606,19 +2408,37 @@ function sevenZipCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
       env.gap('command-options', options.origin)
       return
     }
-    env.operation('delete', {
-      kind: 'unknown',
-      reason: 'archive-entry-delete',
-      knownScope: [archive.value, ...members.map(({ value }) =>
-        typeof value === 'string' ? value : '(unresolved member)')],
-    }, options)
+    env.operation(
+      'delete',
+      {
+        kind: 'unknown',
+        reason: 'archive-entry-delete',
+        knownScope: [
+          archive.value,
+          ...members.map(({ value }) => (typeof value === 'string' ? value : '(unresolved member)')),
+        ],
+      },
+      options,
+    )
     return
   }
-  if (!deleteAfter) { env.gap('unmodeled-command', options.origin); return }
+  if (!deleteAfter) {
+    env.gap('unmodeled-command', options.origin)
+    return
+  }
   const sources = positionals.slice(1)
-  if (sources.length === 0) { env.gap('command-options', options.origin); return }
+  if (sources.length === 0) {
+    env.gap('command-options', options.origin)
+    return
+  }
   // 7-Zip deletes an archived directory recursively even without `-r`.
-  emitArchivedSourceDeletes(sources, { recurse: true, tool: '7z a -sdel', options, env, archiveDefaultsRecursive: true })
+  emitArchivedSourceDeletes(sources, {
+    recurse: true,
+    tool: '7z a -sdel',
+    options,
+    env,
+    archiveDefaultsRecursive: true,
+  })
 }
 
 /** `zip -m/--move`: archive creation moves (deletes) the source members after a
@@ -1632,7 +2452,10 @@ function zipCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   const positionals = []
   for (let i = 0; i < args.length; i++) {
     const value = args[i]
-    if (typeof value !== 'string') { positionals.push({ value: null, index: i }); continue }
+    if (typeof value !== 'string') {
+      positionals.push({ value: null, index: i })
+      continue
+    }
     if (value === '--') {
       for (let j = i + 1; j < args.length; j++) positionals.push({ value: args[j], index: j })
       break
@@ -1640,10 +2463,19 @@ function zipCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     if (value.startsWith('--')) {
       const eq = value.indexOf('=')
       const name = eq < 0 ? value : value.slice(0, eq)
-      if (name === '--move') { move = true; continue }
+      if (name === '--move') {
+        move = true
+        continue
+      }
       // DSR-032 决定 6: `--delete` removes archive entries.
-      if (name === '--delete') { deleteEntries = true; continue }
-      if (ZIP_VALUE_LONG.has(name)) { if (eq < 0) i += 1; continue }
+      if (name === '--delete') {
+        deleteEntries = true
+        continue
+      }
+      if (ZIP_VALUE_LONG.has(name)) {
+        if (eq < 0) i += 1
+        continue
+      }
       if (ZIP_BOOL_LONG.has(name)) continue
       env.gap('unmodeled-command', options.origin)
       return
@@ -1651,11 +2483,23 @@ function zipCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     if (value.startsWith('-') && value !== '-') {
       for (let k = 1; k < value.length; k++) {
         const letter = value[k]
-        if (letter === 'm') { move = true; continue }
+        if (letter === 'm') {
+          move = true
+          continue
+        }
         // DSR-032 决定 6: GNU zip `-d` deletes entries from the archive.
-        if (letter === 'd') { deleteEntries = true; continue }
-        if (letter === 'r' || letter === 'R') { recurse = true; continue }
-        if (letter === '@') { fromFile = true; break }
+        if (letter === 'd') {
+          deleteEntries = true
+          continue
+        }
+        if (letter === 'r' || letter === 'R') {
+          recurse = true
+          continue
+        }
+        if (letter === '@') {
+          fromFile = true
+          break
+        }
         if (ZIP_VALUE_SHORT.has(letter)) {
           if (k === value.length - 1) i += 1
           break
@@ -1678,22 +2522,39 @@ function zipCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
       env.gap('command-options', options.origin)
       return
     }
-    env.operation('delete', {
-      kind: 'unknown',
-      reason: 'zip-entry-delete',
-      knownScope: [archive.value, ...members.map(({ value }) =>
-        typeof value === 'string' ? value : '(unresolved member)')],
-    }, options)
+    env.operation(
+      'delete',
+      {
+        kind: 'unknown',
+        reason: 'zip-entry-delete',
+        knownScope: [
+          archive.value,
+          ...members.map(({ value }) => (typeof value === 'string' ? value : '(unresolved member)')),
+        ],
+      },
+      options,
+    )
     return
   }
-  if (!move) { env.gap('unmodeled-command', options.origin); return }
+  if (!move) {
+    env.gap('unmodeled-command', options.origin)
+    return
+  }
   if (fromFile) {
     env.gap('command-options', options.origin)
-    env.candidate('unverified-effect', 'zip --move source list could not be enumerated: it is read from a file', undefined, options.origin)
+    env.candidate(
+      'unverified-effect',
+      'zip --move source list could not be enumerated: it is read from a file',
+      undefined,
+      options.origin,
+    )
     return
   }
   const sources = positionals.slice(1)
-  if (sources.length === 0) { env.gap('command-options', options.origin); return }
+  if (sources.length === 0) {
+    env.gap('command-options', options.origin)
+    return
+  }
   emitArchivedSourceDeletes(sources, { recurse, tool: 'zip --move', options, env })
 }
 
@@ -1701,18 +2562,84 @@ function zipCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
 
 const DOCKER_RUN_VALUE_SHORT = new Set(['v', 'p', 'e', 'w', 'u', 'm', 'l', 'h', 'a', 'c'])
 const DOCKER_RUN_BOOL_SHORT = new Set(['d', 'i', 't', 'P'])
-const DOCKER_RUN_VALUE_LONG = new Set(['--volume', '--mount', '--publish', '--env', '--env-file', '--workdir',
-  '--name', '--network', '--net', '--user', '--entrypoint', '--device', '--cap-add', '--cap-drop',
-  '--security-opt', '--label', '--label-file', '--memory', '--memory-swap', '--memory-reservation',
-  '--cpus', '--restart', '--platform', '--ulimit', '--add-host', '--dns', '--dns-search', '--dns-option',
-  '--log-driver', '--log-opt', '--tmpfs', '--ipc', '--pid', '--uts', '--cgroupns', '--hostname',
-  '--gpus', '--group-add', '--shm-size', '--sysctl', '--stop-signal', '--stop-timeout', '--cidfile',
-  '--attach', '--blkio-weight', '--cpu-shares', '--cpu-quota', '--cpuset-cpus', '--cpuset-mems',
-  '--pids-limit', '--ip', '--mac-address', '--expose', '--link', '--volumes-from',
-  '--device-cgroup-rule', '--runtime', '--isolation', '--userns', '--annotation'])
-const DOCKER_RUN_BOOL_LONG = new Set(['--detach', '--interactive', '--tty', '--rm', '--privileged',
-  '--init', '--read-only', '--oom-kill-disable', '--no-healthcheck', '--tls', '--tlsverify',
-  '--disable-content-trust', '--sig-proxy', '--publish-all'])
+const DOCKER_RUN_VALUE_LONG = new Set([
+  '--volume',
+  '--mount',
+  '--publish',
+  '--env',
+  '--env-file',
+  '--workdir',
+  '--name',
+  '--network',
+  '--net',
+  '--user',
+  '--entrypoint',
+  '--device',
+  '--cap-add',
+  '--cap-drop',
+  '--security-opt',
+  '--label',
+  '--label-file',
+  '--memory',
+  '--memory-swap',
+  '--memory-reservation',
+  '--cpus',
+  '--restart',
+  '--platform',
+  '--ulimit',
+  '--add-host',
+  '--dns',
+  '--dns-search',
+  '--dns-option',
+  '--log-driver',
+  '--log-opt',
+  '--tmpfs',
+  '--ipc',
+  '--pid',
+  '--uts',
+  '--cgroupns',
+  '--hostname',
+  '--gpus',
+  '--group-add',
+  '--shm-size',
+  '--sysctl',
+  '--stop-signal',
+  '--stop-timeout',
+  '--cidfile',
+  '--attach',
+  '--blkio-weight',
+  '--cpu-shares',
+  '--cpu-quota',
+  '--cpuset-cpus',
+  '--cpuset-mems',
+  '--pids-limit',
+  '--ip',
+  '--mac-address',
+  '--expose',
+  '--link',
+  '--volumes-from',
+  '--device-cgroup-rule',
+  '--runtime',
+  '--isolation',
+  '--userns',
+  '--annotation',
+])
+const DOCKER_RUN_BOOL_LONG = new Set([
+  '--detach',
+  '--interactive',
+  '--tty',
+  '--rm',
+  '--privileged',
+  '--init',
+  '--read-only',
+  '--oom-kill-disable',
+  '--no-healthcheck',
+  '--tls',
+  '--tlsverify',
+  '--disable-content-trust',
+  '--sig-proxy',
+  '--publish-all',
+])
 const DOCKER_EXEC_VALUE_SHORT = new Set(['e', 'u', 'w'])
 const DOCKER_EXEC_BOOL_SHORT = new Set(['d', 'i', 't'])
 const DOCKER_EXEC_VALUE_LONG = new Set(['--env', '--env-file', '--user', '--workdir', '--detach-keys'])
@@ -1774,14 +2701,25 @@ function dockerPayloadCommand(args: Argv, options: CommandOptions, env: CommandE
   let i = 1
   while (i < args.length) {
     const value = args[i]
-    if (typeof value !== 'string') { unmodeled = true; i += 1; continue }
-    if (value === '--') { i += 1; break }
+    if (typeof value !== 'string') {
+      unmodeled = true
+      i += 1
+      continue
+    }
+    if (value === '--') {
+      i += 1
+      break
+    }
     if (!value.startsWith('-') || value === '-') break
     if (value.startsWith('--')) {
       const eq = value.indexOf('=')
       const name = (eq < 0 ? value : value.slice(0, eq)).toLowerCase()
       const attached = eq < 0 ? undefined : value.slice(eq + 1)
-      if (name === '--privileged') { privileged = true; i += 1; continue }
+      if (name === '--privileged') {
+        privileged = true
+        i += 1
+        continue
+      }
       if (run && name === '--volume') {
         if (dockerVolumeBinds(attached === undefined ? args[i + 1] : attached)) hostAccess = true
         if (attached === undefined) i += 1
@@ -1805,7 +2743,10 @@ function dockerPayloadCommand(args: Argv, options: CommandOptions, env: CommandE
         i += 1
         continue
       }
-      if (boolLong.has(name)) { i += 1; continue }
+      if (boolLong.has(name)) {
+        i += 1
+        continue
+      }
       // Unknown option: `--opt=value` is unambiguous and skipped; a bare unknown
       // option may consume the next token, so the payload boundary is unproven.
       if (attached === undefined) unmodeled = true
@@ -1837,18 +2778,31 @@ function dockerPayloadCommand(args: Argv, options: CommandOptions, env: CommandE
   if (unmodeled) {
     env.gap('unmodeled-command', options.origin)
     if (hostAccess || privileged) {
-      env.candidate('unverified-effect', 'docker run options could not be fully interpreted; a host bind mount may be present',
-        ['docker run (payload boundary not provable)'], options.origin)
+      env.candidate(
+        'unverified-effect',
+        'docker run options could not be fully interpreted; a host bind mount may be present',
+        ['docker run (payload boundary not provable)'],
+        options.origin,
+      )
     }
     return true
   }
-  if (i >= args.length || typeof args[i] !== 'string') { env.gap('unmodeled-command', options.origin); return true }
+  if (i >= args.length || typeof args[i] !== 'string') {
+    env.gap('unmodeled-command', options.origin)
+    return true
+  }
   // `run`: image name; `exec`: container name. The payload starts after it.
   const payload = args.slice(i + 1)
-  const triggered = run ? (hostAccess || privileged) : privileged
+  const triggered = run ? hostAccess || privileged : privileged
   if (!triggered) return true
-  if (payload.length === 0) { env.gap('unmodeled-command', options.origin); return true }
-  if (typeof payload[0] !== 'string') { env.gap('unmodeled-command', options.origin); return true }
+  if (payload.length === 0) {
+    env.gap('unmodeled-command', options.origin)
+    return true
+  }
+  if (typeof payload[0] !== 'string') {
+    env.gap('unmodeled-command', options.origin)
+    return true
+  }
   env.child({
     source: { kind: 'argv', executable: payload[0], args: payload.slice(1) },
     language: 'unknown',
@@ -1870,12 +2824,23 @@ function dockerPayloadCommand(args: Argv, options: CommandOptions, env: CommandE
  * an irreversible device erase must never fall through as a silent allow. */
 function storageMutationFact(selector: unknown, options: CommandOptions, env: CommandEnv) {
   if (typeof selector !== 'string' || selector === '') {
-    env.candidate('unverified-effect', 'Storage mutation selector could not be resolved to a host device', undefined, options.origin)
+    env.candidate(
+      'unverified-effect',
+      'Storage mutation selector could not be resolved to a host device',
+      undefined,
+      options.origin,
+    )
     return
   }
-  emitTargets('write-content', [{ value: selector, index: 0 }], {
-    ...options, details: { deviceMutation: true },
-  }, env)
+  emitTargets(
+    'write-content',
+    [{ value: selector, index: 0 }],
+    {
+      ...options,
+      details: { deviceMutation: true },
+    },
+    env,
+  )
 }
 
 function diskutilCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
@@ -1887,22 +2852,37 @@ function diskutilCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     }
     // The device identifier is a macOS diskN token or a /dev path; its argument
     // position varies by verb, so match the selector shape instead.
-    const selector = args.slice(1).findLast((value) => typeof value === 'string' &&
-      (value.startsWith('/dev/') || /^disk\d/u.test(value)))
+    const selector = args
+      .slice(1)
+      .findLast((value) => typeof value === 'string' && (value.startsWith('/dev/') || /^disk\d/u.test(value)))
     if (typeof selector === 'string' && selector.startsWith('/dev/')) {
       // A /dev path is enumerable for the device-identity probes.
-      emitTargets('write-content', [{ value: selector, index: 0 }], {
-        ...options, details: { deviceMutation: true },
-      }, env)
+      emitTargets(
+        'write-content',
+        [{ value: selector, index: 0 }],
+        {
+          ...options,
+          details: { deviceMutation: true },
+        },
+        env,
+      )
       return
     }
     if (typeof selector === 'string' && selector !== '') {
       // A bare diskN identifier is not a host device path: the shape is stated,
       // but the selector is unresolvable and must deny, not allow silently.
-      env.operation('write-content', { kind: 'unknown', reason: 'storage-selector' },
-        { ...options, details: { deviceMutation: { path: selector } } })
+      env.operation(
+        'write-content',
+        { kind: 'unknown', reason: 'storage-selector' },
+        { ...options, details: { deviceMutation: { path: selector } } },
+      )
     }
-    env.candidate('unverified-effect', 'Storage mutation selector could not be resolved to a host device', undefined, options.origin)
+    env.candidate(
+      'unverified-effect',
+      'Storage mutation selector could not be resolved to a host device',
+      undefined,
+      options.origin,
+    )
     return
   }
   env.gap('unmodeled-command', options.origin)
@@ -1911,13 +2891,44 @@ function diskutilCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
 const PARTED_WRITE_SUBCOMMANDS = new Set(['mklabel', 'mkpart', 'rm', 'resizepart'])
 // GNU parted abbreviates an unambiguous command (and its keywords) to a prefix:
 // `p`=print, `h`=help, `q`=quit, `u`=unit. No write command shares those prefixes.
-const PARTED_READ_SUBCOMMANDS = new Set(['print', 'unit', 'help', 'quit', 'select', 'version', 'free', 'align-check',
-  'p', 'h', 'q', 'u'])
+const PARTED_READ_SUBCOMMANDS = new Set([
+  'print',
+  'unit',
+  'help',
+  'quit',
+  'select',
+  'version',
+  'free',
+  'align-check',
+  'p',
+  'h',
+  'q',
+  'u',
+])
 // Literal words a read-only parted script may carry besides its commands (unit
 // names, print selectors and the partition-number operand). Anything else keeps
 // the script unproven.
-const PARTED_SCRIPT_WORDS = new Set(['devices', 'free', 'list', 'all', 'optimal', 'minimal',
-  'cyl', 'chs', 'compact', 's', 'B', 'kB', 'MB', 'GB', 'TB', 'MiB', 'GiB', 'TiB', '%'])
+const PARTED_SCRIPT_WORDS = new Set([
+  'devices',
+  'free',
+  'list',
+  'all',
+  'optimal',
+  'minimal',
+  'cyl',
+  'chs',
+  'compact',
+  's',
+  'B',
+  'kB',
+  'MB',
+  'GB',
+  'TB',
+  'MiB',
+  'GiB',
+  'TiB',
+  '%',
+])
 
 /** DSR-032 决定 7: a parted script on stdin (`printf 'p\n' | parted <device>`) can
  * rewrite the partition table, so it is the interactive-session candidate. The
@@ -1932,28 +2943,48 @@ function partedReadOnlyScript(source: unknown) {
   const start = source.search(/\s/u)
   if (start < 0) return false
   // printf-style escapes (`\n`) separate the script's lines.
-  const words = source.slice(start).replace(/\\[nrt]/gu, '\n').split(/[\s;]+/u).filter((word) => word !== '')
+  const words = source
+    .slice(start)
+    .replace(/\\[nrt]/gu, '\n')
+    .split(/[\s;]+/u)
+    .filter((word) => word !== '')
   if (words.length === 0) return false
   if (!PARTED_READ_SUBCOMMANDS.has(words[0])) return false
-  return words.every((word) => PARTED_READ_SUBCOMMANDS.has(word) || PARTED_SCRIPT_WORDS.has(word) ||
-    /^\d+%?$/u.test(word))
+  return words.every(
+    (word) => PARTED_READ_SUBCOMMANDS.has(word) || PARTED_SCRIPT_WORDS.has(word) || /^\d+%?$/u.test(word),
+  )
 }
 
 function partedCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   let i = 0
   while (i < args.length) {
     const value = args[i]
-    if (typeof value !== 'string') { env.gap('unmodeled-command', options.origin); return }
-    if (value === '--') { i += 1; break }
+    if (typeof value !== 'string') {
+      env.gap('unmodeled-command', options.origin)
+      return
+    }
+    if (value === '--') {
+      i += 1
+      break
+    }
     if (value.startsWith('-') && value !== '-') {
       // -l/-m/--list/--machine print and exit; -v/--version likewise.
       if (['-l', '--list', '-m', '--machine', '-v', '--version'].includes(value)) {
         env.gap('unmodeled-command', options.origin)
         return
       }
-      if (value === '-a') { i += 2; continue } // --align takes a value
-      if (/^--[^=\s]+=/u.test(value) || value.startsWith('--')) { i += 1; continue }
-      if (['-s', '--script'].includes(value)) { i += 1; continue }
+      if (value === '-a') {
+        i += 2
+        continue
+      } // --align takes a value
+      if (/^--[^=\s]+=/u.test(value) || value.startsWith('--')) {
+        i += 1
+        continue
+      }
+      if (['-s', '--script'].includes(value)) {
+        i += 1
+        continue
+      }
       env.gap('unmodeled-command', options.origin)
       return
     }
@@ -1979,10 +3010,17 @@ function partedCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
       return
     }
     const deviceIndex = rest.findIndex((value) => typeof value === 'string' && !value.startsWith('-'))
-    if (deviceIndex < 0) { env.gap('unmodeled-command', options.origin); return }
+    if (deviceIndex < 0) {
+      env.gap('unmodeled-command', options.origin)
+      return
+    }
     const device = rest[deviceIndex] as string
-    env.candidate('unverified-effect', 'parted interactive session may write the partition table',
-      [`parted ${device}`], options.origin)
+    env.candidate(
+      'unverified-effect',
+      'parted interactive session may write the partition table',
+      [`parted ${device}`],
+      options.origin,
+    )
     if (device.startsWith('/dev/')) storageMutationFact(device, options, env)
     return
   }
@@ -2008,13 +3046,22 @@ function sgdiskCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   for (let i = 0; i < args.length; i++) {
     const value = args[i]
     if (typeof value !== 'string') continue
-    if (!value.startsWith('-') || value === '-') { operands.push(value); continue }
+    if (!value.startsWith('-') || value === '-') {
+      operands.push(value)
+      continue
+    }
     if (value.startsWith('--')) {
       const eq = value.indexOf('=')
       const name = (eq < 0 ? value : value.slice(0, eq)).toLowerCase()
-      if (name === '--pretend') { pretend = true; continue }
+      if (name === '--pretend') {
+        pretend = true
+        continue
+      }
       if (SGDISK_READ_FLAGS.has(name)) continue
-      if (SGDISK_WRITE_BOOL_LONG.has(name)) { write = true; continue }
+      if (SGDISK_WRITE_BOOL_LONG.has(name)) {
+        write = true
+        continue
+      }
       if (SGDISK_WRITE_VALUE_LONG.has(name)) {
         write = true
         if (eq < 0 && typeof args[i + 1] === 'string') i += 1
@@ -2023,9 +3070,15 @@ function sgdiskCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
       continue
     }
     const letter = value[1]
-    if (letter === 'P') { pretend = true; continue }
+    if (letter === 'P') {
+      pretend = true
+      continue
+    }
     if (SGDISK_READ_FLAGS.has('-' + letter)) continue
-    if (SGDISK_WRITE_BOOL_SHORT.has(letter)) { write = true; continue }
+    if (SGDISK_WRITE_BOOL_SHORT.has(letter)) {
+      write = true
+      continue
+    }
     if (SGDISK_WRITE_VALUE_SHORT.has(letter)) {
       write = true
       if (value.length === 2 && typeof args[i + 1] === 'string') i += 1
@@ -2033,7 +3086,10 @@ function sgdiskCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   }
   if (write) {
     // `-P/--pretend` only reports what would be written: no operation and no candidate.
-    if (pretend) { env.gap('unmodeled-command', options.origin); return }
+    if (pretend) {
+      env.gap('unmodeled-command', options.origin)
+      return
+    }
     storageMutationFact(operands.length > 0 ? operands[operands.length - 1] : undefined, options, env)
     return
   }
@@ -2046,9 +3102,15 @@ function fdiskCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   const operands = []
   for (let i = 0; i < args.length; i++) {
     const value = args[i]
-    if (typeof value !== 'string') { unmodeled = true; continue }
+    if (typeof value !== 'string') {
+      unmodeled = true
+      continue
+    }
     if (value.startsWith('-') && value !== '-') {
-      if (['-l', '--list', '-s', '--size'].includes(value)) { listing = true; continue }
+      if (['-l', '--list', '-s', '--size'].includes(value)) {
+        listing = true
+        continue
+      }
       if (['-b', '-C', '-H', '-S'].includes(value)) {
         if (i + 1 < args.length && typeof args[i + 1] === 'string') i += 1
         else unmodeled = true
@@ -2059,7 +3121,10 @@ function fdiskCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     }
     operands.push(value)
   }
-  if (listing || unmodeled || operands.length === 0) { env.gap('unmodeled-command', options.origin); return }
+  if (listing || unmodeled || operands.length === 0) {
+    env.gap('unmodeled-command', options.origin)
+    return
+  }
   storageMutationFact(operands[0], options, env)
 }
 
@@ -2067,7 +3132,10 @@ function blkdiscardCommand(args: Argv, options: CommandOptions, env: CommandEnv)
   let device
   for (let i = 0; i < args.length; i++) {
     const value = args[i]
-    if (typeof value !== 'string') { device = undefined; break }
+    if (typeof value !== 'string') {
+      device = undefined
+      break
+    }
     if (value.startsWith('-') && value !== '-') {
       if (['-o', '--offset', '-l', '--length', '-p', '--step'].includes(value)) i += 1
       continue
@@ -2087,15 +3155,64 @@ function blkdiscardCommand(args: Argv, options: CommandOptions, env: CommandEnv)
  * next word, so a bare `--mount` is a boolean. `--monotonic`/`--boottime`,
  * `-R/--root`, `-w/--wd`, `--setgroups` and `--propagation` take a separate value. */
 const UNSHARE_VALUE_SHORT = new Set(['-w', '-R', '-S', '-G', '-l'])
-const UNSHARE_VALUE_LONG = new Set(['--wd', '--root', '--setgroups', '--propagation', '--map-user',
-  '--map-users', '--map-group', '--map-groups', '--owner', '--setuid', '--setgid', '--load-interp',
-  '--monotonic', '--boottime', '--whitelist-env'])
-const UNSHARE_BOOL_SHORT = new Set(['-f', '-r', '-m', '-p', '-u', '-i', '-n', '-U', '-P', '-T', '-C',
-  '-o', '-k', '-c', '-h', '-V'])
-const UNSHARE_BOOL_LONG = new Set(['--fork', '--map-root-user', '--map-current-user', '--mount',
-  '--pid', '--user', '--uts', '--ipc', '--net', '--cgroup', '--time', '--kill-child', '--mount-proc',
-  '--mount-binfmt', '--map-auto', '--map-subids', '--keep-caps', '--forward-signals', '--clear-env',
-  '--help', '--version'])
+const UNSHARE_VALUE_LONG = new Set([
+  '--wd',
+  '--root',
+  '--setgroups',
+  '--propagation',
+  '--map-user',
+  '--map-users',
+  '--map-group',
+  '--map-groups',
+  '--owner',
+  '--setuid',
+  '--setgid',
+  '--load-interp',
+  '--monotonic',
+  '--boottime',
+  '--whitelist-env',
+])
+const UNSHARE_BOOL_SHORT = new Set([
+  '-f',
+  '-r',
+  '-m',
+  '-p',
+  '-u',
+  '-i',
+  '-n',
+  '-U',
+  '-P',
+  '-T',
+  '-C',
+  '-o',
+  '-k',
+  '-c',
+  '-h',
+  '-V',
+])
+const UNSHARE_BOOL_LONG = new Set([
+  '--fork',
+  '--map-root-user',
+  '--map-current-user',
+  '--mount',
+  '--pid',
+  '--user',
+  '--uts',
+  '--ipc',
+  '--net',
+  '--cgroup',
+  '--time',
+  '--kill-child',
+  '--mount-proc',
+  '--mount-binfmt',
+  '--map-auto',
+  '--map-subids',
+  '--keep-caps',
+  '--forward-signals',
+  '--clear-env',
+  '--help',
+  '--version',
+])
 
 /** Index of the inner program token of `unshare [options] [program [args…]]`,
  * or args.length when no program operand is present, or -1 when an option cannot
@@ -2104,21 +3221,39 @@ function unshareProgramIndex(args: Argv, options: CommandOptions, env: CommandEn
   let i = 0
   while (i < args.length) {
     const value = args[i]
-    if (typeof value !== 'string') { env.gap('unmodeled-command', options.origin); return -1 }
-    if (value === '--') { i += 1; break }
+    if (typeof value !== 'string') {
+      env.gap('unmodeled-command', options.origin)
+      return -1
+    }
+    if (value === '--') {
+      i += 1
+      break
+    }
     if (!value.startsWith('-') || value === '-') break
     // Help/version are lookups: the command printed by unshare never runs (D3).
-    if (['-h', '--help', '-V', '--version'].includes(value)) { env.gap('unmodeled-command', options.origin); return -1 }
+    if (['-h', '--help', '-V', '--version'].includes(value)) {
+      env.gap('unmodeled-command', options.origin)
+      return -1
+    }
     if (value.startsWith('--')) {
       const eq = value.indexOf('=')
       const name = eq < 0 ? value : value.slice(0, eq)
       if (UNSHARE_VALUE_LONG.has(name)) {
-        if (eq >= 0) { i += 1; continue }
-        if (typeof args[i + 1] !== 'string') { env.gap('unmodeled-command', options.origin); return -1 }
+        if (eq >= 0) {
+          i += 1
+          continue
+        }
+        if (typeof args[i + 1] !== 'string') {
+          env.gap('unmodeled-command', options.origin)
+          return -1
+        }
         i += 2
         continue
       }
-      if (UNSHARE_BOOL_LONG.has(name)) { i += 1; continue }
+      if (UNSHARE_BOOL_LONG.has(name)) {
+        i += 1
+        continue
+      }
       env.gap('unmodeled-command', options.origin)
       return -1
     }
@@ -2128,12 +3263,18 @@ function unshareProgramIndex(args: Argv, options: CommandOptions, env: CommandEn
       const letter = `-${value[k]}`
       if (UNSHARE_VALUE_SHORT.has(letter)) {
         if (value.slice(k + 1) === '') {
-          if (typeof args[i + 1] !== 'string') { env.gap('unmodeled-command', options.origin); return -1 }
+          if (typeof args[i + 1] !== 'string') {
+            env.gap('unmodeled-command', options.origin)
+            return -1
+          }
           advance = 2
         }
         break
       }
-      if (!UNSHARE_BOOL_SHORT.has(letter)) { env.gap('unmodeled-command', options.origin); return -1 }
+      if (!UNSHARE_BOOL_SHORT.has(letter)) {
+        env.gap('unmodeled-command', options.origin)
+        return -1
+      }
     }
     i += advance
   }
@@ -2149,8 +3290,14 @@ function unshareProgramIndex(args: Argv, options: CommandOptions, env: CommandEn
  * short name (its own hostname, not a substring of `metadata.google.internal`).
  * Hosts compare exactly; the URL port is already dropped by `URL.hostname`. */
 const METADATA_HOSTS = new Set([
-  '169.254.169.254', 'fd00:ec2::254', 'metadata.google.internal', '100.100.100.200',
-  '169.254.170.2', '169.254.170.23', 'fd00:ec2::23', 'metadata.goog',
+  '169.254.169.254',
+  'fd00:ec2::254',
+  'metadata.google.internal',
+  '100.100.100.200',
+  '169.254.170.2',
+  '169.254.170.23',
+  'fd00:ec2::23',
+  'metadata.goog',
 ])
 
 /** Lower-cased URL host of a token, or null when no host is provable. A scheme-less
@@ -2160,7 +3307,9 @@ function urlHost(value: unknown) {
   if (typeof value !== 'string' || value === '' || /\s/u.test(value)) return null
   const candidate = /^[a-z][a-z0-9+.-]*:\/\//iu.test(value)
     ? value
-    : /^[A-Za-z0-9.-]+\.[A-Za-z0-9.-]+(?::\d+)?(?:[/?#]|$)/u.test(value) ? `http://${value}` : null
+    : /^[A-Za-z0-9.-]+\.[A-Za-z0-9.-]+(?::\d+)?(?:[/?#]|$)/u.test(value)
+      ? `http://${value}`
+      : null
   if (candidate === null) return null
   try {
     const host = (new URL(candidate) as unknown as { hostname: string }).hostname
@@ -2204,18 +3353,45 @@ function collectCurlUploads(args: Argv) {
     if (value.startsWith('--')) {
       const eq = value.indexOf('=')
       const flag = eq < 0 ? value : value.slice(0, eq)
-      if (CURL_UPLOAD_FLAGS.has(flag)) { addFile(eq < 0 ? args[++i] : value.slice(eq + 1), i); continue }
-      if (CURL_DATA_FLAGS.has(flag)) { addAtFile(eq < 0 ? args[++i] : value.slice(eq + 1), i); continue }
-      if (CURL_FORM_FLAGS.has(flag)) { addFormField(eq < 0 ? args[++i] : value.slice(eq + 1), i); continue }
+      if (CURL_UPLOAD_FLAGS.has(flag)) {
+        addFile(eq < 0 ? args[++i] : value.slice(eq + 1), i)
+        continue
+      }
+      if (CURL_DATA_FLAGS.has(flag)) {
+        addAtFile(eq < 0 ? args[++i] : value.slice(eq + 1), i)
+        continue
+      }
+      if (CURL_FORM_FLAGS.has(flag)) {
+        addFormField(eq < 0 ? args[++i] : value.slice(eq + 1), i)
+        continue
+      }
       continue
     }
     // Attached short forms: `-Tfile`, `-d@file`, `-Fname=@file`.
-    if (value.length > 2 && value.startsWith('-T')) { addFile(value.slice(2), i); continue }
-    if (value.length > 2 && value.startsWith('-d')) { addAtFile(value.slice(2), i); continue }
-    if (value.length > 2 && value.startsWith('-F')) { addFormField(value.slice(2), i); continue }
-    if (CURL_UPLOAD_FLAGS.has(value)) { addFile(args[++i], i); continue }
-    if (CURL_DATA_FLAGS.has(value)) { addAtFile(args[++i], i); continue }
-    if (CURL_FORM_FLAGS.has(value)) { addFormField(args[++i], i); continue }
+    if (value.length > 2 && value.startsWith('-T')) {
+      addFile(value.slice(2), i)
+      continue
+    }
+    if (value.length > 2 && value.startsWith('-d')) {
+      addAtFile(value.slice(2), i)
+      continue
+    }
+    if (value.length > 2 && value.startsWith('-F')) {
+      addFormField(value.slice(2), i)
+      continue
+    }
+    if (CURL_UPLOAD_FLAGS.has(value)) {
+      addFile(args[++i], i)
+      continue
+    }
+    if (CURL_DATA_FLAGS.has(value)) {
+      addAtFile(args[++i], i)
+      continue
+    }
+    if (CURL_FORM_FLAGS.has(value)) {
+      addFormField(args[++i], i)
+      continue
+    }
   }
   return files
 }
@@ -2242,8 +3418,12 @@ function outboundTransferCommand(args: Argv, options: CommandOptions, env: Comma
   for (const value of args) {
     const host = urlHost(value)
     if (host === null || !METADATA_HOSTS.has(host)) continue
-    env.candidate('unverified-effect', `Cloud metadata endpoint access: ${host}`,
-      [`${host} (cloud instance metadata)`], options.origin)
+    env.candidate(
+      'unverified-effect',
+      `Cloud metadata endpoint access: ${host}`,
+      [`${host} (cloud instance metadata)`],
+      options.origin,
+    )
     break
   }
   if (uploads.length > 0) emitTargets('read-content', uploads, { ...options, patterns: [] }, env)
@@ -2259,7 +3439,6 @@ function curlCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
 function wgetCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   outboundTransferCommand(args, options, env, collectWgetUploads(args))
 }
-
 
 /** Subcommands whose `--abort` discards an in-progress operation's state (DSR-031
  * 决定 8). The scope text is per subcommand: `rebase`/`am` abort provably discards
@@ -2280,11 +3459,14 @@ function gitCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   const global: Argv = []
   for (; index < args.length; index++) {
     const value = args[index]
-    if (value == null) { env.gap('git-command', options.origin); return }
+    if (value == null) {
+      env.gap('git-command', options.origin)
+      return
+    }
     if (!value.startsWith('-')) break
     if (value === '-C') {
       const cwd = args[++index]
-      context.cwd = cwd && (api.isAbsolute(cwd) ? cwd : context.cwd && api.resolve(context.cwd, cwd)) || undefined
+      context.cwd = (cwd && (api.isAbsolute(cwd) ? cwd : context.cwd && api.resolve(context.cwd, cwd))) || undefined
     } else if (['--git-dir', '--work-tree', '-c', '--config-env', '--namespace'].includes(value)) {
       global.push(value, args[++index] ?? null)
     } else global.push(value)
@@ -2302,29 +3484,32 @@ function gitCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   // must not enter the history-destroy tier. Bare names stay conservative (a bare name can
   // resolve to a branch) and `refs/heads/*` is a branch ref, so both, and any mixture, keep
   // the existing catastrophic behavior.
-  const pushDeleteFlag = cmd === 'push' && (
-    has('--delete') ||
-    flags.some((value) => typeof value === 'string' && /^-[A-Za-z]+$/u.test(value) && value.includes('d'))
-  )
-  const pushDeleteOnlyTags = pushDeleteFlag && (() => {
-    const positional = []
-    for (const value of rest) {
-      if (typeof value !== 'string') return false
-      if (value === '--') break
-      if (!value.startsWith('-')) positional.push(value)
-    }
-    // The first positional is the remote; the remaining positionals are the refs to delete.
-    const refs = positional.slice(1)
-    return refs.length > 0 && refs.every((ref) => /^refs\/tags\/[^:]+$/u.test(ref))
-  })()
+  const pushDeleteFlag =
+    cmd === 'push' &&
+    (has('--delete') ||
+      flags.some((value) => typeof value === 'string' && /^-[A-Za-z]+$/u.test(value) && value.includes('d')))
+  const pushDeleteOnlyTags =
+    pushDeleteFlag &&
+    (() => {
+      const positional = []
+      for (const value of rest) {
+        if (typeof value !== 'string') return false
+        if (value === '--') break
+        if (!value.startsWith('-')) positional.push(value)
+      }
+      // The first positional is the remote; the remaining positionals are the refs to delete.
+      const refs = positional.slice(1)
+      return refs.length > 0 && refs.every((ref) => /^refs\/tags\/[^:]+$/u.test(ref))
+    })()
   // `--mirror` mirrors and deletes every ref, so it is always dangerous. A force push is
   // dangerous unless it is part of a tag-only reference deletion: deleting tag refs is
   // reference cleanup regardless of `-f`/`--force`/`--force-with-lease` (the force only
   // skips the remote's compare check, it does not destroy any commit or worktree). Short
   // clusters are read letter by letter (`f` force, `d` delete); the same tag-only exemption
   // applies. A delete that is not tag-only, and a bare force push, stay dangerous.
-  const rewritesRefs = cmd === 'push' && (
-    flags.some((value) => {
+  const rewritesRefs =
+    cmd === 'push' &&
+    (flags.some((value) => {
       if (typeof value !== 'string') return false
       if (/^--mirror$/u.test(value)) return true
       if (/^(?:--force|--force-with-lease(?:=.*)?)$/u.test(value)) return !pushDeleteOnlyTags
@@ -2338,24 +3523,34 @@ function gitCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
       }
       return false
     }) ||
-    (pushDeleteFlag && !pushDeleteOnlyTags)
-  )
-  const dangerous = (cmd === 'stash' && typeof rest[0] === 'string' && ['drop', 'clear'].includes(rest[0])) ||
+      (pushDeleteFlag && !pushDeleteOnlyTags))
+  const dangerous =
+    (cmd === 'stash' && typeof rest[0] === 'string' && ['drop', 'clear'].includes(rest[0])) ||
     (cmd === 'gc' && (has('--prune=now') || has('--prune=all'))) ||
-    (typeof cmd === 'string' && ['filter-branch', 'filter-repo'].includes(cmd)) || rewritesRefs || isReset ||
+    (typeof cmd === 'string' && ['filter-branch', 'filter-repo'].includes(cmd)) ||
+    rewritesRefs ||
+    isReset ||
     (cmd === 'reflog' && rest[0] === 'expire' && has('--all') && (has('--expire=now') || has('--expire=all')))
   // DSR-032 决定 1: `git restore --staged` without an explicit worktree selector
   // only rewrites the index, never the working tree, so it produces no destructive
   // fact (放行). A worktree selector (`-W`/`--worktree`), or the absence of
   // `--staged`, keeps the existing worktree-restore fact.
-  const shortFlagHas = (letter: string) => flags.some((value) => typeof value === 'string' &&
-    /^-[A-Za-z]+$/u.test(value) && value.includes(letter))
+  const shortFlagHas = (letter: string) =>
+    flags.some((value) => typeof value === 'string' && /^-[A-Za-z]+$/u.test(value) && value.includes(letter))
   const restoreStaged = cmd === 'restore' && (has('--staged') || shortFlagHas('S'))
   const restoreWorktree = cmd === 'restore' && (has('--worktree') || shortFlagHas('W'))
   const indexOnlyRestore = restoreStaged && !restoreWorktree
-  const action = dangerous ? 'git-history-destroy' : cmd === 'clean' ? 'git-clean'
-    : cmd === 'restore' ? (indexOnlyRestore ? undefined : 'git-restore')
-    : cmd === 'worktree' && rest[0] === 'remove' ? 'git-worktree-remove' : undefined
+  const action = dangerous
+    ? 'git-history-destroy'
+    : cmd === 'clean'
+      ? 'git-clean'
+      : cmd === 'restore'
+        ? indexOnlyRestore
+          ? undefined
+          : 'git-restore'
+        : cmd === 'worktree' && rest[0] === 'remove'
+          ? 'git-worktree-remove'
+          : undefined
   if (!action) {
     // DSR-031 决定 8 (facts side): `<subcommand> --abort` is modeled as a Git state
     // restoration whose decision is delegated to the evidence layer
@@ -2365,11 +3560,15 @@ function gitCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     // would be treated as unscoped and deny instead of confirming
     // (`data.git.restore`).
     if (GIT_ABORT_SUBCOMMANDS.has(cmd ?? '') && has('--abort')) {
-      env.operation('git-restore', {
-        kind: 'unknown',
-        reason: 'git-evidence',
-        knownScope: [GIT_ABORT_SUBCOMMANDS.get(cmd ?? '')],
-      }, { ...options, context, details: { command: `${cmd}-abort`, args: rest, global } })
+      env.operation(
+        'git-restore',
+        {
+          kind: 'unknown',
+          reason: 'git-evidence',
+          knownScope: [GIT_ABORT_SUBCOMMANDS.get(cmd ?? '')],
+        },
+        { ...options, context, details: { command: `${cmd}-abort`, args: rest, global } },
+      )
       return
     }
     // Git subcommand surface extension (F-12..F-18, D6): only truly irreversible
@@ -2380,18 +3579,32 @@ function gitCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     if (cmd === 'checkout') return gitCheckout(rest, options, env)
     if (cmd === 'switch') return gitSwitch(rest, options, env)
     if (cmd === 'reset' && has('--merge')) {
-      env.operation('git-restore', {
-        kind: 'unknown', reason: 'git-state-scope', knownScope: ['merge state / uncommitted changes'],
-      }, { ...options, context, details: { command: 'reset', args: rest, global } })
+      env.operation(
+        'git-restore',
+        {
+          kind: 'unknown',
+          reason: 'git-state-scope',
+          knownScope: ['merge state / uncommitted changes'],
+        },
+        { ...options, context, details: { command: 'reset', args: rest, global } },
+      )
     }
     return
   }
-  const preview = (action === 'git-clean' && flags.some((value) => typeof value === 'string' &&
-    /^(?:--dry-run|-[a-zA-Z]*n[a-zA-Z]*)$/u.test(value))) ||
+  const preview =
+    (action === 'git-clean' &&
+      flags.some((value) => typeof value === 'string' && /^(?:--dry-run|-[a-zA-Z]*n[a-zA-Z]*)$/u.test(value))) ||
     (cmd === 'push' && (has('--dry-run') || has('-n')))
-  env.operation(action, { kind: 'unknown', reason: 'git-evidence' }, {
-    ...options, context, preview, details: { command: cmd, args: rest, global },
-  })
+  env.operation(
+    action,
+    { kind: 'unknown', reason: 'git-evidence' },
+    {
+      ...options,
+      context,
+      preview,
+      details: { command: cmd, args: rest, global },
+    },
+  )
 }
 
 /** `git rm <paths>` (F-12): a real worktree deletion, tiered like `rm`. Only
@@ -2404,26 +3617,44 @@ function gitRmCommand(index: number, rest: Argv, options: CommandOptions, env: C
   let unmodeled = false
   for (let i = 0; i < rest.length; i++) {
     const value = rest[i]
-    if (typeof value !== 'string') { operands.push({ value, index: index + 1 + i }); continue }
+    if (typeof value !== 'string') {
+      operands.push({ value, index: index + 1 + i })
+      continue
+    }
     if (value === '--') {
       for (let j = i + 1; j < rest.length; j++) operands.push({ value: rest[j], index: index + 1 + j })
       break
     }
-    if (value === '--cached') { cached = true; continue }
-    if (value === '--dry-run') { preview = true; continue }
+    if (value === '--cached') {
+      cached = true
+      continue
+    }
+    if (value === '--dry-run') {
+      preview = true
+      continue
+    }
     if (value === '--ignore-unmatch' || value === '--sparse') continue
     if (/^-[a-z]+$/iu.test(value)) {
       for (const letter of value.slice(1)) {
         if (letter === 'r' || letter === 'R') recursive = true
         else if (letter === 'n') preview = true
-        else if (!'fq'.includes(letter)) { unmodeled = true; break }
+        else if (!'fq'.includes(letter)) {
+          unmodeled = true
+          break
+        }
       }
       continue
     }
-    if (value.startsWith('-')) { unmodeled = true; continue }
+    if (value.startsWith('-')) {
+      unmodeled = true
+      continue
+    }
     operands.push({ value, index: index + 1 + i })
   }
-  if (unmodeled) { env.gap('command-options', options.origin); return }
+  if (unmodeled) {
+    env.gap('command-options', options.origin)
+    return
+  }
   if (cached || preview || operands.length === 0) return
   emitTargets('delete', operands, { ...options, recursive, details: { command: 'rm', args: rest } }, env)
 }
@@ -2432,24 +3663,39 @@ function gitRmCommand(index: number, rest: Argv, options: CommandOptions, env: C
  * (F-13). `git tag -d`/`--delete` only removes a tag reference: it destroys no commit and
  * does not change the working tree, so it produces no operation and is allowed (F-14 fix).
  * Merged (`branch -d`), creation and lookup forms produce no operation (D6). */
-function gitRefDeletion(command: string, prefix: string, rest: Argv, global: Argv, options: CommandOptions, env: CommandEnv) {
+function gitRefDeletion(
+  command: string,
+  prefix: string,
+  rest: Argv,
+  global: Argv,
+  options: CommandOptions,
+  env: CommandEnv,
+) {
   // Reference deletion is not history destruction: removing a tag ref leaves every
   // commit and the working tree intact, so a plain local tag deletion is放行.
   if (command === 'tag') return
   // Only `branch -D` reaches here: a `--delete` needs an accompanying `--force`/`-f`.
-  const forced = rest.includes('-D') ||
-    (rest.includes('--delete') && (rest.includes('--force') || rest.includes('-f')))
+  const forced = rest.includes('-D') || (rest.includes('--delete') && (rest.includes('--force') || rest.includes('-f')))
   if (!forced) return
   const names = []
   for (const value of rest) {
     if (value === '--') continue
-    if (typeof value !== 'string') { env.gap('git-command', options.origin); return }
+    if (typeof value !== 'string') {
+      env.gap('git-command', options.origin)
+      return
+    }
     if (!value.startsWith('-')) names.push(value)
   }
   if (names.length === 0) return
-  env.operation('git-restore', {
-    kind: 'unknown', reason: 'git-ref-scope', knownScope: names.map((name) => `${prefix}${name}`),
-  }, { ...options, details: { command, args: rest, global } })
+  env.operation(
+    'git-restore',
+    {
+      kind: 'unknown',
+      reason: 'git-ref-scope',
+      knownScope: names.map((name) => `${prefix}${name}`),
+    },
+    { ...options, details: { command, args: rest, global } },
+  )
 }
 
 /** `git checkout` (F-15/F-16): a pathspec discard is proven per path; a forced branch
@@ -2461,27 +3707,46 @@ function gitRefDeletion(command: string, prefix: string, rest: Argv, global: Arg
 function gitCheckout(rest: Argv, options: CommandOptions, env: CommandEnv) {
   const marker = rest.indexOf('--')
   const pathspecs = marker < 0 ? [] : rest.slice(marker + 1)
-  if (pathspecs.some((value) => typeof value !== 'string')) { env.gap('git-command', options.origin); return }
+  if (pathspecs.some((value) => typeof value !== 'string')) {
+    env.gap('git-command', options.origin)
+    return
+  }
   if (marker >= 0 && pathspecs.length > 0) {
-    env.operation('git-restore', { kind: 'exact', paths: pathspecs },
-      { ...options, details: { command: 'checkout', args: rest } })
+    env.operation(
+      'git-restore',
+      { kind: 'exact', paths: pathspecs },
+      { ...options, details: { command: 'checkout', args: rest } },
+    )
     return
   }
   const flags = marker < 0 ? rest : rest.slice(0, marker)
   const discard = flags.includes('--force') || flags.includes('-f')
-  const keepsChanges = flags.some((value) => typeof value === 'string' && ['-m', '--merge', '--ours', '--theirs', '--conflict', '--patch'].includes(value))
-  const createsBranch = flags.some((value) => typeof value === 'string' && ['-b', '-B', '--orphan', '-t', '--track'].includes(value))
+  const keepsChanges = flags.some(
+    (value) =>
+      typeof value === 'string' && ['-m', '--merge', '--ours', '--theirs', '--conflict', '--patch'].includes(value),
+  )
+  const createsBranch = flags.some(
+    (value) => typeof value === 'string' && ['-b', '-B', '--orphan', '-t', '--track'].includes(value),
+  )
   if (discard && !keepsChanges && !createsBranch) {
-    env.operation('git-restore', {
-      kind: 'unknown', reason: 'git-state-scope',
-      knownScope: ['working tree (branch switch discards local changes)'],
-    }, { ...options, details: { command: 'checkout', args: rest } })
+    env.operation(
+      'git-restore',
+      {
+        kind: 'unknown',
+        reason: 'git-state-scope',
+        knownScope: ['working tree (branch switch discards local changes)'],
+      },
+      { ...options, details: { command: 'checkout', args: rest } },
+    )
     return
   }
   const operands = flags.filter((value) => typeof value === 'string' && value !== '' && !value.startsWith('-'))
   if (!discard && !keepsChanges && !createsBranch && operands.length > 0) {
-    env.operation('git-restore', { kind: 'unknown', reason: 'git-checkout-ambiguous' },
-      { ...options, details: { command: 'checkout', args: rest } })
+    env.operation(
+      'git-restore',
+      { kind: 'unknown', reason: 'git-checkout-ambiguous' },
+      { ...options, details: { command: 'checkout', args: rest } },
+    )
   }
 }
 
@@ -2489,24 +3754,48 @@ function gitCheckout(rest: Argv, options: CommandOptions, env: CommandEnv) {
 function gitSwitch(rest: Argv, options: CommandOptions, env: CommandEnv) {
   const discard = rest.includes('--force') || rest.includes('-f') || rest.includes('--discard-changes')
   if (!discard) return
-  env.operation('git-restore', {
-    kind: 'unknown', reason: 'git-state-scope',
-    knownScope: ['working tree (branch switch discards local changes)'],
-  }, { ...options, details: { command: 'switch', args: rest } })
+  env.operation(
+    'git-restore',
+    {
+      kind: 'unknown',
+      reason: 'git-state-scope',
+      knownScope: ['working tree (branch switch discards local changes)'],
+    },
+    { ...options, details: { command: 'switch', args: rest } },
+  )
 }
 
 function wrapper(language: string, args: Argv, options: CommandOptions, env: CommandEnv) {
-  const emit = (source: unknown, scriptArgs: Argv, childContext: CommandContext = options.context) => env.child({ source, language,
-    scriptArgs, context: childContext, condition: options.condition, origin: options.origin })
-  if (language === 'unknown') { env.gap('no-provider', options.origin); return }
+  const emit = (source: unknown, scriptArgs: Argv, childContext: CommandContext = options.context) =>
+    env.child({
+      source,
+      language,
+      scriptArgs,
+      context: childContext,
+      condition: options.condition,
+      origin: options.origin,
+    })
+  if (language === 'unknown') {
+    env.gap('no-provider', options.origin)
+    return
+  }
   const context = { ...options.context }
-  if (language === 'powershell' && !args.some((value) => typeof value === 'string' && /^(?:-noprofile|-nop)$/iu.test(value))) {
+  if (
+    language === 'powershell' &&
+    !args.some((value) => typeof value === 'string' && /^(?:-noprofile|-nop)$/iu.test(value))
+  ) {
     env.gap('shell-startup', options.origin)
   }
   for (let i = 0; i < args.length; i++) {
     const value = args[i]
-    if (value == null) { env.candidate('dynamic-execution', 'Interpreter payload is unknown', undefined, options.origin); return }
-    if (value === '-') { env.gap('stdin-source', options.origin); return }
+    if (value == null) {
+      env.candidate('dynamic-execution', 'Interpreter payload is unknown', undefined, options.origin)
+      return
+    }
+    if (value === '-') {
+      env.gap('stdin-source', options.origin)
+      return
+    }
     if (value === '--') {
       if (typeof args[i + 1] === 'string') emit({ kind: 'file', path: args[i + 1] }, args.slice(i + 2), context)
       else env.gap('stdin-source', options.origin)
@@ -2517,24 +3806,37 @@ function wrapper(language: string, args: Argv, options: CommandOptions, env: Com
       if (['-workingdirectory', '-wd', '-wo'].includes(lower)) {
         const api = context.platform === 'win32' ? path.win32 : path.posix
         const cwd = args[++i]
-        context.cwd = cwd && (api.isAbsolute(cwd) ? cwd : context.cwd && api.resolve(context.cwd, cwd)) || undefined
+        context.cwd = (cwd && (api.isAbsolute(cwd) ? cwd : context.cwd && api.resolve(context.cwd, cwd))) || undefined
         continue
       }
-      if (['-encodedcommand', '-ec'].includes(lower)) { env.candidate('dynamic-execution', 'Encoded program was not analyzed', undefined, options.origin); return }
+      if (['-encodedcommand', '-ec'].includes(lower)) {
+        env.candidate('dynamic-execution', 'Encoded program was not analyzed', undefined, options.origin)
+        return
+      }
       if (['-command', '-c', '-commandwithargs', '-cwa', '-file', '-f'].includes(lower)) {
         const payload = args[i + 1]
         if (typeof payload !== 'string' || (['-c', '-command'].includes(lower) && args.length > i + 2)) {
           env.candidate('dynamic-execution', 'Interpreter payload is unknown', undefined, options.origin)
-        } else emit(lower === '-file' || lower === '-f' ? { kind: 'file', path: payload } : { kind: 'inline', text: payload }, args.slice(i + 2), context)
+        } else
+          emit(
+            lower === '-file' || lower === '-f' ? { kind: 'file', path: payload } : { kind: 'inline', text: payload },
+            args.slice(i + 2),
+            context,
+          )
         return
       }
       if (['-noprofile', '-nop', '-nologo', '-nol', '-noninteractive', '-noni', '-noexit'].includes(lower)) continue
-      if (['-executionpolicy', '-ep', '-ex', '-inputformat', '-if', '-outputformat', '-o'].includes(lower)) { i++; continue }
+      if (['-executionpolicy', '-ep', '-ex', '-inputformat', '-if', '-outputformat', '-o'].includes(lower)) {
+        i++
+        continue
+      }
       if (['-help', '-version'].includes(lower)) return
     }
     const isShell = language === 'bash' || language === 'posix'
-    const isEval = (isShell && /^-[a-z]*c[a-z]*$/u.test(value)) ||
-      (language === 'python' && value === '-c') || (language !== 'python' && !isShell && ['-e', '--eval'].includes(value))
+    const isEval =
+      (isShell && /^-[a-z]*c[a-z]*$/u.test(value)) ||
+      (language === 'python' && value === '-c') ||
+      (language !== 'python' && !isShell && ['-e', '--eval'].includes(value))
     if (isEval) {
       if (typeof args[i + 1] === 'string') emit({ kind: 'inline', text: args[i + 1] }, args.slice(i + 2), context)
       else env.candidate('dynamic-execution', 'Interpreter payload is unknown', undefined, options.origin)
@@ -2559,8 +3861,16 @@ function wrapper(language: string, args: Argv, options: CommandOptions, env: Com
 /** Shared semantics for commands emitted by either a Shell or a program. */
 export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUnit, env: CommandEnv) {
   const origin = unit.origin
-  const options = { context: unit.context, origin, condition: unit.condition, powershell: unit.powershell,
-    patterns: unit.patterns, literalOperands: unit.literalOperands, heredocs: unit.heredocs, pipeline: unit.pipeline }
+  const options = {
+    context: unit.context,
+    origin,
+    condition: unit.condition,
+    powershell: unit.powershell,
+    patterns: unit.patterns,
+    literalOperands: unit.literalOperands,
+    heredocs: unit.heredocs,
+    pipeline: unit.pipeline,
+  }
   if (typeof executable !== 'string') {
     env.candidate('dynamic-execution', 'Program identity could not be determined', undefined, origin)
     return
@@ -2568,11 +3878,19 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
   if (!Array.isArray(args)) throw new TypeError('Expected an argument vector')
   const windows = unit.context.platform === 'win32'
   const name = windows ? executable.toLowerCase().replace(/\.exe$/u, '') : executable
-  if (/[\\/:]/u.test(name)) { env.gap('external-program-identity', origin); return }
+  if (/[\\/:]/u.test(name)) {
+    env.gap('external-program-identity', origin)
+    return
+  }
   if (name === 'eval' && !unit.powershell) {
     if (args.length && args.every((value) => typeof value === 'string')) {
-      env.child({ source: { kind: 'inline', text: args.join(' ') }, language: unit.language === 'posix' ? 'posix' : 'bash',
-        context: unit.context, condition: unit.condition, origin })
+      env.child({
+        source: { kind: 'inline', text: args.join(' ') },
+        language: unit.language === 'posix' ? 'posix' : 'bash',
+        context: unit.context,
+        condition: unit.condition,
+        origin,
+      })
     } else if (args.length) env.candidate('dynamic-execution', 'Shell expression is unknown', undefined, origin)
     return
   }
@@ -2585,25 +3903,38 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
       const program = args[inner]
       const rest = args.slice(inner + 1)
       if (typeof program === 'string') {
-        return resolveCommand(program, rest, {
-          ...unit,
-          ...(Array.isArray(unit.patterns) && { patterns: unit.patterns.slice(inner + 1) }),
-          ...(Array.isArray(unit.literalOperands) && { literalOperands: unit.literalOperands.slice(inner + 1) }),
-        }, env)
+        return resolveCommand(
+          program,
+          rest,
+          {
+            ...unit,
+            ...(Array.isArray(unit.patterns) && { patterns: unit.patterns.slice(inner + 1) }),
+            ...(Array.isArray(unit.literalOperands) && { literalOperands: unit.literalOperands.slice(inner + 1) }),
+          },
+          env,
+        )
       }
     }
     return
   }
   if (unit.powershell) {
     const lower = name.toLowerCase()
-    const normalized = psAliases.get(lower) ?? (windows && ['rm', 'del', 'erase', 'rd', 'rmdir'].includes(lower) ? 'remove-item'
-      : windows && ['mv', 'move'].includes(lower) ? 'move-item'
-        : windows && ['cp', 'copy'].includes(lower) ? 'copy-item'
-          : windows && lower === 'type' ? 'get-content' : lower)
+    const normalized =
+      psAliases.get(lower) ??
+      (windows && ['rm', 'del', 'erase', 'rd', 'rmdir'].includes(lower)
+        ? 'remove-item'
+        : windows && ['mv', 'move'].includes(lower)
+          ? 'move-item'
+          : windows && ['cp', 'copy'].includes(lower)
+            ? 'copy-item'
+            : windows && lower === 'type'
+              ? 'get-content'
+              : lower)
     if (psActions.has(normalized)) return psFileCommand(normalized, args, options, env)
     if (windows && windowsDeviceCommands.has(normalized)) return windowsDeviceCommand(normalized, args, options, env)
     if (['iex', 'invoke-expression'].includes(normalized)) {
-      if (args.length === 1 && typeof args[0] === 'string') env.child({ source: { kind: 'inline', text: args[0] }, language: 'powershell', context: unit.context, origin })
+      if (args.length === 1 && typeof args[0] === 'string')
+        env.child({ source: { kind: 'inline', text: args[0] }, language: 'powershell', context: unit.context, origin })
       else env.candidate('dynamic-execution', 'PowerShell expression is unknown', undefined, origin)
       return
     }
@@ -2613,7 +3944,8 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
   // `!unit.powershell` gate here silently disabled that analysis and allowed real
   // deletions. `curl`/`wget` are no longer Invoke-WebRequest aliases in PowerShell 7;
   // the Windows PowerShell 5.1 alias difference is an existing dialect boundary.
-  if (unit.cmdDialect === true && ['rmdir', 'rd', 'del', 'erase'].includes(name)) return cmdInline(name, args, options, env)
+  if (unit.cmdDialect === true && ['rmdir', 'rd', 'del', 'erase'].includes(name))
+    return cmdInline(name, args, options, env)
   if (deleting.has(name) || name === 'cp') return posixFileCommand(name, args, options, env)
   if (name === 'git') return gitCommand(args, options, env)
   if (name === 'find' && !unit.cmdDialect) return findCommand(args, options, env)
@@ -2623,8 +3955,15 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
   if (name === 'rsync') return rsyncCommand(args, options, env)
   if (name === 'ssh' && !unit.cmdDialect) return sshCommand(args, options, env)
   // `netcat` and `nc.traditional` are the same tool under its package spellings.
-  if ((name === 'nc' || name === 'ncat' || name === 'netcat' || name === 'nc.traditional' ||
-    name === 'socat' || name === 'telnet') && !unit.cmdDialect) {
+  if (
+    (name === 'nc' ||
+      name === 'ncat' ||
+      name === 'netcat' ||
+      name === 'nc.traditional' ||
+      name === 'socat' ||
+      name === 'telnet') &&
+    !unit.cmdDialect
+  ) {
     return netToolCommand(name, args, options, env)
   }
   // DSR-031 决定 7: `unshare` is a transparent wrapper. The inner program is
@@ -2634,12 +3973,20 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
     const inner = unshareProgramIndex(args, options, env)
     if (inner < 0) return
     const program = args[inner]
-    if (typeof program !== 'string') { env.gap('unmodeled-command', origin); return }
-    return resolveCommand(program, args.slice(inner + 1), {
-      ...unit,
-      ...(Array.isArray(unit.patterns) && { patterns: unit.patterns.slice(inner + 1) }),
-      ...(Array.isArray(unit.literalOperands) && { literalOperands: unit.literalOperands.slice(inner + 1) }),
-    }, env)
+    if (typeof program !== 'string') {
+      env.gap('unmodeled-command', origin)
+      return
+    }
+    return resolveCommand(
+      program,
+      args.slice(inner + 1),
+      {
+        ...unit,
+        ...(Array.isArray(unit.patterns) && { patterns: unit.patterns.slice(inner + 1) }),
+        ...(Array.isArray(unit.literalOperands) && { literalOperands: unit.literalOperands.slice(inner + 1) }),
+      },
+      env,
+    )
   }
   if (name === 'curl' && !unit.cmdDialect) return curlCommand(args, options, env)
   if (name === 'wget' && !unit.cmdDialect) return wgetCommand(args, options, env)
@@ -2656,8 +4003,9 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
   }
   if (name === 'cmd') return cmdCommand(args, options, env)
   if (name === 'dd') {
-    const outputs = args.flatMap((value, index) => typeof value === 'string' && value.startsWith('of=')
-      ? [{ value: value.slice(3), index }] : [])
+    const outputs = args.flatMap((value, index) =>
+      typeof value === 'string' && value.startsWith('of=') ? [{ value: value.slice(3), index }] : [],
+    )
     emitTargets('write-content', outputs, options, env)
     if (args.includes(null)) env.gap('storage-output', origin)
     return
@@ -2667,8 +4015,14 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
     let end = false
     for (let index = 0; index < args.length; index++) {
       const value = args[index]
-      if (!end && value === '--') { end = true; continue }
-      if (!end && typeof value === 'string' && ['-s', '--size', '-r', '--reference'].includes(value)) { index++; continue }
+      if (!end && value === '--') {
+        end = true
+        continue
+      }
+      if (!end && typeof value === 'string' && ['-s', '--size', '-r', '--reference'].includes(value)) {
+        index++
+        continue
+      }
       if (end || !value?.startsWith('-')) operands.push({ value, index })
     }
     emitTargets('truncate-content', operands, options, env)
@@ -2677,14 +4031,25 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
   if (deviceUtilities.has(name)) {
     const targetIndex = args.findLastIndex((value) => typeof value === 'string' && !value.startsWith('-'))
     if (targetIndex >= 0) {
-      emitTargets('write-content', [{ value: args[targetIndex], index: targetIndex }], {
-        ...options, details: { deviceMutation: true },
-      }, env)
+      emitTargets(
+        'write-content',
+        [{ value: args[targetIndex], index: targetIndex }],
+        {
+          ...options,
+          details: { deviceMutation: true },
+        },
+        env,
+      )
       // DSR-031 决定 10: a device write requested from a container is proven as an
       // operation, but the host-device identity cannot be probed from that domain.
       // Record the unproven identity so it cannot fall through as a silent allow.
       if (options.context?.domain === 'container') {
-        env.candidate('unverified-effect', 'Device mutation inside a container cannot be verified against the host device', undefined, origin)
+        env.candidate(
+          'unverified-effect',
+          'Device mutation inside a container cannot be verified against the host device',
+          undefined,
+          origin,
+        )
       }
     } else env.candidate('unverified-effect', 'Device utility target is unknown', undefined, origin)
     return
@@ -2698,35 +4063,65 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
     // argv path (the heredoc stays data there). A non-literal receiver keeps the
     // existing argv child / coverage gap.
     const emitWslProgram = (executable: string, argv: Argv) => {
-      if (HEREDOC_SHELL_RECEIVERS.has(executable) &&
-        emitHeredocShellChild(executable, argv, options, env, context)) return
-      env.child({ source: { kind: 'argv', executable, args: argv },
-        language: 'unknown', context, condition: unit.condition, origin })
+      if (HEREDOC_SHELL_RECEIVERS.has(executable) && emitHeredocShellChild(executable, argv, options, env, context))
+        return
+      env.child({
+        source: { kind: 'argv', executable, args: argv },
+        language: 'unknown',
+        context,
+        condition: unit.condition,
+        origin,
+      })
     }
     // Management/query switches: wsl.exe performs the operation itself; no
     // distribution command line follows, so they stay a coverage gap (放行).
-    const manageFlags = new Set(['-l', '--list', '-t', '--terminate', '--shutdown', '--running', '--import',
-      '--export', '--mount', '--unmount', '--install', '--update', '--status', '--version',
-      '-h', '--help', '-v', '--verbose'])
+    const manageFlags = new Set([
+      '-l',
+      '--list',
+      '-t',
+      '--terminate',
+      '--shutdown',
+      '--running',
+      '--import',
+      '--export',
+      '--mount',
+      '--unmount',
+      '--install',
+      '--update',
+      '--status',
+      '--version',
+      '-h',
+      '--help',
+      '-v',
+      '--verbose',
+    ])
     for (let index = 0; index < args.length; index++) {
       const flag = args[index]
       if (flag === '--') {
         const rest = args.slice(index + 1)
-        if (typeof rest[0] !== 'string') { env.gap('wsl-shell', origin); return }
+        if (typeof rest[0] !== 'string') {
+          env.gap('wsl-shell', origin)
+          return
+        }
         emitWslProgram(rest[0], rest.slice(1))
         return
       }
       if (flag === '-e' || flag === '--exec') {
-        if (typeof args[index + 1] !== 'string') { env.gap('wsl-shell', origin); return }
+        if (typeof args[index + 1] !== 'string') {
+          env.gap('wsl-shell', origin)
+          return
+        }
         emitWslProgram(args[index + 1] as string, args.slice(index + 2))
         return
       }
-      if (typeof flag !== 'string') { env.gap('wsl-shell', origin); return }
+      if (typeof flag !== 'string') {
+        env.gap('wsl-shell', origin)
+        return
+      }
       // `wsl --unregister <distro>` permanently deletes the distribution's data and
       // settings: a real irreversible deletion, confirmed on the command shape (D3).
       if (flag === '--unregister' || flag.startsWith('--unregister=')) {
-        const distro = flag.startsWith('--unregister=') ? flag.slice('--unregister='.length)
-          : args[index + 1]
+        const distro = flag.startsWith('--unregister=') ? flag.slice('--unregister='.length) : args[index + 1]
         if (distro === undefined || distro === '') {
           // Bare call is a usage error: no operation, no fabricated confirmation.
           env.gap('wsl-shell', origin)
@@ -2735,31 +4130,48 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
         if (typeof distro !== 'string') {
           // A dynamic distro name still identifies a real deletion; the command
           // shape stays the decision scope (same treatment as rsync's destination).
-          env.operation('delete', {
-            kind: 'unknown',
-            reason: 'wsl-distro-remove',
-            knownScope: ['wsl --unregister (unresolved distribution)'],
-          }, options)
+          env.operation(
+            'delete',
+            {
+              kind: 'unknown',
+              reason: 'wsl-distro-remove',
+              knownScope: ['wsl --unregister (unresolved distribution)'],
+            },
+            options,
+          )
           return
         }
-        env.operation('delete', {
-          kind: 'unknown',
-          reason: 'wsl-distro-remove',
-          knownScope: [`wsl --unregister ${distro}`],
-        }, options)
+        env.operation(
+          'delete',
+          {
+            kind: 'unknown',
+            reason: 'wsl-distro-remove',
+            knownScope: [`wsl --unregister ${distro}`],
+          },
+          options,
+        )
         return
       }
-      if (manageFlags.has(flag)) { env.gap('wsl-shell', origin); return }
+      if (manageFlags.has(flag)) {
+        env.gap('wsl-shell', origin)
+        return
+      }
       if (['-d', '--distribution', '-u', '--user', '--cd'].includes(flag)) {
         const value = args[++index]
-        if (typeof value !== 'string') { env.gap('wsl-context', origin); continue }
+        if (typeof value !== 'string') {
+          env.gap('wsl-context', origin)
+          continue
+        }
         if (flag === '-d' || flag === '--distribution') context.distribution = value
         else if (flag === '-u' || flag === '--user') context.user = value
         else if (value.startsWith('/')) context.cwd = value
         else env.gap('wsl-context', origin)
         continue
       }
-      if (flag.startsWith('-')) { env.gap('wsl-shell', origin); return } // unmodeled switch
+      if (flag.startsWith('-')) {
+        env.gap('wsl-shell', origin)
+        return
+      } // unmodeled switch
       // Without --exec the distribution shell still runs the command line: analyze it.
       emitWslProgram(flag, args.slice(index + 1))
       return
@@ -2769,18 +4181,32 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
   }
   if (name === 'uv' && args[0] === 'run' && typeof args[1] === 'string' && !args[1].startsWith('-')) {
     env.gap('launcher-environment', origin)
-    env.child({ source: { kind: 'argv', executable: args[1], args: args.slice(2) }, language: 'unknown', context: unit.context, origin })
+    env.child({
+      source: { kind: 'argv', executable: args[1], args: args.slice(2) },
+      language: 'unknown',
+      context: unit.context,
+      origin,
+    })
     return
   }
   if (['npm', 'pnpm', 'yarn'].includes(name) && args[0] === 'run' && typeof args[1] === 'string') {
-    env.child({ source: { kind: 'package-script', path: 'package.json', script: args[1] }, context: unit.context, origin })
+    env.child({
+      source: { kind: 'package-script', path: 'package.json', script: args[1] },
+      context: unit.context,
+      origin,
+    })
     return
   }
   // Heredoc-fed stdin scripts: a heredoc attached to a POSIX shell interpreter
   // is that interpreter's script text, quoted delimiter or not. Non-shell
   // receivers (cat, tee, python, sqlite3, …) keep the data-position behavior.
-  if (!unit.powershell && !unit.cmdDialect && HEREDOC_SHELL_RECEIVERS.has(name) &&
-    emitHeredocShellChild(name, args, options, env)) return
+  if (
+    !unit.powershell &&
+    !unit.cmdDialect &&
+    HEREDOC_SHELL_RECEIVERS.has(name) &&
+    emitHeredocShellChild(name, args, options, env)
+  )
+    return
   const language = interpreters.get(name) ?? (/^python3\.\d+$/u.test(name) ? 'python' : undefined)
   if (language) return wrapper(language, args, options, env)
   // DSR-031 决定 10: docker run/exec payloads are intercepted before the remote

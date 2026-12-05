@@ -21,7 +21,7 @@
 // Condition vocabulary from the shared API: a top-level reachable sink is
 // 'certain'; a sink nested in control flow (or reachable only through
 // conditional call sites) is 'possible'; unresolved reachability is 'unknown'.
-export const CONDITION = Object.freeze({ CERTAIN: 'certain', POSSIBLE: 'possible', UNKNOWN: 'unknown' });
+export const CONDITION = Object.freeze({ CERTAIN: 'certain', POSSIBLE: 'possible', UNKNOWN: 'unknown' })
 
 // Resource defaults; env.limits (timeoutMs, maxInputBytes, maxOutputBytes, maxSteps)
 // overrides them per call.
@@ -46,17 +46,28 @@ export const DEFAULT_LIMITS: ProgramLimits = Object.freeze({
   maxInputBytes: 1 << 20, // 1 MiB, same bound as external script files
   maxOutputBytes: 8388608,
   maxSteps: 20000,
-});
+})
 
 // Language runtimes whose argv spawns name a program unit that the entry
 // recognizer (docs/technical-details/跨语言删除分析.md「入口识别」) must handle:
 // the spawned script or inline source needs its own analysis pass. Everything
 // else with static argv is reported as a plain command fact.
 const RUNTIME_BARE_NAMES = new Set([
-  'python', 'python3', 'pythonw', 'py',
-  'node', 'nodejs', 'tsx', 'ts-node', 'deno', 'bun',
-  'uv', 'npm', 'pnpm', 'yarn',
-]);
+  'python',
+  'python3',
+  'pythonw',
+  'py',
+  'node',
+  'nodejs',
+  'tsx',
+  'ts-node',
+  'deno',
+  'bun',
+  'uv',
+  'npm',
+  'pnpm',
+  'yarn',
+])
 
 /**
  * Classify a statically spawned executable name.
@@ -65,20 +76,21 @@ const RUNTIME_BARE_NAMES = new Set([
  * - `uv run ...` / `npm|pnpm|yarn run|exec ...` count as runtime spawns.
  */
 export function isRuntimeSpawn(executable: unknown, args: unknown): boolean {
-  if (typeof executable !== 'string' || executable.length === 0) return false;
-  if (executable.includes('/') || executable.includes('\\') || executable.includes(':')) return false;
-  const base = executable.toLowerCase().replace(/\.exe$/, '');
-  if (!RUNTIME_BARE_NAMES.has(base)) return false;
-  const first = Array.isArray(args) ? args[0] : null;
-  if ((base === 'uv' || base === 'npm' || base === 'pnpm' || base === 'yarn') && first !== 'run' && first !== 'exec') return false;
-  return true;
+  if (typeof executable !== 'string' || executable.length === 0) return false
+  if (executable.includes('/') || executable.includes('\\') || executable.includes(':')) return false
+  const base = executable.toLowerCase().replace(/\.exe$/, '')
+  if (!RUNTIME_BARE_NAMES.has(base)) return false
+  const first = Array.isArray(args) ? args[0] : null
+  if ((base === 'uv' || base === 'npm' || base === 'pnpm' || base === 'yarn') && first !== 'run' && first !== 'exec')
+    return false
+  return true
 }
 
 // Shell dialect for an embedded shell text (os.system / child_process.exec …).
 // POSIX /bin/sh is the `posix` dialect; Windows runs these through cmd.exe,
 // which no provider models, so the dialect is honestly `unknown` there.
 export function shellLanguageForPlatform(platform: unknown): 'unknown' | 'posix' {
-  return platform === 'win32' ? 'unknown' : 'posix';
+  return platform === 'win32' ? 'unknown' : 'posix'
 }
 
 /**
@@ -87,16 +99,19 @@ export function shellLanguageForPlatform(platform: unknown): 'unknown' | 'posix'
  * any other origin shape is passed through unchanged (the location is then
  * only available in diagnostics of the pipeline, not lost at the fact level).
  */
-export interface FactLocation { line?: unknown; function?: unknown }
+export interface FactLocation {
+  line?: unknown
+  function?: unknown
+}
 
 export function factOrigin(unitOrigin: unknown, fact: FactLocation | null | undefined): unknown {
   if (unitOrigin && typeof unitOrigin === 'object' && !Array.isArray(unitOrigin)) {
-    const origin: Record<string, unknown> = { ...(unitOrigin as Record<string, unknown>) };
-    if (fact && Number.isInteger(fact.line)) origin.line = fact.line;
-    if (fact && typeof fact.function === 'string') origin.function = fact.function;
-    return origin;
+    const origin: Record<string, unknown> = { ...(unitOrigin as Record<string, unknown>) }
+    if (fact && Number.isInteger(fact.line)) origin.line = fact.line
+    if (fact && typeof fact.function === 'string') origin.function = fact.function
+    return origin
   }
-  return unitOrigin;
+  return unitOrigin
 }
 
 /** Normalized provider target (AbstractPath subset that fact emission consumes). */
@@ -108,16 +123,17 @@ export type NormalizedTarget =
 
 /** Validate a target emitted by a provider; anything malformed becomes unknown. */
 export function normalizeTarget(target: unknown): NormalizedTarget {
-  if (!target || typeof target !== 'object') return { kind: 'unknown', reason: 'malformed target' };
-  const t = target as Record<string, unknown>;
+  if (!target || typeof target !== 'object') return { kind: 'unknown', reason: 'malformed target' }
+  const t = target as Record<string, unknown>
   if (t.kind === 'exact') {
     if (Array.isArray(t.paths) && t.paths.length > 0 && t.paths.every((p) => typeof p === 'string' && p.length > 0)) {
-      return { kind: 'exact', paths: [...new Set(t.paths as string[])] };
+      return { kind: 'exact', paths: [...new Set(t.paths as string[])] }
     }
-    return { kind: 'unknown', reason: 'unresolved target path' };
+    return { kind: 'unknown', reason: 'unresolved target path' }
   }
-  if (t.kind === 'subtree' && typeof t.root === 'string' && t.root.length > 0) return { kind: 'subtree', root: t.root };
-  if (t.kind === 'pattern' && typeof t.base === 'string' && typeof t.glob === 'string') return { kind: 'pattern', base: t.base, glob: t.glob };
-  if (t.kind === 'unknown' && typeof t.reason === 'string') return { kind: 'unknown', reason: t.reason };
-  return { kind: 'unknown', reason: 'unresolved target path' };
+  if (t.kind === 'subtree' && typeof t.root === 'string' && t.root.length > 0) return { kind: 'subtree', root: t.root }
+  if (t.kind === 'pattern' && typeof t.base === 'string' && typeof t.glob === 'string')
+    return { kind: 'pattern', base: t.base, glob: t.glob }
+  if (t.kind === 'unknown' && typeof t.reason === 'string') return { kind: 'unknown', reason: t.reason }
+  return { kind: 'unknown', reason: 'unresolved target path' }
 }

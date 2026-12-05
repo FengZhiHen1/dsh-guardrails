@@ -1,8 +1,9 @@
-# Prettier scope is incremental, matching the lint policy.
-#
-# Existing hand-written JavaScript, tests, documentation and generated or
-# vendored artifacts are excluded so `format:check` never demands a whole-repo
-# reflow. New TypeScript sources and toolchain configuration files are checked.
+# Prettier 检查范围：`src/` 下全部自有生产 TypeScript 与解析器 MJS 都受格式约束。
+# 这里只排除依赖、构建产物、文档、测试、探针脚本、浏览器客户端包以及无法用
+# Prettier 格式化的二进制/第三方资源，避免对这些内容做无意义重排。
+# `.py` 与 `.ps1` 原生 helper 没有 Prettier 解析器，会被自动跳过，无需在此列出。
+# `src/client/` 是 `window.__ModuleLoader__.load(...)` 浏览器包，构建时按原字节
+# 复制，不参与 tsc；其源码排版被 settings-client 测试按结构断言，故保留为受控例外。
 node_modules/
 dist/
 tmp/
@@ -12,13 +13,12 @@ docs/
 test/
 verify/
 tools/
-src/
+src/client/
 locale/
 package.json
 pnpm-lock.yaml
 CHANGELOG.md
 README.md
-index.js
 icon.svg
 cordis.patch.yml
 spike/**/*.mjs

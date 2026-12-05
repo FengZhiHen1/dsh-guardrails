@@ -172,10 +172,17 @@ function compareOrder(left: number[], right: number[]): number {
   return left.length - right.length
 }
 
-const hostPaths = (platform: string | undefined) => platform === 'win32' ? path.win32 : path.posix
+const hostPaths = (platform: string | undefined) => (platform === 'win32' ? path.win32 : path.posix)
 
 /** Content actions whose target can be an unresolved dynamic operand (R-04 scan gate). */
-const TEXT_SCAN_ACTIONS = new Set(['read-content', 'copy-content', 'write-content', 'truncate-content', 'delete', 'move-source'])
+const TEXT_SCAN_ACTIONS = new Set([
+  'read-content',
+  'copy-content',
+  'write-content',
+  'truncate-content',
+  'delete',
+  'move-source',
+])
 
 /** Interpreter script-file bodies are deliberately outside the analyzed surface (RR-5):
  * only inline `-c`/`-e`/PTC and Shell script files are read. */
@@ -184,13 +191,16 @@ const PROGRAM_FILE_LANGUAGES = new Set(['python', 'javascript', 'typescript'])
 /** Whether any content operation of this analysis carries an unresolved dynamic operand.
  * Metadata-only observations never qualify. */
 function hasUnresolvedProtectedOperand(operations: Operation[]): boolean {
-  return operations.some((operation) => TEXT_SCAN_ACTIONS.has(operation.action) &&
-    (operation.target as { kind?: unknown } | null | undefined)?.kind === 'unknown')
+  return operations.some(
+    (operation) =>
+      TEXT_SCAN_ACTIONS.has(operation.action) &&
+      (operation.target as { kind?: unknown } | null | undefined)?.kind === 'unknown',
+  )
 }
 
 function decodeSource(bytes: Uint8Array): string | undefined {
-  const utf16 = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le'
-    : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8'
+  const utf16 =
+    bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8'
   try {
     const text = new TextDecoder(utf16, { fatal: true }).decode(bytes)
     return text.includes('\0') ? undefined : text
@@ -200,7 +210,11 @@ function decodeSource(bytes: Uint8Array): string | undefined {
 }
 
 /** Result of one bounded source read: exactly one of `gap` or (`text`,`size`) is set. */
-interface ReadSourceResult { gap?: string; text?: string; size?: number }
+interface ReadSourceResult {
+  gap?: string
+  text?: string
+  size?: number
+}
 
 async function readSource(filename: string, byteLimit: number, signal: AbortSignal): Promise<ReadSourceResult> {
   const before = await lstat(filename, { bigint: true })
@@ -220,7 +234,8 @@ async function readSource(filename: string, byteLimit: number, signal: AbortSign
     }
     if (size > byteLimit) return { gap: 'source-size' }
     const after = await handle.stat({ bigint: true })
-    if (after.size !== actual.size || after.mtimeNs !== actual.mtimeNs || BigInt(size) !== actual.size) return { gap: 'source-changed' }
+    if (after.size !== actual.size || after.mtimeNs !== actual.mtimeNs || BigInt(size) !== actual.size)
+      return { gap: 'source-changed' }
     const text = decodeSource(bytes.subarray(0, size))
     return text === undefined ? { gap: 'encoding-unknown' } : { text, size }
   } finally {
@@ -271,11 +286,24 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
   const shellAnalyzer = shell ?? createShellAnalyzer({ limits })
   const programAnalyzer = program ?? createProgramAnalyzer()
   const providers = new Map<string, AnalyzerProvider>([
-    ['bash', shellAnalyzer], ['posix', shellAnalyzer], ['powershell', shellAnalyzer],
+    ['bash', shellAnalyzer],
+    ['posix', shellAnalyzer],
+    ['powershell', shellAnalyzer],
     // DSR-031 决定 2: a `cmd`-dialect child unit (e.g. `ssh host cmd /c …`) reuses the
     // bounded cmd lexer. It depends only on `unit.source.text` and `unit.context`.
-    ['cmd', { analyze: (unit, env) => analyzeCmdInline(unit as Parameters<typeof analyzeCmdInline>[0], env as Parameters<typeof analyzeCmdInline>[1]) }],
-    ['python', programAnalyzer], ['javascript', programAnalyzer], ['typescript', programAnalyzer],
+    [
+      'cmd',
+      {
+        analyze: (unit, env) =>
+          analyzeCmdInline(
+            unit as Parameters<typeof analyzeCmdInline>[0],
+            env as Parameters<typeof analyzeCmdInline>[1],
+          ),
+      },
+    ],
+    ['python', programAnalyzer],
+    ['javascript', programAnalyzer],
+    ['typescript', programAnalyzer],
   ])
 
   async function analyze(input: UnitInput, { signal: callerSignal }: { signal?: AbortSignal } = {}) {
@@ -321,7 +349,9 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
       const index = ++count
       const origin = (input.origin ?? parent?.origin ?? { entry: 'program' }) as Record<string, unknown>
       frames.push({
-        ...input, unitId: String(index), depth,
+        ...input,
+        unitId: String(index),
+        depth,
         language: input.language ?? 'unknown',
         context: input.context ?? parent?.context ?? { domain: 'unknown' },
         condition: combineCondition(parent?.condition, input.condition),
@@ -352,7 +382,8 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
         const operation = (action: string, target: unknown, options: FactOptions = {}): void => {
           if (result.operations.length >= limits.maxOperations) throw new LocalBudgetError('operation-budget')
           const fact: Operation = {
-            action, target,
+            action,
+            target,
             context: options.context ?? unit!.context,
             origin: scope(options.origin ?? {}),
             condition: combineCondition(unit!.condition, options.condition),
@@ -369,10 +400,19 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
         }
         const child = (input: UnitInput): void => enqueue(input, unit!.depth + 1)
         const env: AnalyzerEnv = {
-          signal, gap, operation, candidate, child, deadline,
+          signal,
+          gap,
+          operation,
+          candidate,
+          child,
+          deadline,
           get limits() {
-            return { ...limits, deadline: deadlineMs, timeoutMs: Math.max(1, Math.ceil(deadline - performance.now())),
-              maxSteps: Math.max(1, limits.maxSteps - steps) }
+            return {
+              ...limits,
+              deadline: deadlineMs,
+              timeoutMs: Math.max(1, Math.ceil(deadline - performance.now())),
+              maxSteps: Math.max(1, limits.maxSteps - steps),
+            }
           },
           step(n = 1) {
             checkDeadline()
@@ -405,8 +445,12 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
           // are honestly `unknown` dialects; on a win32 host the bounded cmd lexer
           // answers for them (coverage contract §4/§6). Anywhere else they stay a
           // no-provider gap (D1).
-          const cmdFallback = !provider && source.kind === 'inline' && unit.language === 'unknown' &&
-            (unit.context?.domain ?? 'host') === 'host' && unit.context?.platform === 'win32'
+          const cmdFallback =
+            !provider &&
+            source.kind === 'inline' &&
+            unit.language === 'unknown' &&
+            (unit.context?.domain ?? 'host') === 'host' &&
+            unit.context?.platform === 'win32'
           if (!provider && !cmdFallback && source.kind !== 'package-script') {
             gap('no-provider')
             continue
@@ -415,11 +459,15 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
             if (typeof source.text !== 'string') throw new TypeError('Non-text analysis input')
             reserve(Buffer.byteLength(source.text))
             scannedTexts.push(source.text)
-            if (cmdFallback) { analyzeCmdInline(unit as unknown as Parameters<typeof analyzeCmdInline>[0], env); continue }
+            if (cmdFallback) {
+              analyzeCmdInline(unit as unknown as Parameters<typeof analyzeCmdInline>[0], env)
+              continue
+            }
             await provider!.analyze(unit, env)
             continue
           }
-          if (source.kind !== 'file' && source.kind !== 'package-script') throw new TypeError('Unsupported analysis source')
+          if (source.kind !== 'file' && source.kind !== 'package-script')
+            throw new TypeError('Unsupported analysis source')
           // RR-5 boundary: interpreter script-file bodies are not read or analyzed. The outer
           // wrapper remains visible; the missing body is a coverage gap, so a call with no other
           // risk evidence stays allowed with a diagnostic (R-17).
@@ -463,14 +511,32 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
           unit.origin = { ...unit.origin, file: filename }
           if (source.kind === 'package-script') {
             let contents: { scripts?: Record<string, unknown> } | undefined
-            try { contents = JSON.parse(read.text as string) } catch { gap('package-manifest'); continue }
+            try {
+              contents = JSON.parse(read.text as string)
+            } catch {
+              gap('package-manifest')
+              continue
+            }
             const scriptName = source.script as string
-            const text = contents?.scripts && Object.hasOwn(contents.scripts, scriptName) ? contents.scripts[scriptName] : undefined
-            if (typeof text !== 'string') { gap('package-script'); continue }
+            const text =
+              contents?.scripts && Object.hasOwn(contents.scripts, scriptName)
+                ? contents.scripts[scriptName]
+                : undefined
+            if (typeof text !== 'string') {
+              gap('package-script')
+              continue
+            }
             // Lifecycle scripts and custom script shells can run outside the declared body.
             gap('package-script-environment')
-            if (unit.context.platform === 'win32') { gap('package-script-shell'); continue }
-            child({ source: { kind: 'inline', text }, language: 'posix', context: { ...unit.context, cwd: api.dirname(filename) } })
+            if (unit.context.platform === 'win32') {
+              gap('package-script-shell')
+              continue
+            }
+            child({
+              source: { kind: 'inline', text },
+              language: 'posix',
+              context: { ...unit.context, cwd: api.dirname(filename) },
+            })
             continue
           }
           await provider!.analyze({ ...unit, source: { kind: 'inline', text: read.text } }, env)
@@ -483,8 +549,10 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
       // unresolved dynamic operand on a content action, the actually analyzed source
       // texts are scanned; a hit only raises a confirmation. No plaintext enters the
       // result — the flag is a boolean.
-      if (hasUnresolvedProtectedOperand(result.operations) &&
-        scannedTexts.some((text) => textMentionsCredential(text))) {
+      if (
+        hasUnresolvedProtectedOperand(result.operations) &&
+        scannedTexts.some((text) => textMentionsCredential(text))
+      ) {
         result.credentialTextMention = true
       }
       checkDeadline()

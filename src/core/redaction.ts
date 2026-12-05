@@ -3,7 +3,8 @@
 
 const redactionMarker = (kind: string): string => `[REDACTED:${kind}]`
 const PLACEHOLDER = /^(?:your[-_]?|example|sample|placeholder|dummy|test[-_]?|replace|insert|redacted|x{6,}|0{6,})/i
-const PROVIDER = /\b(?:sk-(?:(?:proj|ant-api\d+)-)?[A-Za-z0-9_-]{32,}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,}|glpat-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{24,}|AIza[A-Za-z0-9_-]{35}|npm_[A-Za-z0-9]{36,})\b/g
+const PROVIDER =
+  /\b(?:sk-(?:(?:proj|ant-api\d+)-)?[A-Za-z0-9_-]{32,}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,}|glpat-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{24,}|AIza[A-Za-z0-9_-]{35}|npm_[A-Za-z0-9]{36,})\b/g
 const BEARER = /\bBearer[ \t]+([A-Za-z0-9._~+/-]{20,}={0,2})(?![A-Za-z0-9._~+/-])/gi
 const JWT = /^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{16,}$/
 function maskPem(text: string, kinds: Set<string>): string {
@@ -38,9 +39,15 @@ function jwtCredential(value: string): boolean {
     const [header, payload] = value.split('.')
     const decodedHeader = JSON.parse(Buffer.from(header, 'base64url').toString('utf8'))
     const decodedPayload = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
-    return decodedHeader !== null && typeof decodedHeader === 'object'
-      && typeof decodedHeader.alg === 'string' && decodedHeader.alg !== 'none'
-      && decodedPayload !== null && typeof decodedPayload === 'object' && !Array.isArray(decodedPayload)
+    return (
+      decodedHeader !== null &&
+      typeof decodedHeader === 'object' &&
+      typeof decodedHeader.alg === 'string' &&
+      decodedHeader.alg !== 'none' &&
+      decodedPayload !== null &&
+      typeof decodedPayload === 'object' &&
+      !Array.isArray(decodedPayload)
+    )
   } catch (error) {
     if (error instanceof SyntaxError) return false
     throw error
@@ -67,11 +74,13 @@ export function redactText(text: string): RedactResult {
     if (redacted.changed) return redacted
   }
   const kinds = new Set<string>()
-  const replace = (kind: string, accepted: (value: string) => boolean = () => true) => (value: string): string => {
-    if (placeholder(value) || !accepted(value)) return value
-    kinds.add(kind)
-    return redactionMarker(kind)
-  }
+  const replace =
+    (kind: string, accepted: (value: string) => boolean = () => true) =>
+    (value: string): string => {
+      if (placeholder(value) || !accepted(value)) return value
+      kinds.add(kind)
+      return redactionMarker(kind)
+    }
   // Each recognizer scans the finite input once; no truncation can expose a tail.
   let output = maskPem(text, kinds)
   output = output.replace(BEARER, (whole, token) => {
@@ -79,11 +88,19 @@ export function redactText(text: string): RedactResult {
     kinds.add('bearer')
     return `Bearer ${redactionMarker('bearer')}`
   })
-  output = output.replace(/[A-Za-z0-9_.-]+/g, value => JWT.test(value) ? replace('jwt', jwtCredential)(value) : value)
-  output = output.replace(PROVIDER, replace('provider', value => {
-    const body = value.replace(/^(?:sk-(?:(?:proj|ant-api\d+)-)?|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AIza|npm_)/, '')
-    return !placeholder(body)
-  }))
+  output = output.replace(/[A-Za-z0-9_.-]+/g, (value) =>
+    JWT.test(value) ? replace('jwt', jwtCredential)(value) : value,
+  )
+  output = output.replace(
+    PROVIDER,
+    replace('provider', (value) => {
+      const body = value.replace(
+        /^(?:sk-(?:(?:proj|ant-api\d+)-)?|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AIza|npm_)/,
+        '',
+      )
+      return !placeholder(body)
+    }),
+  )
   return { text: output, changed: output !== text, kinds: [...kinds] }
 }
 
@@ -153,12 +170,28 @@ export function inlineCredentialDecision(commands: unknown): boolean {
   if (!Array.isArray(commands)) return false
   for (const raw of commands) {
     const command = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
-    const name = String(command.name ?? '').replace(/^.*[\\/]/, '').replace(/\.exe$/i, '').toLowerCase()
-    if (!/^(?:curl|wget|invoke-restmethod|invoke-webrequest|irm|iwr|ssh|scp|docker|npm|pnpm|gh|git)$/.test(name)) continue
+    const name = String(command.name ?? '')
+      .replace(/^.*[\\/]/, '')
+      .replace(/\.exe$/i, '')
+      .toLowerCase()
+    if (!/^(?:curl|wget|invoke-restmethod|invoke-webrequest|irm|iwr|ssh|scp|docker|npm|pnpm|gh|git)$/.test(name))
+      continue
     const args = command.args ?? []
     if (!Array.isArray(args)) continue
-    if (name === 'git' && !args.some(value => typeof value === 'string' && /^(?:clone|fetch|push|pull|ls-remote|remote)$/.test(value))) continue
-    if (/^(?:docker|npm|pnpm|gh)$/.test(name) && !args.some(value => typeof value === 'string' && /^(?:login|auth|token|publish|api|--password|--password=|--auth-token)(?:.*)?$/.test(value))) continue
+    if (
+      name === 'git' &&
+      !args.some((value) => typeof value === 'string' && /^(?:clone|fetch|push|pull|ls-remote|remote)$/.test(value))
+    )
+      continue
+    if (
+      /^(?:docker|npm|pnpm|gh)$/.test(name) &&
+      !args.some(
+        (value) =>
+          typeof value === 'string' &&
+          /^(?:login|auth|token|publish|api|--password|--password=|--auth-token)(?:.*)?$/.test(value),
+      )
+    )
+      continue
     for (const value of args) {
       if (typeof value !== 'string' || !redactText(value).changed) continue
       return true

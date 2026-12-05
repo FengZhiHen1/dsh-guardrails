@@ -233,13 +233,11 @@ const FILE_RULES: Array<(segs: string[], markers: Set<string>) => DisposableMatc
  * @param input.isDirectory  when true, always returns NONE (dirs are
  *   deduplicated and reported separately by the caller, never exempted).
  */
-export function classifyDisposable(
-  {
-    relativePath,
-    projectMarkers = [],
-    isDirectory = false,
-  }: { relativePath?: unknown; projectMarkers?: unknown; isDirectory?: boolean } = {},
-): DisposableMatch | NotDisposable {
+export function classifyDisposable({
+  relativePath,
+  projectMarkers = [],
+  isDirectory = false,
+}: { relativePath?: unknown; projectMarkers?: unknown; isDirectory?: boolean } = {}): DisposableMatch | NotDisposable {
   const segs = segments(relativePath)
   if (!segs) return NONE
   if (isDirectory) return NONE

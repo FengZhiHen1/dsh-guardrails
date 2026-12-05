@@ -34,7 +34,12 @@ const runFile = promisify(execFile)
 type GitRun = (argv: string[], options: { timeout: number }) => Promise<{ stdout?: unknown }>
 
 /** One probe outcome: ok with stdout, or a failure with optional numeric code / deadline flag. */
-interface ProbeResult { ok: boolean; stdout?: string; code?: number | null; deadline?: boolean }
+interface ProbeResult {
+  ok: boolean
+  stdout?: string
+  code?: number | null
+  deadline?: boolean
+}
 
 /** Worktree-remove verdict consumed by the evidence layer. */
 export type WorktreeVerdict =
@@ -43,7 +48,13 @@ export type WorktreeVerdict =
   | { kind: 'unknown'; reason?: string }
 
 /** One parsed `git worktree list --porcelain` entry. */
-interface WorktreeEntry { path: string; locked: boolean; bare: boolean; detached: boolean; branch: string | null }
+interface WorktreeEntry {
+  path: string
+  locked: boolean
+  bare: boolean
+  detached: boolean
+  branch: string | null
+}
 
 const GIT_TIMEOUT_MS = 10_000
 const GIT_MAX_BUFFER = 1 << 20 // 1 MiB of porcelain/clean output
@@ -150,7 +161,9 @@ async function probe(run: GitRun | undefined, argv: string[], deadlineAt?: numbe
 
 /** Non-empty output lines, WITHOUT modifying them (porcelain prefixes are significant). */
 function outputLines(stdout: unknown): string[] {
-  return String(stdout).split(/\r?\n/).filter((line) => line.trim() !== '')
+  return String(stdout)
+    .split(/\r?\n/)
+    .filter((line) => line.trim() !== '')
 }
 
 /**
@@ -240,7 +253,12 @@ function parseWorktreeList(stdout: unknown): WorktreeEntry[] | null {
  *   {kind:'deny', reason:string, count?:number} |
  *   {kind:'unknown', reason?:string}>}
  */
-export async function gitWorktreeRemoveDecision({ cwd, path: targetPath, deadlineAt, run }: { cwd?: string; path?: string; deadlineAt?: number; run?: GitRun } = {}): Promise<WorktreeVerdict> {
+export async function gitWorktreeRemoveDecision({
+  cwd,
+  path: targetPath,
+  deadlineAt,
+  run,
+}: { cwd?: string; path?: string; deadlineAt?: number; run?: GitRun } = {}): Promise<WorktreeVerdict> {
   if (typeof cwd !== 'string' || cwd.trim() === '') {
     throw new TypeError('guardrails: gitWorktreeRemoveDecision requires a cwd string')
   }

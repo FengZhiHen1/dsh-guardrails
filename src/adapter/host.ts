@@ -19,16 +19,27 @@ export const SETTINGS_NS = 'guardrails'
 // that preset's own default pack set. Both are resolved by `resolveEffectiveConfig`
 // (the single preset authority); `normalizePolicy` remains the single default and
 // validation source for the effective policy it produces.
-export const Config = z.object({
-  sensitiveFiles: z.array(z.string()).default([]).loose().volatile(),
-  builtinSensitiveAsk: z.boolean().default(true).loose().volatile(),
-  alwaysAsk: z.boolean().default(true).loose().volatile(),
-  askTimeoutMs: z.natural().max(3_600_000).default(120_000).loose().volatile(),
-  preset: z.union([z.const('minimal'), z.const('standard'), z.const('extended')]).default('standard').loose().volatile(),
-  domainPacks: z.dict(z.boolean()).default({}).loose().volatile(),
-  rules: z.dict(z.object({ enabled: z.boolean(), allowlist: z.array(z.string()) })).default({}).loose().volatile(),
-  tightenOnly: z.const(true).default(true).loose().volatile(),
-}).default({}).loose()
+export const Config = z
+  .object({
+    sensitiveFiles: z.array(z.string()).default([]).loose().volatile(),
+    builtinSensitiveAsk: z.boolean().default(true).loose().volatile(),
+    alwaysAsk: z.boolean().default(true).loose().volatile(),
+    askTimeoutMs: z.natural().max(3_600_000).default(120_000).loose().volatile(),
+    preset: z
+      .union([z.const('minimal'), z.const('standard'), z.const('extended')])
+      .default('standard')
+      .loose()
+      .volatile(),
+    domainPacks: z.dict(z.boolean()).default({}).loose().volatile(),
+    rules: z
+      .dict(z.object({ enabled: z.boolean(), allowlist: z.array(z.string()) }))
+      .default({})
+      .loose()
+      .volatile(),
+    tightenOnly: z.const(true).default(true).loose().volatile(),
+  })
+  .default({})
+  .loose()
 
 const PRESET_NAMES: readonly PresetName[] = ['minimal', 'standard', 'extended']
 
@@ -67,8 +78,12 @@ function toEffectiveInput(raw: unknown): unknown {
 
 function snapshotConfig(config: unknown): unknown {
   if (!config || typeof config !== 'object' || Array.isArray(config)) return config
-  return Object.fromEntries(Object.entries(config).map(([key, value]) => [key,
-    value && typeof (value as { get?: unknown }).get === 'function' ? (value as { get: () => unknown }).get() : value]))
+  return Object.fromEntries(
+    Object.entries(config).map(([key, value]) => [
+      key,
+      value && typeof (value as { get?: unknown }).get === 'function' ? (value as { get: () => unknown }).get() : value,
+    ]),
+  )
 }
 
 /**
@@ -86,13 +101,20 @@ export function resolveProfileConfig(config: unknown) {
 }
 
 /** Logger shape used by this entry (structural; a subset of the Cordis logger). */
-interface Logger { warn?: (message: string) => void; debug?: (...args: unknown[]) => void }
+interface Logger {
+  warn?: (message: string) => void
+  debug?: (...args: unknown[]) => void
+}
 
 /** The Cordis logger is both callable (returns a named logger) and a logger itself. */
-interface LoggerFactory extends Logger { (name: string): Logger }
+interface LoggerFactory extends Logger {
+  (name: string): Logger
+}
 
 /** Config-issue policy snapshot shape consumed by the warner. */
-interface IssuePolicy { configIssues?: { code?: unknown }[] }
+interface IssuePolicy {
+  configIssues?: { code?: unknown }[]
+}
 
 /**
  * Deduplicated config-issue warning: one line per distinct set of issue codes, so a
@@ -102,10 +124,13 @@ interface IssuePolicy { configIssues?: { code?: unknown }[] }
 export function createConfigIssueWarner(logger: Logger | undefined) {
   let lastSignature: string | undefined
   return function warnConfigIssues(policy: IssuePolicy | null | undefined): void {
-    const codes = [...new Set((policy?.configIssues ?? [])
-      .map((issue) => issue?.code)
-      .filter((code) => typeof code === 'string' && code !== ''))]
-      .sort()
+    const codes = [
+      ...new Set(
+        (policy?.configIssues ?? [])
+          .map((issue) => issue?.code)
+          .filter((code) => typeof code === 'string' && code !== ''),
+      ),
+    ].sort()
     const signature = codes.join(',')
     if (signature === lastSignature) return
     lastSignature = signature
@@ -148,10 +173,16 @@ export function apply(ctx: HostCtx, config: unknown = {}) {
     },
     diagnose(gaps: unknown[]) {
       // Logs identify the missing capability without repeating submitted source or paths.
-      const kinds = [...new Set(gaps.map((gap) => {
-        const typed = gap as { kind?: unknown; code?: unknown } | null | undefined
-        return typed?.kind ?? typed?.code
-      }).filter(Boolean))]
+      const kinds = [
+        ...new Set(
+          gaps
+            .map((gap) => {
+              const typed = gap as { kind?: unknown; code?: unknown } | null | undefined
+              return typed?.kind ?? typed?.code
+            })
+            .filter(Boolean),
+        ),
+      ]
       if (kinds.length) logger?.debug?.('Execution analysis coverage: %s', kinds.join(', '))
     },
   })

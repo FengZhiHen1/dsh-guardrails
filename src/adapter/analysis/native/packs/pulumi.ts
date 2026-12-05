@@ -13,12 +13,36 @@ const DIALECTS = ['posix', 'powershell', 'cmd', 'unknown'] as const
 // Copied verbatim from commands-remote.js so the declarative operand walk agrees
 // with `skipGlobalFlags`/`collectNames` for the same argv.
 const PULUMI_VALUE_FLAGS = [
-  '-s', '--stack', '--cwd', '-C', '--color', '--logfile', '--logflow', '--logtostderr',
-  '--logverbose', '--profiling', '--otel', '--tracing',
+  '-s',
+  '--stack',
+  '--cwd',
+  '-C',
+  '--color',
+  '--logfile',
+  '--logflow',
+  '--logtostderr',
+  '--logverbose',
+  '--profiling',
+  '--otel',
+  '--tracing',
 ] as const
 const PULUMI_BOOL_FLAGS = [
-  '-y', '--yes', '-f', '--force', '--preserve-config', '--remove', '--non-interactive',
-  '--json', '-v', '--verbose', '-d', '--debug', '-t', '--trace', '-h', '--help',
+  '-y',
+  '--yes',
+  '-f',
+  '--force',
+  '--preserve-config',
+  '--remove',
+  '--non-interactive',
+  '--json',
+  '-v',
+  '--verbose',
+  '-d',
+  '--debug',
+  '-t',
+  '--trace',
+  '-h',
+  '--help',
 ] as const
 
 const rules: CommandRule[] = [
@@ -45,7 +69,12 @@ const rules: CommandRule[] = [
       action: 'delete',
       targetReason: 'remote-target',
       provider: 'pulumi',
-      scope: { kind: 'operands', prefix: 'pulumi stack rm ', separator: ' ', fallback: 'pulumi stack rm (selected stack)' },
+      scope: {
+        kind: 'operands',
+        prefix: 'pulumi stack rm ',
+        separator: ' ',
+        fallback: 'pulumi stack rm (selected stack)',
+      },
     },
   },
 ]

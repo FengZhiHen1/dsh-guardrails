@@ -23,44 +23,63 @@ import { redactText } from '../core/redaction.js'
 import { scopeCountText, type Scope } from '../core/decision.js'
 
 /** One display segment derived from a structured Scope. */
-interface Segment { key: string; label: string; value: string; items?: string[] }
+interface Segment {
+  key: string
+  label: string
+  value: string
+  items?: string[]
+}
 /** Shrinking list caps for one render pass. */
-interface Limits { targets: number; dirs: number }
+interface Limits {
+  targets: number
+  dirs: number
+}
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const LIST_KEYS = new Set([
-  'entries', 'files', 'links', 'directories', 'roots', 'known scope', 'unknown',
-  'unobserved', 'protected files', 'identities', 'failed checks', 'non-exempt entries', 'notes',
+  'entries',
+  'files',
+  'links',
+  'directories',
+  'roots',
+  'known scope',
+  'unknown',
+  'unobserved',
+  'protected files',
+  'identities',
+  'failed checks',
+  'non-exempt entries',
+  'notes',
 ])
 
 const ZH_KEY: Record<string, string> = {
   'non-exempt entries': '非豁免条目',
-  'entries': '目标',
-  'files': '文件',
-  'links': '链接',
-  'directories': '目录',
-  'roots': '根目录',
+  entries: '目标',
+  files: '文件',
+  links: '链接',
+  directories: '目录',
+  roots: '根目录',
   'known scope': '已知范围',
-  'unknown': '未观察',
-  'unobserved': '未观察',
-  'notes': '说明',
-  'identities': '身份',
+  unknown: '未观察',
+  unobserved: '未观察',
+  notes: '说明',
+  identities: '身份',
   'protected files': '受保护文件',
   'failed checks': '失败检查',
 }
 
 const EN_KEY: Record<string, string> = {
   'non-exempt entries': 'non-exempt entries',
-  'entries': 'targets',
-  'files': 'files',
-  'links': 'links',
-  'directories': 'directories',
-  'roots': 'roots',
+  entries: 'targets',
+  files: 'files',
+  links: 'links',
+  directories: 'directories',
+  roots: 'roots',
   'known scope': 'known scope',
-  'unknown': 'unobserved',
-  'unobserved': 'unobserved',
-  'notes': 'notes',
-  'identities': 'identities',
+  unknown: 'unobserved',
+  unobserved: 'unobserved',
+  notes: 'notes',
+  identities: 'identities',
   'protected files': 'protected files',
   'failed checks': 'failed checks',
 }
@@ -70,9 +89,9 @@ const ACTION_ZH: Record<string, string> = {
   'copy-content': '复制内容',
   'write-content': '写入内容',
   'truncate-content': '清空内容',
-  'delete': '删除',
+  delete: '删除',
   'move-source': '移动',
-  'metadata': '查看元数据',
+  metadata: '查看元数据',
   'git-clean': 'Git 清理',
   'git-restore': 'Git 恢复',
   'git-worktree-remove': '移除工作树',
@@ -83,9 +102,9 @@ const ACTION_EN: Record<string, string> = {
   'copy-content': 'copy',
   'write-content': 'write',
   'truncate-content': 'truncate',
-  'delete': 'delete',
+  delete: 'delete',
   'move-source': 'move',
-  'metadata': 'inspect metadata',
+  metadata: 'inspect metadata',
   'git-clean': 'git clean',
   'git-restore': 'git restore',
   'git-worktree-remove': 'remove worktree',
@@ -96,7 +115,8 @@ const ACTION_EN: Record<string, string> = {
 const ZH_NOTE: Record<string, string> = {
   'unresolved dynamic operand; credential name referenced in text': '动态操作数无法解析；文本中出现凭据名',
   'recursion unproven for an otherwise known target': '已知目标未能证明递归范围',
-  'a preceding write in the same call can change this target set before it executes': '同一次调用中前置写入可能改变目标集',
+  'a preceding write in the same call can change this target set before it executes':
+    '同一次调用中前置写入可能改变目标集',
   'stdin stream': '标准输入流',
   'merge state / uncommitted changes': '合并状态 / 未提交改动',
 }
@@ -141,10 +161,12 @@ function scopeSegmentsFromStructure(scope: unknown): Segment[] {
     }
   }
   if (Array.isArray(s.identities) && s.identities.length > 0) {
-    const value = s.identities.map((hit) => {
-      const path = redactValue(hit?.path || '(unresolved)')
-      return `${redactValue(hit?.ruleId)} at ${path} (${redactValue(hit?.action || 'operation')})`
-    }).join('; ')
+    const value = s.identities
+      .map((hit) => {
+        const path = redactValue(hit?.path || '(unresolved)')
+        return `${redactValue(hit?.ruleId)} at ${path} (${redactValue(hit?.action || 'operation')})`
+      })
+      .join('; ')
     segments.push({ key: 'identities', label: 'identities', value })
   }
   if (Array.isArray(s.protected) && s.protected.length > 0) {
@@ -167,15 +189,20 @@ function scopeSegmentsFromStructure(scope: unknown): Segment[] {
     segments.push({ key: 'failed checks', label: 'failed checks', value })
   }
   if (s.exemptCount !== undefined) {
-    segments.push({ key: 'rebuildable-exempt entries observed', label: 'rebuildable-exempt entries observed', value: String(s.exemptCount) })
+    segments.push({
+      key: 'rebuildable-exempt entries observed',
+      label: 'rebuildable-exempt entries observed',
+      value: String(s.exemptCount),
+    })
   }
   return segments
 }
 
-const splitList = (value: unknown): string[] => String(value ?? '')
-  .split('; ')
-  .map((entry) => entry.trim())
-  .filter((entry) => entry && entry !== '…' && entry !== '...')
+const splitList = (value: unknown): string[] =>
+  String(value ?? '')
+    .split('; ')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry && entry !== '…' && entry !== '...')
 
 /** Structured list members for one segment. Prefers the exact array captured from the
  * domain object; falls back to splitting a joined string only for any legacy shape. */
@@ -224,7 +251,7 @@ function countEn(value: unknown): string {
   const atLeast = /at least\s+(\d+)/i.exec(text)
   if (atLeast) return `at least ${atLeast[1]}`
   const leading = /^\d+/.exec(text)
-  return leading ? leading[0] : (text || 'some')
+  return leading ? leading[0] : text || 'some'
 }
 
 /** English singular/plural for the entry noun based on the leading count. */
@@ -232,7 +259,7 @@ function entryWordEn(value: unknown): string {
   const text = String(value ?? '').trim()
   const atLeast = /at least\s+(\d+)/i.exec(text)
   const leading = /^\d+/.exec(text)
-  const number = atLeast ? atLeast[1] : (leading ? leading[0] : undefined)
+  const number = atLeast ? atLeast[1] : leading ? leading[0] : undefined
   return number === '1' ? 'entry' : 'entries'
 }
 
@@ -285,15 +312,15 @@ function unobservedZh(value: unknown): string {
 }
 
 function translateActionsZh(value: unknown): string {
-  return String(value).replace(/\s*\(([a-z][a-z-]*)\)/g, (match, action) => (
-    ACTION_ZH[action] ? `（${ACTION_ZH[action]}）` : match
-  ))
+  return String(value).replace(/\s*\(([a-z][a-z-]*)\)/g, (match, action) =>
+    ACTION_ZH[action] ? `（${ACTION_ZH[action]}）` : match,
+  )
 }
 
 function translateActionsEn(value: unknown): string {
-  return String(value).replace(/\s*\(([a-z][a-z-]*)\)/g, (match, action) => (
-    ACTION_EN[action] ? ` (${ACTION_EN[action]})` : match
-  ))
+  return String(value).replace(/\s*\(([a-z][a-z-]*)\)/g, (match, action) =>
+    ACTION_EN[action] ? ` (${ACTION_EN[action]})` : match,
+  )
 }
 
 /** One note translated for Chinese display (known map first). */
@@ -306,7 +333,10 @@ function noteZhValue(note: string): string | undefined {
 function splitNotes(value: unknown): string[] {
   const whole = String(value ?? '').trim()
   if (!whole) return []
-  const parts = whole.split('; ').map((note) => note.trim()).filter(Boolean)
+  const parts = whole
+    .split('; ')
+    .map((note) => note.trim())
+    .filter(Boolean)
   const notes = []
   let index = 0
   while (index < parts.length) {
@@ -379,7 +409,11 @@ function humanScopeEn(segments: Segment[]): string {
       continue
     }
     const label = EN_KEY[segment.key] ?? segment.label ?? segment.key
-    const value = translateActionsEn(String(segment.value).replace(/\s*would also be destroyed\s*/i, ' ').trim())
+    const value = translateActionsEn(
+      String(segment.value)
+        .replace(/\s*would also be destroyed\s*/i, ' ')
+        .trim(),
+    )
     if (value) parts.push(`${label}: ${value}`)
   }
   return parts.join('; ')
@@ -387,7 +421,15 @@ function humanScopeEn(segments: Segment[]): string {
 
 /** Shared extraction for delete-family scopes. Unknown flags/keys stay out of the
  * card (they remain in the audit reason); `notes` are carried for the card. */
-function deleteClauses(segments: Segment[]): { countRaw: string; gitPath: string; includesGitMetadata: boolean; targets: string[]; dirs: string[]; unenumerable: string[]; notes: string[] } {
+function deleteClauses(segments: Segment[]): {
+  countRaw: string
+  gitPath: string
+  includesGitMetadata: boolean
+  targets: string[]
+  dirs: string[]
+  unenumerable: string[]
+  notes: string[]
+} {
   let countRaw = ''
   let gitPath = ''
   const targets = []
@@ -560,7 +602,11 @@ const LIMIT_START: Limits = { targets: 6, dirs: 3 }
 const MAX_LENGTH = 600
 
 /** Build with shrinking list caps until it fits, then hard-cap as a last resort. */
-function renderLimited(render: (segments: Segment[], ruleIds: string[], limits: Limits) => string, segments: Segment[], ruleIds: string[]): string {
+function renderLimited(
+  render: (segments: Segment[], ruleIds: string[], limits: Limits) => string,
+  segments: Segment[],
+  ruleIds: string[],
+): string {
   let limits = { ...LIMIT_START }
   let out = render(segments, ruleIds, limits)
   while (out.length > MAX_LENGTH && (limits.targets > 1 || limits.dirs > 1)) {
