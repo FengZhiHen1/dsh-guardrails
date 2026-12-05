@@ -50,13 +50,11 @@ interface PolicyLike {
   alwaysAsk?: unknown
 }
 
-/** 一次有界询问得到的插件自有授予结果。 */
-interface Grant {
-  granted: boolean
-  reason?: string
-  channel?: string
-  policy?: string
-}
+/** 一次有界询问得到的插件自有授予结果（显式判别联合：#15 显式状态）。 */
+type Grant = { granted: true; channel: string; policy: string } | { granted: false; reason: string }
+
+/** 询问通道的原始结果（尚未附加渠道/策略名，由 askVia* 归一为 Grant）。 */
+type AskOutcome = { granted: true } | { granted: false; reason: string }
 
 /** 由 confirm 裁决派生的结构化确认信息。 */
 interface ConfirmInfo {
@@ -452,11 +450,11 @@ export function installGate(
    * 通道异常会重新抛给调用方，由调用方负责码映射。
    */
   async function runBoundedAsk(
-    run: (signal: AbortSignal) => Promise<Grant>,
+    run: (signal: AbortSignal) => Promise<AskOutcome>,
     waitMs: number,
     baseSignals: (AbortSignal | undefined | null | false)[],
     timeoutReason?: string,
-  ): Promise<Grant> {
+  ): Promise<AskOutcome> {
     const timeoutText = timeoutReason ?? APPROVAL_DENIALS.timeoutOther
     const controller = new AbortController()
     const signal = AbortSignal.any([
