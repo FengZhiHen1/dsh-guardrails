@@ -433,6 +433,7 @@ async function collect({
   const operationScopes = analysis.operations.map((operation) => [
     ...(state.operationScopes.get(operation as object) ?? []),
   ])
+  const operationGitEvidence = analysis.operations.map((operation) => state.gitEvidenceOps.has(operation as object))
 
   const result: Record<string, unknown> = {
     analysisStatus: analysis.status,
@@ -445,6 +446,7 @@ async function collect({
     exemptions: state.exemptions,
     issues,
     operationScopes,
+    operationGitEvidence,
   }
   // 宿主机收集原样转发分析凭据标志（凭据面）。
   if (analysis.inlineCredential !== undefined) result.inlineCredential = analysis.inlineCredential

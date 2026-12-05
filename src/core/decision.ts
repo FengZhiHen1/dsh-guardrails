@@ -838,7 +838,13 @@ function readOperationScopes(value: unknown): string[][] {
   return value.map((entry) => copyStrings(entry)[0])
 }
 
-function readOperations(value: unknown, operationScopes: string[][] = []): Operation[] {
+/** 证据层把某操作标记为“git 证据已定范围”的独立观测；非数组项退化为空。 */
+function readOperationGitEvidence(value: unknown): boolean[] {
+  if (!Array.isArray(value)) return []
+  return value.map((entry) => entry === true)
+}
+
+function readOperations(value: unknown, operationScopes: string[][] = [], gitEvidence: boolean[] = []): Operation[] {
   if (!Array.isArray(value)) return []
   const ops: Operation[] = []
   const limit = Math.min(value.length, ARRAY_CAP)
@@ -854,6 +860,9 @@ function readOperations(value: unknown, operationScopes: string[][] = []): Opera
       for (const known of operationScopes[index] ?? []) {
         if (!target.knownScope.includes(known)) target.knownScope.push(known)
       }
+      // 证据层标记“git 证据已定范围”时，在决策侧的本地副本上还原旧语义的 reason
+      // （不触碰分析事实本身），使判定与展示完全一致。
+      if (gitEvidence[index]) target.reason = 'git-evidence'
     }
     ops.push({
       action,
@@ -1412,7 +1421,11 @@ export function decide(evidence: unknown, effectivePolicy: unknown): Decision {
       evidence.analysisStatus === 'complete' || evidence.analysisStatus === 'partial'
         ? evidence.analysisStatus
         : 'fault'
-    const operations = readOperations(evidence.operations, readOperationScopes(evidence.operationScopes))
+    const operations = readOperations(
+      evidence.operations,
+      readOperationScopes(evidence.operationScopes),
+      readOperationGitEvidence(evidence.operationGitEvidence),
+    )
     const candidates = readCandidates(evidence.candidates)
     const identities = readIdentities(evidence.identities)
     const inventory = readInventory(evidence.inventory)

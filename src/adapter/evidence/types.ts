@@ -138,6 +138,8 @@ export interface InventoryState {
   failed: boolean
   /** 证据层对单个操作的展示范围补充，按操作对象身份映射；只读观测，不改写分析事实本身（#10）。 */
   operationScopes: WeakMap<object, string[]>
+  /** 证据层标记“git 证据已定范围”的操作；只读观测，不改写分析事实本身（#10）。 */
+  gitEvidenceOps: WeakSet<object>
 }
 
 /** 最终去重后的盘存视图（finalizeInventory）。 */

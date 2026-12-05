@@ -30,7 +30,6 @@ import type {
   DirRecord,
   EvidenceContext,
   EvidenceOperation,
-  EvidenceTarget,
   ExemptionRecord,
   InventoryState,
   InventoryView,
@@ -71,6 +70,7 @@ export function createInventoryState(): InventoryState {
     stoppedAtThreshold: false,
     failed: false, // 观察到扫描/权限/挂载/含糊失败
     operationScopes: new WeakMap(), // 每个操作对象的展示范围补充（不改写分析事实）
+    gitEvidenceOps: new WeakSet(), // 证据层标记“git 证据已定范围”的操作（不改写分析事实）
   }
 }
 
@@ -1086,7 +1086,8 @@ async function observeCheckoutAmbiguous(
     noteFailure(state, 'git-checkout-ref-unverified')
     return
   }
-  operation.target = { ...operation.target, reason: 'git-evidence' } as EvidenceTarget
+  // #10：不在分析事实上写 reason；把“git 证据已定范围”记为独立观测，决策侧再用本地副本还原。
+  state.gitEvidenceOps.add(operation as object)
   if (ref.state === 'ref') return // 分支/提交切换：不覆盖路径，精确计数为 0
   const proof = await proveRestore({
     cwd,
