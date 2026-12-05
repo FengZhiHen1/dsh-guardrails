@@ -1,10 +1,10 @@
-// Wiring tests for Issue #7 stage 2: the protection preset + domain-pack model is
-// spliced into the Host `Config` schema and the gate's live policy read. Every test
-// asserts an OBSERVABLE outcome (bound config shape, effective policy, or the pure
-// decision the effective policy produces) — never an implementation detail. The
-// hard gate is "default config (standard, {}) behaves exactly like before": the
-// effective policy and representative decisions equal `normalizePolicy` on the same
-// scalars.
+// Issue #7 阶段 2 的接线测试：保护预设 + 领域包模型被
+// 拼接到 Host `Config` schema 与门禁的实时策略读取中。每个测试
+// 都断言可观察的结果（绑定的配置形状、生效策略，或生效策略产生的
+// 纯判定）——绝不针对实现细节。
+// 硬门禁是「默认配置（standard, {}）行为与之前完全一致」：
+// 生效策略与代表性判定等于在同一标量上运行 `normalizePolicy`
+// 的结果。
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -17,7 +17,7 @@ import { resolveEffectiveConfig, KNOWN_DOMAIN_PACKS } from '../dist/src/core/pre
 const valueOf = (bound) => Object.fromEntries(Object.entries(bound).map(([key, value]) => [
   key, value && typeof value.get === 'function' ? value.get() : value]))
 
-// Minimal complete evidence (a fully analyzed call with no deletions and no risks).
+// 最小完整证据（一次完整分析、无删除且无风险的调用）。
 const CLEAN = {
   analysisStatus: 'complete',
   operations: [],
@@ -33,54 +33,54 @@ const CLEAN = {
 const sorted = (list) => [...list].sort()
 
 // ---------------------------------------------------------------------------
-// Config schema: new fields, defaults, and protective rejection of invalid values
+// Config schema：新字段、默认值，以及对非法值的保护性拒绝
 // ---------------------------------------------------------------------------
 
-test('Config declares preset and domainPacks with protective defaults', () => {
+test('Config 声明 preset 与 domainPacks，带保护性默认值', () => {
   const values = valueOf(Config({}))
   assert.equal(values.preset, 'standard')
   assert.deepEqual(values.domainPacks, {})
-  // Every legacy field is retained unchanged.
+  // 每个遗留字段都保持不变。
   assert.deepEqual(values.sensitiveFiles, [])
   assert.equal(values.builtinSensitiveAsk, true)
   assert.equal(values.alwaysAsk, true)
   assert.equal(values.askTimeoutMs, 120000)
   assert.deepEqual(values.rules, {})
   assert.equal(values.tightenOnly, true)
-  // Every field is a volatile getter, matching the existing schema style.
+  // 每个字段都是易失 getter，符合现有 schema 风格。
   for (const value of Object.values(Config({}))) assert.equal(typeof value.get, 'function')
 })
 
-test('Config accepts each shipped preset and rejects an invalid one protectively', () => {
+test('Config 接受每个随附预设，并保护性地拒绝非法预设', () => {
   for (const preset of ['minimal', 'standard', 'extended']) {
     assert.equal(valueOf(Config({ preset })).preset, preset, preset)
   }
-  // Loose validation never honours a bogus enum: it falls back to the safe default.
+  // 宽松校验绝不采纳伪造枚举：它回退到安全默认值。
   assert.equal(valueOf(Config({ preset: 'bogus' })).preset, 'standard')
-  // An invalid per-pack toggle is dropped and never reaches the effective selector.
+  // 非法的逐包开关会被丢弃，绝不进入生效选择器。
   assert.deepEqual(valueOf(Config({ domainPacks: { 'native.terraform': 'yes' } })).domainPacks, {})
   assert.deepEqual(valueOf(Config({ domainPacks: { 'native.terraform': true } })).domainPacks, { 'native.terraform': true })
 })
 
-test('the pure resolver keeps reporting an unknown preset while defaulting to standard', () => {
+test('纯解析器持续报告未知预设，同时回退到 standard', () => {
   const effective = resolveProfileConfig({ preset: 'bogus' })
   assert.equal(effective.preset, 'standard')
   assert.ok(effective.diagnostics.some((issue) => issue.code === 'preset-unknown'))
 })
 
 // ---------------------------------------------------------------------------
-// Default equivalence: default config → policy identical to the pre-wiring policy
+// 默认等价性：默认配置 → 策略与接线前策略一致
 // ---------------------------------------------------------------------------
 
-test('the default Config resolves to exactly normalizePolicy on the same scalars', () => {
+test('默认 Config 解析结果恰好等于同一标量上的 normalizePolicy', () => {
   const effective = resolveProfileConfig(Config({}))
   assert.equal(effective.preset, 'standard')
   assert.deepEqual(effective.policy, normalizePolicy({}))
-  // Also equal to the pure default resolver: the wiring invents no second default.
+  // 也等于纯默认解析器：接线不发明第二套默认。
   assert.deepEqual(effective.policy, resolveEffectiveConfig({}).policy)
 })
 
-test('explicit legacy choices survive the wiring exactly as normalizePolicy sees them', () => {
+test('显式遗留选择经接线后与 normalizePolicy 所见完全一致', () => {
   const legacy = {
     sensitiveFiles: ['/home/fixture/protected.txt'],
     builtinSensitiveAsk: false,
@@ -99,10 +99,10 @@ test('explicit legacy choices survive the wiring exactly as normalizePolicy sees
 })
 
 // ---------------------------------------------------------------------------
-// Representative end-to-end decisions: default (Standard) equals baseline
+// 代表性端到端判定：默认（Standard）等于基线
 // ---------------------------------------------------------------------------
 
-test('Standard/default decisions equal the pre-wiring baseline on representative evidence', () => {
+test('在代表性证据上，Standard/默认判定等于接线前基线', () => {
   const wired = resolveProfileConfig(Config({})).policy
   const before = normalizePolicy({})
   const files = Array.from({ length: 21 }, (_, index) => `E:/f${index}`)
@@ -128,7 +128,7 @@ test('Standard/default decisions equal the pre-wiring baseline on representative
 })
 
 // ---------------------------------------------------------------------------
-// Minimal / Extended / domainPacks take effect; forced protection never weakens
+// Minimal / Extended / domainPacks 生效；强制保护绝不弱化
 // ---------------------------------------------------------------------------
 
 const bulkEvidence = (() => {
@@ -140,21 +140,21 @@ const bulkEvidence = (() => {
   }
 })()
 
-test('Minimal disables optional detection but keeps every forced protection (end to end)', () => {
+test('Minimal 关闭可选检测，但保留每一项强制保护（端到端）', () => {
   const policy = resolveProfileConfig(Config({ preset: 'minimal' })).policy
-  // Optional bulk-delete detection is off under Minimal.
+  // Minimal 下可选批量删除检测关闭。
   assert.equal(decide(bulkEvidence, policy).kind, 'allow')
-  // Forced catastrophic identity still denies.
+  // 强制灾难身份仍然拒绝。
   const catastrophic = decide({ ...CLEAN, identities: [{ ruleId: 'catastrophic.root', path: 'C:/', action: 'delete' }] }, policy)
   assert.equal(catastrophic.kind, 'deny')
   assert.equal(catastrophic.ruleId, 'catastrophic.root')
-  // Protected credential read still confirms.
+  // 受保护凭据读取仍然确认。
   assert.equal(decide({ ...CLEAN, protectedHits: [{ path: '/home/u/.ssh/id_rsa', action: 'read-content' }] }, policy).kind, 'confirm')
-  // Inline credential still denies.
+  // 内联凭据仍然拒绝。
   assert.equal(decide({ ...CLEAN, inlineCredential: true }, policy).kind, 'deny')
 })
 
-test('a forced-protection override cannot weaken Minimal through the gate', () => {
+test('强制保护覆盖无法通过门禁弱化 Minimal', () => {
   const policy = resolveProfileConfig({
     preset: 'minimal',
     rules: { 'catastrophic.root': { enabled: false }, 'credential.file.read': { enabled: false } },
@@ -163,24 +163,24 @@ test('a forced-protection override cannot weaken Minimal through the gate', () =
   assert.equal(decide({ ...CLEAN, protectedHits: [{ path: '/home/u/.ssh/id_rsa', action: 'read-content' }] }, policy).kind, 'confirm')
 })
 
-test('Extended enables every optional domain pack; a per-pack toggle refines it', () => {
-  // Extended default through the Config schema (empty toggle map) enables all packs.
+test('Extended 启用每个可选领域包；逐包开关可对其细化', () => {
+  // 经 Config schema 的 Extended 默认（空开关映射）启用所有包。
   assert.deepEqual(resolveProfileConfig(Config({ preset: 'extended' })).domainPacks, sorted(KNOWN_DOMAIN_PACKS))
-  // An explicit false toggle removes one pack while the preset default keeps the rest.
+  // 显式 false 开关移除一个包，同时预设默认保留其余。
   assert.deepEqual(
     resolveProfileConfig(Config({ preset: 'extended', domainPacks: { 'native.pulumi': false } })).domainPacks,
     ['native.terraform'],
   )
-  // A Standard preset plus an explicit true toggle enables just that pack.
+  // Standard 预设加显式 true 开关仅启用该包。
   assert.deepEqual(
     resolveProfileConfig(Config({ preset: 'standard', domainPacks: { 'native.terraform': true } })).domainPacks,
     ['native.terraform'],
   )
-  // Standard/default keeps no optional pack.
+  // Standard/默认不保留任何可选包。
   assert.deepEqual(resolveProfileConfig(Config({})).domainPacks, [])
 })
 
-test('the forced rule set is identical across every preset reached through the gate', () => {
+test('经门禁到达的每个预设，其强制规则集完全相同', () => {
   const forced = ['minimal', 'standard', 'extended'].map((preset) => resolveProfileConfig(Config({ preset })).forcedRules)
   for (const list of forced) assert.deepEqual(list, forced[1])
   assert.ok(forced[1].includes('catastrophic.root'))

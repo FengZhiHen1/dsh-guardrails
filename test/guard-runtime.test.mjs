@@ -1,4 +1,4 @@
-// Real ToolRuntime and ApprovalService integration with synthetic session storage.
+// 真实 ToolRuntime 与 ApprovalService 集成，使用合成会话存储。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -23,9 +23,9 @@ async function setup(t, policy = 'never') {
   t.after(() => ctx.fiber.dispose())
   await ctx.plugin(runtime.prompt.default)
   await ctx.plugin(runtime.tools.default)
-  // 0.2.2 executes through a mounted executor (not a tools-service `mode`).
+  // 0.2.2 通过挂载的 executor 执行（而非 tools-service 的 `mode`）。
   await ctx.plugin(runtime.native)
-  // 0.2.2 ApprovalService injects `sessionProjections` for its durable audit projection.
+  // 0.2.2 ApprovalService 为其持久审计投影注入 `sessionProjections`。
   await ctx.plugin(runtime.projections.default)
   await ctx.plugin(runtime.approval.default, { policy })
   return ctx
@@ -43,7 +43,7 @@ function realSession(id) {
   return session
 }
 
-test('real ToolRuntime final guard rejects short-circuited pre-analysis', { skip: !runtime && 'Set DSH_RUNTIME_PATH' }, async t => {
+test('真实 ToolRuntime 最终守卫拒绝被短路的预分析', { skip: !runtime && 'Set DSH_RUNTIME_PATH' }, async t => {
   const ctx = await setup(t)
   await ctx.plugin({ name: 'guardrails-test-mount', inject: ['tools'], apply })
   let calls = 0
@@ -57,15 +57,15 @@ test('real ToolRuntime final guard rejects short-circuited pre-analysis', { skip
   const dispose = ctx.on('tools/pre-execute', async () => ({ kind: 'allow' }), { prepend: true })
   const denied = (await call(ctx, 'pwsh', 'short-circuit', { command: "Write-Output 'safe'" }, signal)).results[0].result
   assert.equal(denied.isError, true)
-  // The final-guard fault uses the stable closed-failure rule id; the concrete
-  // stage code stays in the reason for diagnosability.
+  // 最终守卫故障使用稳定的闭合失败规则 id；具体的
+  // 阶段码保留在原因中以便诊断。
   assert.match(denied.error.message, /execution\.check-failed/)
   assert.match(denied.error.message, /ANALYSIS_MISSING/)
   assert.equal(calls, 1)
   dispose()
 })
 
-test('never policy without a question provider says UNAVAILABLE and writes no approval audit', { skip: !runtime && 'Set DSH_RUNTIME_PATH' }, async t => {
+test('无问答 provider 时 never 策略返回 UNAVAILABLE，且不写审批审计', { skip: !runtime && 'Set DSH_RUNTIME_PATH' }, async t => {
   const ctx = await setup(t, 'never')
   await ctx.plugin({
     name: 'guardrails-never-audit-mount',
@@ -98,6 +98,6 @@ test('never policy without a question provider says UNAVAILABLE and writes no ap
   assert.equal(result.isError, true)
   assert.match(result.error.message, /APPROVAL_UNAVAILABLE: No confirmation UI is available/)
   const types = session.snapshotEvents().map(event => event.type)
-  assert.ok(!types.includes('approval/asked'), 'the never policy bypasses the approval seam (no ask)')
-  assert.ok(!types.includes('approval/decided'), 'the never policy bypasses the approval seam (no decision)')
+  assert.ok(!types.includes('approval/asked'), 'never 策略绕过审批 seam（无询问）')
+  assert.ok(!types.includes('approval/decided'), 'never 策略绕过审批 seam（无判定）')
 })

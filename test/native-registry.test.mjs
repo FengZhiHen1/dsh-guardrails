@@ -1,6 +1,6 @@
-// Native rule-pack infrastructure (Issue #6 stage 1): registry validation,
-// declarative matching positive/negative cases, and the three-responsibility
-// contract. Additive only — nothing here touches the production dispatcher.
+// 原生规则包基础设施（Issue #6 阶段 1）：注册表校验、
+// 声明式匹配的正/负用例，以及三职责
+// 契约。纯增量——此处不触碰生产派发器。
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -24,32 +24,32 @@ function declarativeOnly(pack) {
 
 function assertThrowsCode(fn, code) {
   assert.throws(fn, (error) => {
-    assert.ok(error instanceof RuleValidationError, `expected RuleValidationError, got ${error}`)
+    assert.ok(error instanceof RuleValidationError, `期望 RuleValidationError，实际得到 ${error}`)
     assert.equal(error.code, code)
     return true
   })
 }
 
 function scopeOf(outcome) {
-  assert.equal(outcome.status, 'hit', `expected hit, got ${outcome.status}`)
+  assert.equal(outcome.status, 'hit', `期望命中，实际得到 ${outcome.status}`)
   assert.equal(outcome.facts.length, 1)
   return outcome.facts[0].target.knownScope[0]
 }
 
-// --- stable ids ------------------------------------------------------------
+// --- 稳定 id ------------------------------------------------------------
 
-test('stable ids accept <pack>.<rule> and reject malformed ids', () => {
+test('稳定 id 接受 <pack>.<rule> 并拒绝畸形 id', () => {
   assert.equal(isStableId('native.terraform.destroy'), true)
   assert.equal(isStableId('a.b'), true)
-  assert.equal(isStableId('terraform'), false, 'single segment is not a stable id')
-  assert.equal(isStableId('Native.Terraform'), false, 'uppercase is rejected')
-  assert.equal(isStableId('native..destroy'), false, 'empty segment is rejected')
+  assert.equal(isStableId('terraform'), false, '单段不是稳定 id')
+  assert.equal(isStableId('Native.Terraform'), false, '大写被拒绝')
+  assert.equal(isStableId('native..destroy'), false, '空段被拒绝')
   assert.equal(isStableId(42), false)
 })
 
-// --- registry: pilots register cleanly ------------------------------------
+// --- 注册表：pilot 干净注册 ------------------------------------
 
-test('the pilot registry registers the Terraform and Pulumi packs', () => {
+test('pilot 注册表注册 Terraform 与 Pulumi 规则包', () => {
   const registry = createPilotRegistry()
   assert.equal(registry.list().length, 2)
   const ids = registry.ids()
@@ -65,9 +65,9 @@ test('the pilot registry registers the Terraform and Pulumi packs', () => {
   assert.equal(registry.get('native.terraform.policy')?.category, 'policy')
 })
 
-// --- registry validation: fail loudly on illegal items --------------------
+// --- 注册表校验：对非法项大声失败 --------------------
 
-test('duplicate rule ids are rejected across packs', () => {
+test('跨包重复的规则 id 被拒绝', () => {
   const registry = new NativeRegistry({ packs: [terraformPack] })
   assertThrowsCode(
     () => registry.register({ ...terraformPack, id: 'native.terraform-copy', name: 'copy' }),
@@ -75,14 +75,14 @@ test('duplicate rule ids are rejected across packs', () => {
   )
 })
 
-test('malformed stable ids are rejected', () => {
+test('畸形稳定 id 被拒绝', () => {
   assertThrowsCode(
     () => new NativeRegistry({ packs: [{ ...terraformPack, id: 'Terraform' }] }),
     'invalid-pack',
   )
 })
 
-test('unknown fields are rejected (a rule cannot smuggle extra fields)', () => {
+test('未知字段被拒绝（规则无法夹带额外字段）', () => {
   const rule = {
     category: 'command-recognition',
     id: 'native.example.rule',
@@ -96,7 +96,7 @@ test('unknown fields are rejected (a rule cannot smuggle extra fields)', () => {
   assertThrowsCode(() => loadCommandRule(rule), 'invalid-rule')
 })
 
-test('a fact action cannot be an authorisation verdict', () => {
+test('事实动作不能作为授权判定', () => {
   const rule = {
     category: 'command-recognition',
     id: 'native.example.rule',
@@ -109,7 +109,7 @@ test('a fact action cannot be an authorisation verdict', () => {
   assertThrowsCode(() => loadCommandRule(rule), 'invalid-rule')
 })
 
-test('unknown dialects are rejected', () => {
+test('未知 dialect 被拒绝', () => {
   const rule = {
     category: 'command-recognition',
     id: 'native.example.rule',
@@ -122,7 +122,7 @@ test('unknown dialects are rejected', () => {
   assertThrowsCode(() => loadCommandRule(rule), 'invalid-rule')
 })
 
-test('a policy referencing an unknown rule id is rejected', () => {
+test('引用未知规则 id 的策略被拒绝', () => {
   const broken = {
     ...pulumiPack,
     id: 'native.pulumi-broken',
@@ -139,7 +139,7 @@ test('a policy referencing an unknown rule id is rejected', () => {
   assertThrowsCode(() => new NativeRegistry({ packs: [broken] }), 'invalid-pack')
 })
 
-test('a declarative pack loads from JSON and rejects unknown keys', () => {
+test('声明式规则包从 JSON 加载并拒绝未知键', () => {
   const json = JSON.parse(JSON.stringify(terraformPack))
   const loaded = loadDeclarativePack(json)
   assert.equal(loaded.id, 'native.terraform')
@@ -148,9 +148,9 @@ test('a declarative pack loads from JSON and rejects unknown keys', () => {
   assertThrowsCode(() => loadDeclarativePack(json), 'invalid-rule')
 })
 
-// --- declarative matching: Terraform positive/negative -------------------
+// --- 声明式匹配：Terraform 正/负例 -------------------
 
-test('terraform declarative rules produce the expected scope strings', () => {
+test('terraform 声明式规则产生预期的 scope 字符串', () => {
   const registry = declarativeOnly(terraformPack)
   assert.equal(scopeOf(registry.match({ program: 'terraform', args: ['destroy'], dialect: 'posix' })),
     'terraform state (destroy)')
@@ -166,7 +166,7 @@ test('terraform declarative rules produce the expected scope strings', () => {
     'terraform workspace delete (current workspace)')
 })
 
-test('terraform declarative rules match case-insensitively and skip -chdir=', () => {
+test('terraform 声明式规则不区分大小写匹配并跳过 -chdir=', () => {
   const registry = declarativeOnly(terraformPack)
   assert.equal(scopeOf(registry.match({ program: 'terraform', args: ['DESTROY'], dialect: 'posix' })),
     'terraform state (destroy)')
@@ -174,19 +174,19 @@ test('terraform declarative rules match case-insensitively and skip -chdir=', ()
     'terraform state (destroy)')
 })
 
-test('terraform preview/help and unmodeled forms produce no fact', () => {
+test('terraform preview/help 与未建模形态不产生事实', () => {
   const registry = declarativeOnly(terraformPack)
   assert.equal(registry.match({ program: 'terraform', args: ['destroy', '-help'], dialect: 'posix' }).status, 'preview')
   assert.equal(registry.match({ program: 'terraform', args: ['--version'], dialect: 'posix' }).status, 'preview')
   assert.equal(registry.match({ program: 'terraform', args: ['plan'], dialect: 'posix' }).status, 'unmodeled')
   assert.equal(registry.match({ program: 'terraform', args: ['apply'], dialect: 'posix' }).status, 'unmodeled')
-  // A dynamic operand is deferred to the code handler, not silently dropped.
+  // 动态操作数会延迟交给代码处理器，而非静默丢弃。
   assert.equal(registry.match({ program: 'terraform', args: ['state', 'rm', null], dialect: 'posix' }).status, 'deferred')
 })
 
-// --- declarative matching: Pulumi positive/negative ----------------------
+// --- 声明式匹配：Pulumi 正/负例 ----------------------
 
-test('pulumi declarative rule collects literal stack names and skips its flags', () => {
+test('pulumi 声明式规则收集字面量 stack 名称并跳过其标志', () => {
   const registry = declarativeOnly(pulumiPack)
   assert.equal(scopeOf(registry.match({ program: 'pulumi', args: ['stack', 'rm', 'prod-old'], dialect: 'posix' })),
     'pulumi stack rm prod-old')
@@ -197,24 +197,24 @@ test('pulumi declarative rule collects literal stack names and skips its flags',
     'pulumi stack rm (selected stack)')
 })
 
-test('pulumi read-only and preview forms produce no fact', () => {
+test('pulumi 只读与 preview 形态不产生事实', () => {
   const registry = declarativeOnly(pulumiPack)
   assert.equal(registry.match({ program: 'pulumi', args: ['stack', 'ls'], dialect: 'posix' }).status, 'unmodeled')
   assert.equal(registry.match({ program: 'pulumi', args: ['preview'], dialect: 'posix' }).status, 'unmodeled')
   assert.equal(registry.match({ program: 'pulumi', args: ['stack', 'rm', '--help'], dialect: 'posix' }).status, 'preview')
 })
 
-// --- direct matcher: program / dialect gates -----------------------------
+// --- 直接匹配器：program / dialect 门控 -----------------------------
 
-test('matchDeclarative returns no-match for a different program or excluded dialect', () => {
+test('matchDeclarative 对不同 program 或排除的 dialect 返回不匹配', () => {
   const rule = terraformPack.rules[0]
   assert.equal(matchDeclarative(rule, { program: 'tofu', args: ['destroy'], dialect: 'posix' }).status, 'no-match')
   assert.equal(matchDeclarative(rule, { program: 'terraform', args: ['destroy'] }).status, 'hit')
 })
 
-// --- semantic-analyzer category is usable independently ------------------
+// --- semantic-analyzer 类别可独立使用 ------------------
 
-test('a semantic analyzer can be registered and drives the deferred path', () => {
+test('可注册语义分析器，并驱动延迟路径', () => {
   const analyzer = {
     category: 'semantic-analyzer',
     id: 'native.widget.handler',

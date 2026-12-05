@@ -1,4 +1,4 @@
-// Native configuration slot and Host presentation belong to the plugin lifetime.
+// 原生配置槽与 Host 展示归属于插件生命周期。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -7,19 +7,19 @@ import * as guardrails from '../dist/index.js'
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 const patch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
 
-test('package declares the native configuration-slot client and its provider dependencies', () => {
+test('包声明原生配置槽客户端及其 provider 依赖', () => {
   assert.equal(manifest.dsh.client.platform, 'web')
   assert.equal(manifest.exports['./client'], './dist/src/client/settings.js')
   assert.equal(manifest.exports['.'].default, './dist/index.js')
 })
 
-test('bundle retains the guardrails row identity for existing settings', () => {
+test('bundle 为既有设置保留 guardrails 行标识', () => {
   assert.equal(guardrails.SETTINGS_NS, 'guardrails')
   assert.match(patch, /\bid:\s*guardrails\b/)
   assert.match(patch, /\bname:\s*dsh-guardrails\b/)
 })
 
-test('Host disables duplicate generation without asking for client services', async () => {
+test('Host 不请求 client 服务即可禁用重复生成', async () => {
   const effects = []
   const configurations = []
   const ctx = {

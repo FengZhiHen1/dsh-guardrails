@@ -12,13 +12,11 @@ export const name = 'dsh-guardrails'
 export const inject = ['tools']
 export const SETTINGS_NS = 'guardrails'
 
-// Keep volatile fields at fixed object paths. Loose validation uses the protective
-// default for malformed fields before the per-call policy validates the snapshot.
-// `preset` selects a named rule-enablement combination (default 'standard' = the
-// shipped default) and `domainPacks` is a per-pack boolean toggle map layered over
-// that preset's own default pack set. Both are resolved by `resolveEffectiveConfig`
-// (the single preset authority); `normalizePolicy` remains the single default and
-// validation source for the effective policy it produces.
+// 将易变字段保持在固定的对象路径上。宽松校验在每次调用的策略校验快照之前，对格式错误的字段
+// 使用保护性默认值。`preset` 选择一个命名的规则启用组合（默认 'standard' = 随附默认值），
+// `domainPacks` 是叠加在该 preset 自身默认 pack 集合之上的逐 pack 布尔开关映射。二者均由
+// `resolveEffectiveConfig`（唯一的 preset 权威）解析；`normalizePolicy` 仍是其产出的有效策略的
+// 唯一默认值与校验来源。
 export const Config = z
   .object({
     sensitiveFiles: z.array(z.string()).default([]).loose().volatile(),
@@ -44,12 +42,10 @@ export const Config = z
 const PRESET_NAMES: readonly PresetName[] = ['minimal', 'standard', 'extended']
 
 /**
- * Translate the profile Config shape (a `preset` plus a `domainPacks` boolean map)
- * into the input `resolveEffectiveConfig` accepts, whose `domainPacks` field is the
- * explicit selected-id list. The toggle map overlays the preset's own default pack
- * set (true enables, false disables), so an empty / absent map keeps the preset
- * default and Extended still enables its packs. Non-object input passes through so
- * `resolveEffectiveConfig` can report it itself.
+ * 将 profile Config 形态（一个 `preset` 加一个 `domainPacks` 布尔映射）转换为
+ * `resolveEffectiveConfig` 接受的输入，其 `domainPacks` 字段为显式的已选 id 列表。开关映射叠加在
+ * preset 自身的默认 pack 集合之上（true 启用，false 禁用），因此空/缺失的映射保留 preset 默认值，
+ * Extended 仍会启用其 pack。非对象输入原样透传，以便 `resolveEffectiveConfig` 自行报告。
  */
 function toEffectiveInput(raw: unknown): unknown {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw
@@ -59,7 +55,7 @@ function toEffectiveInput(raw: unknown): unknown {
   if (toggles && typeof toggles === 'object' && !Array.isArray(toggles)) {
     const entries = Object.entries(toggles as Record<string, unknown>)
     if (entries.length === 0) {
-      // No explicit selection: let the preset supply its own default pack set.
+      // 没有显式选择：让 preset 提供其自身的默认 pack 集合。
       delete input.domainPacks
     } else {
       const presetName: PresetName = PRESET_NAMES.includes(source.preset as PresetName)
@@ -87,12 +83,10 @@ function snapshotConfig(config: unknown): unknown {
 }
 
 /**
- * Resolve a profile `config` (a bound Config instance or a plain object) into one
- * effective configuration snapshot. This is the single seam the gate's live policy
- * read uses, so tests can exercise the exact same preset/override resolution without
- * a running Host. An `allowOnce` grant is dropped here: a per-invocation grant comes
- * from ApprovalService, and reading one from a persistent profile would make it
- * reusable.
+ * 将 profile `config`（绑定的 Config 实例或普通对象）解析为一份有效配置快照。这是门禁实时策略
+ * 读取所用的唯一缝隙，因此测试无需运行中的 Host 即可执行完全相同的 preset/覆盖解析。
+ * `allowOnce` 授权在此被丢弃：按调用授予的授权来自 ApprovalService，从持久 profile 读取授权
+ * 会使其可被复用。
  */
 export function resolveProfileConfig(config: unknown) {
   const snapshot = snapshotConfig(config)
@@ -100,26 +94,25 @@ export function resolveProfileConfig(config: unknown) {
   return resolveEffectiveConfig(toEffectiveInput(snapshot))
 }
 
-/** Logger shape used by this entry (structural; a subset of the Cordis logger). */
+/** 本入口使用的 logger 形状（结构化；Cordis logger 的子集）。 */
 interface Logger {
   warn?: (message: string) => void
   debug?: (...args: unknown[]) => void
 }
 
-/** The Cordis logger is both callable (returns a named logger) and a logger itself. */
+/** Cordis logger 既可调用（返回具名 logger），本身也是一个 logger。 */
 interface LoggerFactory extends Logger {
   (name: string): Logger
 }
 
-/** Config-issue policy snapshot shape consumed by the warner. */
+/** warner 消费的配置问题策略快照形状。 */
 interface IssuePolicy {
   configIssues?: { code?: unknown }[]
 }
 
 /**
- * Deduplicated config-issue warning: one line per distinct set of issue codes, so a
- * volatile config read on every call does not repeat the same warning. A changed
- * configuration (a new signature) warns again; only codes are printed, never values.
+ * 去重的配置问题告警：每组不同的 issue code 只输出一行，使每次调用的易变配置读取不会重复同一告警。
+ * 配置变化（新签名）会再次告警；只打印 code，绝不打印值。
  */
 export function createConfigIssueWarner(logger: Logger | undefined) {
   let lastSignature: string | undefined
@@ -138,7 +131,7 @@ export function createConfigIssueWarner(logger: Logger | undefined) {
   }
 }
 
-/** Minimal cordis-like host context used by this entry (structural boundary). */
+/** 本入口使用的最小 cordis 类宿主上下文（结构化边界）。 */
 interface HostCtx {
   logger?: LoggerFactory
   tools: {
@@ -165,14 +158,14 @@ export function apply(ctx: HostCtx, config: unknown = {}) {
     parsePatch,
     renderDecision,
     readPolicy() {
-      // Resolve the preset + overrides into one effective configuration; the resulting
-      // normalized policy (single default/validation source) is what the gate consumes.
+      // 将 preset + 覆盖解析为一份有效配置；由此得到的归一化策略（唯一默认/校验来源）
+      // 即门禁所消费的内容。
       const effective = resolveProfileConfig(config)
       warnConfigIssues({ configIssues: [...effective.diagnostics] })
       return effective.policy
     },
     diagnose(gaps: unknown[]) {
-      // Logs identify the missing capability without repeating submitted source or paths.
+      // 日志只标识缺失的能力，不重复已提交的源码或路径。
       const kinds = [
         ...new Set(
           gaps

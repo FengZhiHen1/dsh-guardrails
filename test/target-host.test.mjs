@@ -1,16 +1,16 @@
-// target-host — gate wiring tests for the DSH host adapter.
+// target-host — DSH host 适配器的门控接线测试。
 //
-// These tests run bare Node against injected fake adapters (analyzer, evidence,
-// decision, renderer, policy) and a minimal fake Cordis context that records
-// effects, guards, and `tools/pre-execute` listeners. They verify the gate's
-// observable contract: front-door classification (reserved run_code transport,
-// shape-verified definitions), the analysis pipeline (fsProvider wrapper over
-// the official ctx.fs.resolve/stat signatures), the bounded plugin-owned
-// approval, the post-approval full revisit (rerun planning/analysis + diff
-// semantics + evidence versions + live policy, bounded re-approval), and the
-// final monotonic WeakMap guard with one-shot consumption. Official DSH
-// contracts mirrored here come from the 0.2.2-rc.2 runtime and are documented
-// in src/adapter/dsh-input.js.
+// 这些测试以裸 Node 针对注入的伪造适配器（analyzer、evidence、
+// decision、renderer、policy）以及一个记录
+// effects、guards 与 `tools/pre-execute` 监听器的最小伪造 Cordis 上下文运行。它们验证门禁的
+// 可观察契约：前门分类（保留的 run_code 传输、
+// 形状校验的定义）、分析管道（覆盖
+// 官方 ctx.fs.resolve/stat 签名的 fsProvider 包装）、有界的插件自有
+// 审批、审批后完整复查（重跑 planning/analysis + diff
+// 语义 + 证据版本 + 实时策略，有界再审批），以及
+// 最终带一次性消耗的单调 WeakMap 守卫。此处镜像的官方 DSH
+// 契约来自 0.2.2-rc.2 运行时，并记录在
+// src/adapter/dsh-input.js。
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -25,12 +25,12 @@ import {
 } from '../dist/src/adapter/dsh-input.js'
 
 // ---------------------------------------------------------------------------
-// Minimal fake Cordis context
+// 最小伪造 Cordis 上下文
 
 function fakeCtx({ services = {}, definitions = {} } = {}) {
   const state = { effects: [], guards: [], listeners: [], calls: { executable: [], fsResolve: [], fsStat: [] } }
-  // In the real runtime ctx.fs and ctx.get('fs') are the same mounted
-  // FsProvider; mirror that identity in the fake.
+  // 在真实运行时 ctx.fs 与 ctx.get('fs') 是同一个挂载的
+  // FsProvider；在伪造中镜像该同一性。
   services.fs = services.fs ?? {
     async resolve(target, options) {
       state.calls.fsResolve.push({ target, options })
@@ -120,19 +120,19 @@ const ALL_OFFICIAL = {
 /** Pre-execute listener extracted from the installed gate. */
 function preExecuteOf(state) {
   const entry = state.listeners.find((listener) => listener.event === 'tools/pre-execute')
-  assert.ok(entry, 'gate must register tools/pre-execute')
+  assert.ok(entry, '门禁必须注册 tools/pre-execute')
   return entry.listener
 }
 
 function guardOf(state) {
-  assert.equal(state.guards.length, 1, 'gate must register exactly one monotonic guard')
+  assert.equal(state.guards.length, 1, '门禁必须恰好注册一个单调守卫')
   return state.guards[0]
 }
 
 /** Post-execute listener extracted from the installed gate. */
 function postExecuteOf(state) {
   const entry = state.listeners.find((listener) => listener.event === 'tools/post-execute')
-  assert.ok(entry, 'gate must register tools/post-execute')
+  assert.ok(entry, '门禁必须注册 tools/post-execute')
   return entry.listener
 }
 
@@ -188,7 +188,7 @@ function fakeDeps(overrides = {}) {
       return false
     },
   }
-  // Overrides may set `verdict`, `policy`, `fingerprint`, or replace members.
+  // 覆盖可设置 `verdict`、`policy`、`fingerprint`，或替换成员。
   const { verdict, policy, fingerprint, ...members } = overrides ?? {}
   if (verdict !== undefined) state.verdict = verdict
   if (policy !== undefined) state.policy = policy
@@ -197,9 +197,9 @@ function fakeDeps(overrides = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// dsh-input: front-door classification
+// dsh-input：前门分类
 
-test('requiresAnalysis is true only for official analyzed faces with official shapes', () => {
+test('requiresAnalysis 仅对具官方形状的官方分析面为 true', () => {
   const { ctx } = fakeCtx({
     definitions: ALL_OFFICIAL,
     services: { ptcRuntime: { language: 'TypeScript' } },
@@ -212,13 +212,13 @@ test('requiresAnalysis is true only for official analyzed faces with official sh
   }
 })
 
-test('a grep registration without the official pattern shape is not classified', () => {
+test('无官方 pattern 形状的 grep 注册不被分类', () => {
   const shadow = { name: 'grep', execute: async () => ({}), parameters: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] } }
   const { ctx } = fakeCtx({ definitions: { grep: shadow } })
   assert.equal(requiresAnalysis(ctx, execution({ name: 'grep' })), false)
 })
 
-test('run_code is the reserved transport: it classifies only with an active ptcRuntime', () => {
+test('run_code 是保留传输：仅在 ptcRuntime 活跃时才分类', () => {
   const active = fakeCtx({ definitions: {}, services: { ptcRuntime: { language: 'Python' } } })
   assert.equal(requiresAnalysis(active.ctx, execution({ name: 'run_code' })), true)
   const inactive = fakeCtx({ definitions: {}, services: {} })
@@ -227,12 +227,12 @@ test('run_code is the reserved transport: it classifies only with an active ptcR
   assert.equal(requiresAnalysis(broken.ctx, execution({ name: 'run_code' })), false)
 })
 
-test('requiresAnalysis is false when the definition is not executable here (scoped shadows decide)', () => {
+test('定义在此不可执行时 requiresAnalysis 为 false（作用域遮蔽决定）', () => {
   const { ctx } = fakeCtx({ definitions: {} })
   assert.equal(requiresAnalysis(ctx, execution({ name: 'pwsh' })), false)
 })
 
-test('a registration that only borrows an official name is not classified', () => {
+test('仅借用官方名称的注册不被分类', () => {
   const shadow = { name: 'write', execute: async () => ({}), parameters: { data: { type: 'string', required: true } } }
   const { ctx } = fakeCtx({ definitions: { write: shadow } })
   assert.equal(requiresAnalysis(ctx, execution({ name: 'write' })), false)
@@ -240,19 +240,19 @@ test('a registration that only borrows an official name is not classified', () =
   return plan.then((value) => assert.equal(value.kind, 'skip'))
 })
 
-test('a definition without an execute body never classifies', () => {
+test('无 execute 主体的定义绝不分类', () => {
   const { ctx } = fakeCtx({ definitions: { read: { name: 'read', parameters: { file_path: { type: 'string', required: true } } } } })
   assert.equal(requiresAnalysis(ctx, execution({ name: 'read' })), false)
 })
 
-test('a binding-time schema without the expected param does not classify', () => {
+test('缺少预期参数的绑定期 schema 不分类', () => {
   const { ctx } = fakeCtx({ definitions: ALL_OFFICIAL })
   const exec = execution({ name: 'edit', args: { file_path: 'a' } })
   exec.schema = { name: 'edit', parameters: { payload: { type: 'string', required: true } } }
   assert.equal(requiresAnalysis(ctx, exec), false)
 })
 
-test('resolveDefinition prefers the step admission set (PTC toolSet)', () => {
+test('resolveDefinition 优先步骤准入集（PTC toolSet）', () => {
   const { ctx } = fakeCtx({ definitions: { pwsh: officialDefinition('pwsh', 'command') } })
   const toolSet = { view: () => new Map([['pwsh', officialDefinition('pwsh', 'command')]]) }
   const resolved = ctx.tools.executable('pwsh', sessionAgent(), toolSet)
@@ -260,7 +260,7 @@ test('resolveDefinition prefers the step admission set (PTC toolSet)', () => {
   assert.equal(ctx.tools.executable('pwsh', sessionAgent(), undefined)?.name, 'pwsh')
 })
 
-test('pwsh unit carries inline source, effective cwd and dialect; relative workdir resolves', async () => {
+test('pwsh 单元携带内联源、有效 cwd 与 dialect；相对 workdir 会解析', async () => {
   const { ctx } = fakeCtx({ definitions: ALL_OFFICIAL })
   const exec = execution({ name: 'pwsh', args: { command: 'Remove-Item ./a', workdir: 'sub' } })
   const plan = await planExecution(ctx, exec)
@@ -271,7 +271,7 @@ test('pwsh unit carries inline source, effective cwd and dialect; relative workd
   assert.equal(plan.unit.origin.entry, 'pwsh')
 })
 
-test('absolute workdir is used as-is', async () => {
+test('绝对 workdir 按原样使用', async () => {
   const { ctx } = fakeCtx({ definitions: ALL_OFFICIAL })
   const exec = execution({ name: 'bash', args: { command: 'rm -rf ./a', workdir: '/tmp/x' } })
   const plan = await planExecution(ctx, exec)
@@ -279,7 +279,7 @@ test('absolute workdir is used as-is', async () => {
   assert.equal(plan.unit.language, 'bash')
 })
 
-test('relative workdir with no base is a bounded fault, not a process.cwd guess', async () => {
+test('无基址的相对 workdir 是有界故障，而非猜测 process.cwd', async () => {
   const { ctx } = fakeCtx({ definitions: ALL_OFFICIAL, services: { workingDirectory: { get: () => undefined } } })
   const exec = execution({ name: 'bash', args: { command: 'x', workdir: 'sub' }, agent: {} })
   const plan = await planExecution(ctx, exec)
@@ -287,14 +287,14 @@ test('relative workdir with no base is a bounded fault, not a process.cwd guess'
   assert.equal(plan.code, 'GUARD_WORKDIR_UNRESOLVED')
 })
 
-test('non-string command text is a bounded fault', async () => {
+test('非字符串命令文本是有界故障', async () => {
   const { ctx } = fakeCtx({ definitions: ALL_OFFICIAL })
   const plan = await planExecution(ctx, execution({ name: 'pwsh', args: { command: 42 } }))
   assert.equal(plan.kind, 'fault')
   assert.equal(plan.code, 'GUARD_INVALID_SHELL_INPUT')
 })
 
-test('terminal_send carries no cwd/platform assumption; backend type only when authoritative', async () => {
+test('terminal_send 不携带 cwd/平台假设；仅在有权威时带 backend 类型', async () => {
   const withTerminal = fakeCtx({
     definitions: ALL_OFFICIAL,
     services: { terminals: { list: () => [{ sessionId: 't1', type: 'shell' }, { sessionId: 't2', type: 'tmux-shell' }] } },
@@ -313,7 +313,7 @@ test('terminal_send carries no cwd/platform assumption; backend type only when a
   assert.equal(barePlan.unit.origin.terminal, undefined)
 })
 
-test('run_code unit uses the PTC runtime language and the session cwd', async () => {
+test('run_code 单元使用 PTC 运行时语言与会话 cwd', async () => {
   const { ctx } = fakeCtx({
     definitions: {},
     services: { ptcRuntime: { language: 'TypeScript' } },
@@ -323,7 +323,7 @@ test('run_code unit uses the PTC runtime language and the session cwd', async ()
   assert.equal(plan.unit.context.cwd, 'E:/ws')
 })
 
-test('structured read/write targets become exact fs operations with the same cwd', async () => {
+test('结构化读/写目标成为带相同 cwd 的精确 fs 操作', async () => {
   const { ctx } = fakeCtx({ definitions: ALL_OFFICIAL })
   const readPlan = await planExecution(ctx, execution({ name: 'read', args: { file_path: 'secrets.env' } }))
   assert.equal(readPlan.kind, 'structured')
@@ -345,7 +345,7 @@ test('structured read/write targets become exact fs operations with the same cwd
   assert.equal(editPlan.analysis.operations[0].action, 'write-content')
 })
 
-test('structured target with no authoritative base is partial, never process.cwd', async () => {
+test('无权威基址的结构化目标是部分，绝不 process.cwd', async () => {
   const { ctx } = fakeCtx({ definitions: ALL_OFFICIAL, services: { workingDirectory: { get: () => undefined } } })
   const plan = await planExecution(ctx, execution({ name: 'write', args: { file_path: 'out.txt' }, agent: {} }))
   assert.equal(plan.analysis.status, 'partial')
@@ -354,7 +354,7 @@ test('structured target with no authoritative base is partial, never process.cwd
   assert.deepEqual(op.context, { domain: 'fs' })
 })
 
-test('apply_patch maps Codex operations; Delete File stays nonrecursive; move splits source and write', async () => {
+test('apply_patch 映射 Codex 操作；Delete File 保持非递归；move 拆分源与写入', async () => {
   const { ctx } = fakeCtx({ definitions: ALL_OFFICIAL })
   const patch = [
     '*** Begin Patch',
@@ -390,7 +390,7 @@ test('apply_patch maps Codex operations; Delete File stays nonrecursive; move sp
   ])
 })
 
-test('apply_patch parser failures are fault analyses with unknown candidates', async () => {
+test('apply_patch 解析器失败是带未知候选的故障分析', async () => {
   const { ctx } = fakeCtx({ definitions: ALL_OFFICIAL })
   const throwing = await planExecution(ctx, execution({ name: 'apply_patch', args: { input: '*** Begin Patch' } }), {
     parsePatch: () => { throw new Error('Invalid patch') },
@@ -403,7 +403,7 @@ test('apply_patch parser failures are fault analyses with unknown candidates', a
   assert.deepEqual(missing.analysis.candidates, [{ kind: 'unknown', reason: 'patch-parser-unavailable' }])
 })
 
-test('apply_patch accepts an async official-style parser', async () => {
+test('apply_patch 接受异步官方风格解析器', async () => {
   const { ctx } = fakeCtx({ definitions: ALL_OFFICIAL })
   const plan = await planExecution(ctx, execution({ name: 'apply_patch', args: { input: 'p' } }), {
     parsePatch: async () => [{ kind: 'delete', lineNumber: 2, path: 'x.txt' }],
@@ -412,7 +412,7 @@ test('apply_patch accepts an async official-style parser', async () => {
   assert.equal(plan.analysis.operations[0].action, 'delete')
 })
 
-test('web_fetch scans only the real url parameter for userinfo credentials', async () => {
+test('web_fetch 仅扫描真实 url 参数以识别 userinfo 凭据', async () => {
   const { ctx } = fakeCtx({ definitions: ALL_OFFICIAL })
   const leak = await planExecution(ctx, execution({ name: 'web_fetch', args: { url: 'https://user:s3cret-password@host.example/x' } }))
   assert.equal(leak.analysis.inlineCredential, true)
@@ -423,7 +423,7 @@ test('web_fetch scans only the real url parameter for userinfo credentials', asy
   assert.equal(clean.analysis.inlineCredential, undefined)
 })
 
-test('hasInlineHttpCredential matches only userinfo form with a password', () => {
+test('hasInlineHttpCredential 仅匹配带密码的 userinfo 形式', () => {
   assert.equal(hasInlineHttpCredential('https://user:pass@host/x'), true)
   assert.equal(hasInlineHttpCredential('http://u:p@10.0.0.1/'), true)
   assert.equal(hasInlineHttpCredential('https://user@host/x'), false)
@@ -432,7 +432,7 @@ test('hasInlineHttpCredential matches only userinfo form with a password', () =>
   assert.equal(hasInlineHttpCredential(undefined), false)
 })
 
-test('web_fetch never produces deletion analysis, even with inline credentials', async () => {
+test('web_fetch 绝不产生删除分析，即便有内联凭据', async () => {
   const { ctx } = fakeCtx({ definitions: ALL_OFFICIAL })
   const plan = await planExecution(ctx, execution({ name: 'web_fetch', args: { url: 'https://user:s3cret-password@host.example/x' } }))
   assert.equal(plan.kind, 'structured')
@@ -444,7 +444,7 @@ test('web_fetch never produces deletion analysis, even with inline credentials',
 })
 
 // ---------------------------------------------------------------------------
-// Official search tools: grep / glob front door (DSR-015)
+// 官方搜索工具：grep / glob 前门（DSR-015）
 
 /** FsProvider fake with the real resolve/stat result shapes (targetKey + displayPath). */
 function searchFsFake() {
@@ -460,7 +460,7 @@ function searchFsFake() {
   }
 }
 
-test('grep on an explicit protected file plans read-content and the decision asks once', async () => {
+test('对显式受保护文件的 grep 规划 read-content 且判定询问一次', async () => {
   const { ctx } = fakeCtx({ definitions: ALL_OFFICIAL })
   const plan = await planExecution(ctx, execution({ name: 'grep', args: { pattern: 'token', path: 'secrets.env' } }))
   assert.equal(plan.kind, 'structured')
@@ -471,8 +471,8 @@ test('grep on an explicit protected file plans read-content and the decision ask
   assert.deepEqual(op.context, { domain: 'fs', cwd: 'E:/ws' })
   assert.equal(op.origin.entry, 'grep')
 
-  // Evidence layer over the plan: the protected path surfaces with the read action,
-  // and the pure decision point returns the credential.file.read confirmation.
+  // 计划的证据层：受保护路径连同读取动作一同浮现，
+  // 纯判定点返回 credential.file.read 确认。
   const { collectEvidence } = await import('../dist/src/adapter/evidence/index.js')
   const { decide, isProtectedPath } = await import('../dist/src/core/decision.js')
   const policy = { sensitiveFiles: ['E:/ws/secrets.env'] }
@@ -484,7 +484,7 @@ test('grep on an explicit protected file plans read-content and the decision ask
   assert.equal(verdict.ruleId, 'credential.file.read')
 })
 
-test('grep include filters matches only; a missing path records no target (DSR-015)', async () => {
+test('grep include 仅过滤匹配；缺失路径不记录目标（DSR-015）', async () => {
   const { ctx } = fakeCtx({ definitions: ALL_OFFICIAL })
   const withInclude = await planExecution(ctx, execution({ name: 'grep', args: { pattern: 'token', path: 'notes.txt', include: '*.md' } }))
   assert.equal(withInclude.analysis.status, 'complete')
@@ -496,8 +496,8 @@ test('grep include filters matches only; a missing path records no target (DSR-0
   assert.equal(workspaceScan.analysis.status, 'complete')
   assert.deepEqual(workspaceScan.analysis.operations, [])
 
-  // Even a builtin-named workspace scan never yields a protected hit: directory-level
-  // search never triggers (DSR-015).
+  // 即便内置命名的 workspace 扫描也绝不产生受保护命中：目录级
+  // 搜索从不触发（DSR-015）。
   const { collectEvidence } = await import('../dist/src/adapter/evidence/index.js')
   const { decide, isProtectedPath } = await import('../dist/src/core/decision.js')
   const evidence = await collectEvidence(workspaceScan.analysis, { policy: null, fsProvider: searchFsFake(), isProtectedPath })
@@ -505,7 +505,7 @@ test('grep include filters matches only; a missing path records no target (DSR-0
   assert.equal(decide(evidence, null).kind, 'allow')
 })
 
-test('glob plans a metadata query and decide never confirms it (R-04)', async () => {
+test('glob 规划元数据查询且 decide 绝不确认（R-04）', async () => {
   const { ctx } = fakeCtx({ definitions: ALL_OFFICIAL })
   const plan = await planExecution(ctx, execution({ name: 'glob', args: { pattern: '**/*.env' } }))
   assert.equal(plan.kind, 'structured')
@@ -515,8 +515,8 @@ test('glob plans a metadata query and decide never confirms it (R-04)', async ()
   assert.deepEqual(op.target, { kind: 'pattern', base: 'E:/ws', pattern: '**/*.env' })
   assert.equal(op.origin.entry, 'glob')
 
-  // Even when the search base itself names a builtin carrier, the metadata action
-  // surfaces as a hit but never confirms.
+  // 即便搜索基址本身命名了内置载体，元数据动作
+  // 浮为命中但绝不确认。
   const { collectEvidence } = await import('../dist/src/adapter/evidence/index.js')
   const { decide, isProtectedPath } = await import('../dist/src/core/decision.js')
   const named = await planExecution(ctx, execution({ name: 'glob', args: { pattern: '**/*', path: '.npmrc' } }))
@@ -529,20 +529,20 @@ test('glob plans a metadata query and decide never confirms it (R-04)', async ()
   assert.equal(verdict.kind, 'allow')
 })
 
-test('glob without a path and without an authoritative base skips instead of inventing one', async () => {
+test('无路径且无权威基址的 glob 跳过而非臆造', async () => {
   const { ctx } = fakeCtx({ definitions: ALL_OFFICIAL, services: { workingDirectory: { get: () => undefined } } })
   const plan = await planExecution(ctx, execution({ name: 'glob', args: { pattern: '**/*' }, agent: {} }))
   assert.equal(plan.kind, 'skip')
 })
 
-test('unmodelled tools and absent targets skip analysis', async () => {
+test('未建模工具与缺失目标跳过分析', async () => {
   const { ctx } = fakeCtx({ definitions: ALL_OFFICIAL })
   assert.equal((await planExecution(ctx, execution({ name: 'web_search', args: { queries: ['x'] } }))).kind, 'skip')
   assert.equal((await planExecution(ctx, execution({ name: 'read', args: {} }))).kind, 'skip')
   assert.equal((await planExecution(ctx, execution({ name: 'pwsh' }))).kind, 'fault')
 })
 
-test('sessionCwd prefers the workingDirectory service, then the header', () => {
+test('sessionCwd 优先 workingDirectory 服务，其次 header', () => {
   const overridden = fakeCtx({
     definitions: ALL_OFFICIAL,
     services: { workingDirectory: { get: () => 'E:/live' } },
@@ -552,7 +552,7 @@ test('sessionCwd prefers the workingDirectory service, then the header', () => {
   assert.equal(sessionCwd(headerOnly.ctx, execution({})), 'E:/ws')
 })
 
-test('effectiveCwd falls back to the sandbox workspace root without process.cwd', () => {
+test('effectiveCwd 回退到 sandbox workspace 根，而非 process.cwd', () => {
   const { ctx } = fakeCtx({
     definitions: ALL_OFFICIAL,
     services: { sandboxPolicy: { resolve: () => ({ workspaceRoot: 'E:/sandbox' }) } },
@@ -562,9 +562,9 @@ test('effectiveCwd falls back to the sandbox workspace root without process.cwd'
 })
 
 // ---------------------------------------------------------------------------
-// installGate: validation, wiring, and pipeline
+// installGate：校验、接线与管道
 
-test('installGate validates every dependency and the analyzer object members', () => {
+test('installGate 校验每个依赖与 analyzer 对象成员', () => {
   const { ctx } = fakeCtx()
   assert.throws(() => installGate(ctx, null), TypeError)
   assert.throws(() => installGate(ctx, fakeDeps({ collectEvidence: undefined })), /collectEvidence/)
@@ -577,7 +577,7 @@ test('installGate validates every dependency and the analyzer object members', (
   assert.throws(() => installGate(fakeCtx().ctx, missingAnalyze), /analyzer\.analyze/)
 })
 
-test('gate registers pre-execute, post-execute and guard as disposable effects and disposes the analyzer on unload', () => {
+test('门禁将 pre-execute、post-execute 与 guard 注册为可释放效果，并在卸载时释放 analyzer', () => {
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
   const deps = fakeDeps()
   installGate(ctx, deps)
@@ -588,7 +588,7 @@ test('gate registers pre-execute, post-execute and guard as disposable effects a
   assert.equal(deps.analyzer.disposed, true)
 })
 
-test('design skips pass without analysis; the guard leaves them untouched', async () => {
+test('design 跳过不分析直接通过；守卫置其不动', async () => {
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
   const deps = fakeDeps()
   installGate(ctx, deps)
@@ -603,7 +603,7 @@ test('design skips pass without analysis; the guard leaves them untouched', asyn
   assert.deepEqual(deps.decideCalls, [])
 })
 
-test('allow verdict runs the full pipeline; the evidence member gets the actual FsProvider', async () => {
+test('allow 判定运行完整管道；evidence 成员获得实际 FsProvider', async () => {
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
   const deps = fakeDeps()
   installGate(ctx, deps)
@@ -619,8 +619,8 @@ test('allow verdict runs the full pipeline; the evidence member gets the actual 
   assert.equal(options.signal.aborted, false)
   assert.equal(options.workspaceRoot, undefined)
   assert.equal(options.isProtectedPath, deps.isProtectedPath)
-  // The evidence member receives the actual mounted FsProvider unchanged and
-  // calls its official resolve/stat methods directly.
+  // evidence 成员原样接收实际挂载的 FsProvider，并
+  // 直接调用其官方 resolve/stat 方法。
   assert.equal(options.fsProvider, ctx.fs)
   assert.equal(typeof options.fsProvider?.resolve, 'function')
   assert.equal(typeof options.fsProvider?.stat, 'function')
@@ -630,7 +630,7 @@ test('allow verdict runs the full pipeline; the evidence member gets the actual 
   assert.equal(guard(exec), undefined)
 })
 
-test('deny verdict renders once and the guard reports the same sanitized reason', async () => {
+test('deny 判定渲染一次，守卫报告相同的已清洗原因', async () => {
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
   const deps = fakeDeps({
     verdict: { kind: 'deny', ruleId: 'catastrophic.device', reason: 'catastrophic device identity' },
@@ -645,7 +645,7 @@ test('deny verdict renders once and the guard reports the same sanitized reason'
   assert.equal(guard(exec).reason, decision.reason)
 })
 
-test('the guard consumes the completed decision; a second dispatch attempt faults', async () => {
+test('守卫消耗已完成的判定；第二次派发尝试故障', async () => {
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
   installGate(ctx, fakeDeps())
   const guard = guardOf(state)
@@ -655,7 +655,7 @@ test('the guard consumes the completed decision; a second dispatch attempt fault
   assert.match(guard(exec).reason, /ANALYSIS_MISSING/)
 })
 
-test('analyzer throw is a bounded sanitized fault without command text', async () => {
+test('analyzer 抛出是有界已清洗故障，不含命令文本', async () => {
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
   const deps = fakeDeps()
   deps.analyzer.analyze = () => { throw new Error('parser exploded: rm -rf ./secret-source') }
@@ -665,7 +665,7 @@ test('analyzer throw is a bounded sanitized fault without command text', async (
   assert.doesNotMatch(decision.reason, /rm -rf|parser exploded/)
 })
 
-test('partial and fault analyses surface their gaps through diagnose', async () => {
+test('部分与故障分析经 diagnose 暴露其缺口', async () => {
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
   const diagnosed = []
   const deps = fakeDeps({
@@ -681,7 +681,7 @@ test('partial and fault analyses surface their gaps through diagnose', async () 
   assert.deepEqual(diagnosed, [[{ code: 'GUARD_TARGET_BASE_UNKNOWN' }]])
 })
 
-test('invalid shell input is a bounded fault at the gate boundary', async () => {
+test('非法 shell 输入是门禁边界处的有界故障', async () => {
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
   const { renderDecision } = await import('../dist/src/core/decision.js')
   const deps = fakeDeps()
@@ -690,15 +690,15 @@ test('invalid shell input is a bounded fault at the gate boundary', async () => 
   const decision = await preExecuteOf(state)(execution({ name: 'pwsh', args: {} }), async () => ({ kind: 'allow' }))
   assert.equal(decision.kind, 'deny')
   assert.match(decision.reason, /GUARD_INVALID_SHELL_INPUT/)
-  // The rendered block now names the real stage code in its Trigger line.
+  // 渲染块现于其 Trigger 行指明真实阶段码。
   assert.match(decision.reason, /Trigger: check failure: GUARD_INVALID_SHELL_INPUT/)
   assert.match(decision.reason, /codes: GUARD_INVALID_SHELL_INPUT/)
-  // STAGE_META gives an actionable alternative for this stage.
+  // STAGE_META 为此阶段给出可操作的替代。
   assert.match(decision.reason, /Effect:  The tool argument carrying command text was missing or not a string/)
   assert.match(decision.reason, /Next:    Nothing was executed\. Pass the command as one string for the shell tool/)
 })
 
-test('a relative working directory fault explains the absolute-path alternative', async () => {
+test('相对工作目录故障说明绝对路径替代', async () => {
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL, services: { workingDirectory: { get: () => undefined } } })
   const { renderDecision } = await import('../dist/src/core/decision.js')
   const deps = fakeDeps()
@@ -711,7 +711,7 @@ test('a relative working directory fault explains the absolute-path alternative'
   assert.match(decision.reason, /Next:    Nothing was executed\. Use an absolute working directory/)
 })
 
-test('a patch-parse fault carries the real gap code in its trigger', async () => {
+test('patch-parse 故障在其 trigger 中携带真实缺口码', async () => {
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
   const { decide, renderDecision } = await import('../dist/src/core/decision.js')
   const deps = fakeDeps()
@@ -735,12 +735,12 @@ test('a patch-parse fault carries the real gap code in its trigger', async () =>
   assert.match(decision.reason, /Trigger: check failure: GUARD_PATCH_PARSE_FAILED/)
   assert.match(decision.reason, /codes: GUARD_PATCH_PARSE_FAILED/)
   assert.doesNotMatch(decision.reason, /crash, protocol damage/)
-  // The trigger code now selects STAGE_META, so the concrete patch alternative is shown.
+  // 触发码现选择 STAGE_META，因此展示具体的 patch 替代。
   assert.match(decision.reason, /Next:    Nothing was executed\. Provide a parseable patch or an absolute base path\./)
   assert.doesNotMatch(decision.reason, /Retry with a clearer, fully literal command/)
 })
 
-test('internal invariant faults all tell the user to report the rule id', async () => {
+test('内部不变量故障都提示用户报告规则 id', async () => {
   const { renderDecision } = await import('../dist/src/core/decision.js')
   for (const stage of ['GUARD_DECISION_INVALID', 'GUARD_RENDER_FAILED', 'GUARD_CONFIRM_UNSCOPED']) {
     const text = renderDecision({
@@ -757,7 +757,7 @@ test('internal invariant faults all tell the user to report the rule id', async 
   }
 })
 
-test('a git-evidence check failure is a rendered recovery block, not an internal error', async () => {
+test('git 证据检查失败是渲染的恢复块，而非内部错误', async () => {
   const { decide, renderDecision } = await import('../dist/src/core/decision.js')
   const CLEAN = {
     analysisStatus: 'complete', operations: [], candidates: [], gaps: [], identities: [],
@@ -773,7 +773,7 @@ test('a git-evidence check failure is a rendered recovery block, not an internal
   assert.doesNotMatch(text, /internal guard failure/)
 })
 
-test('confirm with an unscoped decision is refused without asking the user', async () => {
+test('无范围判定的 confirm 被拒绝且不询问用户', async () => {
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
   const deps = fakeDeps({ verdict: { kind: 'confirm', ruleId: 'data.delete.bulk' } })
   installGate(ctx, deps)
@@ -782,7 +782,7 @@ test('confirm with an unscoped decision is refused without asking the user', asy
   assert.match(decision.reason, /GUARD_CONFIRM_UNSCOPED/)
 })
 
-test('unknown verdict kinds never read as permission', async () => {
+test('未知判定类型绝不被读作许可', async () => {
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
   installGate(ctx, fakeDeps({ verdict: { kind: 'probably-fine' } }))
   const decision = await preExecuteOf(state)(execution({ name: 'bash', args: { command: 'x' } }), async () => ({ kind: 'allow' }))
@@ -791,7 +791,7 @@ test('unknown verdict kinds never read as permission', async () => {
 })
 
 // ---------------------------------------------------------------------------
-// Approval flow
+// 审批流程
 
 function approvalService(outcomes, log = []) {
   return {
@@ -805,7 +805,7 @@ function approvalService(outcomes, log = []) {
   }
 }
 
-test('confirm asks once; only allowed-once grants; every other outcome denies', async () => {
+test('confirm 询问一次；仅允许一次的授予；其他结果一律拒绝', async () => {
   for (const [outcome, expectGrant] of [
     ['allowed-once', true],
     ['rejected', false],
@@ -828,7 +828,7 @@ test('confirm asks once; only allowed-once grants; every other outcome denies', 
   }
 })
 
-test('ask timeout for removable targets says nothing was executed and asks for literal targets', async () => {
+test('可移除目标的询问超时声明未执行任何内容并要求字面目标', async () => {
   const { ctx, state } = fakeCtx({
     definitions: ALL_OFFICIAL,
     services: { approval: approvalService([() => new Promise(() => {})]) },
@@ -844,7 +844,7 @@ test('ask timeout for removable targets says nothing was executed and asks for l
   assert.match(decision.reason, /fewer, literal targets/)
 })
 
-test('ask timeout for other targets points at a manual or later run', async () => {
+test('其他目标的询问超时指向手工或稍后运行', async () => {
   const { ctx, state } = fakeCtx({
     definitions: ALL_OFFICIAL,
     services: { approval: approvalService([() => new Promise(() => {})]) },
@@ -860,7 +860,7 @@ test('ask timeout for other targets points at a manual or later run', async () =
   assert.match(decision.reason, /when the user can respond/)
 })
 
-test('ask timeout for credential targets suggests a redacted excerpt or injection', async () => {
+test('凭据目标的询问超时建议已遮罩摘录或注入', async () => {
   const { ctx, state } = fakeCtx({
     definitions: ALL_OFFICIAL,
     services: { approval: approvalService([() => new Promise(() => {})]) },
@@ -878,7 +878,7 @@ test('ask timeout for credential targets suggests a redacted excerpt or injectio
   assert.doesNotMatch(decision.reason, /when the user can respond/)
 })
 
-test('ask timeout for credential.file.mutate asks the user to make the change manually', async () => {
+test('credential.file.mutate 的询问超时请用户手工更改', async () => {
   const { ctx, state } = fakeCtx({
     definitions: ALL_OFFICIAL,
     services: { approval: approvalService([() => new Promise(() => {})]) },
@@ -894,7 +894,7 @@ test('ask timeout for credential.file.mutate asks the user to make the change ma
   assert.doesNotMatch(decision.reason, /paste a redacted excerpt/)
 })
 
-test('caller cancellation during analysis denies and never grants', async () => {
+test('分析期间调用方取消会拒绝且绝不授予', async () => {
   const controller = new AbortController()
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
   const deps = fakeDeps()
@@ -909,7 +909,7 @@ test('caller cancellation during analysis denies and never grants', async () => 
   assert.match(decision.reason, /ANALYSIS_CANCELLED/)
 })
 
-test('missing completed analysis at the final guard is a bounded fault; skips never need one', async () => {
+test('最终守卫处缺失已完成分析是有界故障；跳过从不需要', async () => {
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
   const { renderDecision } = await import('../dist/src/core/decision.js')
   const deps = fakeDeps()
@@ -926,7 +926,7 @@ test('missing completed analysis at the final guard is a bounded fault; skips ne
   assert.equal(guard(execution({ name: 'todo_write', args: {} })), undefined)
 })
 
-test('plugin unload aborts the lifetime; the guard refuses afterwards', async () => {
+test('插件卸载中止生命周期；守卫随后拒绝', async () => {
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
   const { renderDecision } = await import('../dist/src/core/decision.js')
   const deps = fakeDeps()
@@ -942,7 +942,7 @@ test('plugin unload aborts the lifetime; the guard refuses afterwards', async ()
   assert.match(reason, /Next:    Nothing was executed\./)
 })
 
-test('a cancelled guard refusal is a rendered fault block, not a single line', async () => {
+test('被取消的守卫拒绝是渲染故障块，而非单行', async () => {
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
   const { renderDecision } = await import('../dist/src/core/decision.js')
   const deps = fakeDeps()
@@ -961,7 +961,7 @@ test('a cancelled guard refusal is a rendered fault block, not a single line', a
 })
 
 // ---------------------------------------------------------------------------
-// Post-approval full revisit
+// 审批后完整复查
 
 const CONFIRM = { kind: 'confirm', ruleId: 'data.delete.bulk', scope: { count: 1, countKind: 'exact', files: ['./build'], directories: ['./build'], roots: ['./build'] } }
 
@@ -1000,7 +1000,7 @@ function approvalCtx(outcomes, log = []) {
   })
 }
 
-test('post-approval revisit reruns planning, analysis, live policy and evidence', async () => {
+test('审批后复查重跑 planning、分析、实时策略与证据', async () => {
   const { ctx, state } = approvalCtx(['allowed-once'])
   const deps = scenarioDeps({
     analyses: [{ status: 'complete', operations: [] }],
@@ -1010,14 +1010,14 @@ test('post-approval revisit reruns planning, analysis, live policy and evidence'
   const exec = execution({ name: 'bash', args: { command: 'rm -rf ./a' } })
   const decision = await preExecuteOf(state)(exec, async () => ({ kind: 'allow' }))
   assert.equal(decision.kind, 'allow')
-  // Analysis ran twice (planning rerun included), policy read twice (live), evidence twice.
+  // 分析运行两次（含 planning 重跑），策略读取两次（实时），证据两次。
   assert.equal(deps.analyzer.analyzeCalls, 2)
   assert.equal(deps.readPolicyCalls, 2)
   assert.equal(deps.collectEvidenceCalls.length, 2)
   assert.deepEqual(deps.decideCalls[1].policy, { askTimeoutMs: 120000 })
 })
 
-test('revisit denies when script contents changed the analyzed operations while waiting', async () => {
+test('等待期间脚本内容改变了已分析操作时复查拒绝', async () => {
   const { ctx, state } = approvalCtx(['allowed-once'])
   const op = (path) => ({
     action: 'delete', context: { domain: 'fs', cwd: 'E:/ws' }, target: { kind: 'exact', paths: [path] },
@@ -1036,7 +1036,7 @@ test('revisit denies when script contents changed the analyzed operations while 
   assert.match(decision.reason, /GUARD_SCOPE_CHANGED/)
 })
 
-test('revisit denies when the evidence fingerprint version changed', async () => {
+test('证据指纹版本变化时复查拒绝', async () => {
   const { ctx, state } = approvalCtx(['allowed-once'])
   const deps = scenarioDeps({
     analyses: [{ status: 'complete', operations: [] }],
@@ -1049,7 +1049,7 @@ test('revisit denies when the evidence fingerprint version changed', async () =>
   assert.match(decision.reason, /GUARD_SCOPE_CHANGED/)
 })
 
-test('an empty fingerprint is not a stable version; the decision scope still compares', async () => {
+test('空指纹不是稳定版本；判定范围仍比较', async () => {
   const { ctx, state } = approvalCtx(['allowed-once'])
   const deps = scenarioDeps({
     analyses: [{ status: 'complete', operations: [] }],
@@ -1061,7 +1061,7 @@ test('an empty fingerprint is not a stable version; the decision scope still com
   assert.equal(decision.kind, 'allow')
 })
 
-test('a NEW confirmation after approval re-asks within the remaining total wait', async () => {
+test('审批后的新确认在剩余总等待内再次询问', async () => {
   const deps = scenarioDeps({
     analyses: [{ status: 'complete', operations: [] }],
     verdicts: [CONFIRM, { kind: 'confirm', ruleId: 'credential.file.read', scope: { files: ['secrets.env'] } }],
@@ -1071,14 +1071,14 @@ test('a NEW confirmation after approval re-asks within the remaining total wait'
   const decision = await preExecuteOf(state)(execution({ name: 'bash', args: { command: 'rm -rf ./build' } }), async () => ({ kind: 'allow' }))
   assert.equal(decision.kind, 'allow')
   assert.equal(deps.approvalLog.length, 2)
-  // The second ask carries the new rule's rendered reason and stays bounded.
+  // 第二次询问携带新规则的渲染原因并保持有界。
   assert.match(deps.approvalLog[1].reason, /CONFIRM credential\.file\.read/)
-  // After the second grant the gate rechecked again (three full rounds of evidence).
+  // 第二次授予后门禁再次复查（三轮完整证据）。
   assert.equal(deps.collectEvidenceCalls.length, 3)
   assert.equal(deps.analyzer.analyzeCalls, 3)
 })
 
-test('a still-new confirmation after the second grant refuses and mandates a fresh invocation', async () => {
+test('第二次授予后仍是新确认则拒绝并要求全新调用', async () => {
   const deps = scenarioDeps({
     analyses: [{ status: 'complete', operations: [] }],
     verdicts: [
@@ -1095,7 +1095,7 @@ test('a still-new confirmation after the second grant refuses and mandates a fre
   assert.match(decision.reason, /fresh invocation/)
 })
 
-test('reapproval budget is bounded by the total configured wait', async () => {
+test('再审批预算受配置的总等待限制', async () => {
   const deps = scenarioDeps({
     analyses: [{ status: 'complete', operations: [] }],
     verdicts: [CONFIRM, { kind: 'confirm', ruleId: 'credential.file.read', scope: { files: ['s'] } }],
@@ -1105,11 +1105,11 @@ test('reapproval budget is bounded by the total configured wait', async () => {
   installGate(ctx, deps)
   const decision = await preExecuteOf(state)(execution({ name: 'bash', args: { command: 'x' } }), async () => ({ kind: 'allow' }))
   assert.equal(decision.kind, 'deny')
-  assert.ok(deps.approvalLog[1], 'reapproval must have been requested')
+  assert.ok(deps.approvalLog[1], '必须已请求再审批')
   assert.match(decision.reason, /APPROVAL_TIMEOUT/)
 })
 
-test('revisit verdict deny refuses even after a grant', async () => {
+test('复查判定 deny 即便授予后也拒绝', async () => {
   const { ctx, state } = approvalCtx(['allowed-once'])
   const deps = scenarioDeps({
     analyses: [{ status: 'complete', operations: [] }],
@@ -1122,7 +1122,7 @@ test('revisit verdict deny refuses even after a grant', async () => {
 })
 
 // ---------------------------------------------------------------------------
-// alwaysAsk: the interactive question channel when the approval policy is "never"
+// alwaysAsk：审批策略为「never」时的交互问答通道
 // ---------------------------------------------------------------------------
 
 /** Question-channel double: records each request and resolves `respond(request)`. */
@@ -1153,12 +1153,12 @@ function neverApproval() {
 
 const NEVER_POLICY = { askTimeoutMs: 120000, alwaysAsk: true }
 
-test('policy never + alwaysAsk asks once through the question channel and grants one invocation', async () => {
+test('策略 never + alwaysAsk 经问答通道询问一次并授予一次调用', async () => {
   const askLog = []
   const approval = neverApproval()
   const userQuestions = questionService(id => ({ answers: [{ id: 'guardrails-confirm', selected: ['Allow once'] }] }), askLog)
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL, services: { approval, userQuestions } })
-  // A realistic block: the adapter lifts the same Scope line into the Chinese summary.
+  // 真实的块：适配器将同一 Scope 行提取进中文摘要。
   const deps = fakeDeps({
     verdict: CONFIRM,
     policy: NEVER_POLICY,
@@ -1170,8 +1170,8 @@ test('policy never + alwaysAsk asks once through the question channel and grants
   const first = execution({ name: 'bash', args: { command: 'rm -rf ./build' } })
   const decision = await listener(first, async () => ({ kind: 'allow' }))
   assert.equal(decision.kind, 'allow')
-  assert.equal(approval.calls, 0, 'the approval seam is bypassed under the never policy')
-  assert.equal(askLog.length, 1, 'exactly one question request per invocation')
+  assert.equal(approval.calls, 0, 'never 策略下审批 seam 被绕过')
+  assert.equal(askLog.length, 1, '每次调用恰好一次问题请求')
   const request = askLog[0]
   assert.equal(request.questions.length, 1)
   const question = request.questions[0]
@@ -1179,12 +1179,12 @@ test('policy never + alwaysAsk asks once through the question channel and grants
   assert.equal(question.intent.kind, 'approval')
   assert.equal(question.intent.approve, 'Allow once')
   assert.equal(question.intent.reject, 'Reject')
-  assert.ok(typeof question.detail === 'string' && question.detail.length > 0, 'detail is the rendered block')
+  assert.ok(typeof question.detail === 'string' && question.detail.length > 0, '详情是渲染块')
   assert.deepEqual(question.options.map(option => option.label), ['Allow once', 'Reject'])
   assert.equal(question.multiSelect, undefined)
   assert.equal(request.wait, undefined)
   assert.equal(request.agent, first.agent)
-  // Bilingual single-paragraph display for the shared approval card.
+  // 共享审批卡的双语单段展示。
   const display = question.intent.display
   assert.deepEqual(display.question, { en: 'Allow this operation once?', zh: '是否允许本次操作？（仅本次）' })
   assert.match(display.detail.en, /^Confirmation needed \(this call only\): it will delete 1 entry \(rule data\.delete\.bulk\)/)
@@ -1194,19 +1194,19 @@ test('policy never + alwaysAsk asks once through the question channel and grants
   assert.ok(display.detail.zh.includes('规则 data.delete.bulk'))
   assert.match(display.detail.zh, /目标：\.\/build/)
   assert.ok(display.detail.zh.includes('批准只对本次调用有效'))
-  assert.doesNotMatch(display.detail.zh, /非豁免/, 'no internal jargon')
-  assert.doesNotMatch(display.detail.zh, /范围：/, 'no internal 范围 label anymore')
-  assert.doesNotMatch(display.detail.zh, /\n/, 'the card detail is a single paragraph')
-  // The top-level fallback detail is the same single-paragraph English text.
+  assert.doesNotMatch(display.detail.zh, /非豁免/, '无内部术语')
+  assert.doesNotMatch(display.detail.zh, /范围：/, '不再有内部「范围」标签')
+  assert.doesNotMatch(display.detail.zh, /\n/, '卡片详情是单段')
+  // 顶层回退详情是同一段英文单段文本。
   assert.equal(question.detail, display.detail.en)
   assert.doesNotMatch(question.detail, /\n/)
   assert.deepEqual(display.approve, { en: 'Allow once', zh: '允许一次' })
 
-  // The grant is one-time for that exact call: a new identical invocation re-asks.
+  // 该授予对那次调用是一次性的：新的相同调用会再次询问。
   const second = execution({ name: 'bash', args: { command: 'rm -rf ./build' } })
   const again = await listener(second, async () => ({ kind: 'allow' }))
   assert.equal(again.kind, 'allow')
-  assert.equal(askLog.length, 2, 'a fresh invocation asks again')
+  assert.equal(askLog.length, 2, '新的调用会再次询问')
 })
 
 const SCOPED_RENDER = verdict => `[GUARDRAILS] ${String(verdict.kind).toUpperCase()} ${verdict.ruleId}\nWhy:     x\nTrigger: y\nEffect:  z\nScope:   non-exempt entries: 1; entries: ./build; directories: ./build; roots: ./build\nNext:    n`
@@ -1228,7 +1228,7 @@ async function questionDisplayFor(scope, ruleId = 'data.delete.bulk') {
   return askLog[0].questions[0].intent.display
 }
 
-test('a confirmed question-channel allow injects one structured post-execute notice (consumed once)', async () => {
+test('已确认的问答通道 allow 注入一条结构化 post-execute 通知（消耗一次）', async () => {
   const approval = neverApproval()
   const userQuestions = questionService(() => ({ answers: [{ id: 'guardrails-confirm', selected: ['Allow once'] }] }))
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL, services: { approval, userQuestions } })
@@ -1240,7 +1240,7 @@ test('a confirmed question-channel allow injects one structured post-execute not
   const post = postExecuteOf(state)
   let nextCalls = 0
   const merged = await post(exec, { isError: false, content: [] }, async () => { nextCalls += 1; return { kind: 'accept' } })
-  assert.equal(nextCalls, 1, 'the downstream decision must be awaited first')
+  assert.equal(nextCalls, 1, '必须首先等待下游判定')
   assert.ok(Array.isArray(merged.additionalContexts) && merged.additionalContexts.length === 1)
   const notice = merged.additionalContexts[0]
   assert.equal(notice.role, 'user')
@@ -1256,19 +1256,19 @@ test('a confirmed question-channel allow injects one structured post-execute not
     'channel=question-card',
     'this_call_only=yes',
   ]) {
-    assert.ok(text.includes(marker), `notice must contain ${marker}: ${text}`)
+    assert.ok(text.includes(marker), `通知必须包含 ${marker}：${text}`)
   }
-  // The scope is the human single-paragraph summary, never the internal scope string.
-  assert.match(text, /scope=Confirmation needed \(this call only\)/, `notice scope must be human: ${text}`)
+  // 范围是人读的单段摘要，绝非内部 scope 字符串。
+  assert.match(text, /scope=Confirmation needed \(this call only\)/, `通知范围必须人读：${text}`)
   assert.match(text, /Targets:/, text)
-  assert.doesNotMatch(text, /non-exempt entries:/, 'internal scope fields must not leak')
-  assert.doesNotMatch(text, /scope=\s*(\n|$)/, 'scope must not be empty')
-  // The record is consumed: a second post-execute for the same exec injects nothing.
+  assert.doesNotMatch(text, /non-exempt entries:/, '内部 scope 字段不得泄漏')
+  assert.doesNotMatch(text, /scope=\s*(\n|$)/, '范围不得为空')
+  // 记录被消耗：对同一 exec 的第二次 post-execute 不注入任何内容。
   const againPost = await post(exec, { isError: false, content: [] }, async () => ({ kind: 'accept' }))
   assert.equal(againPost.additionalContexts, undefined)
 })
 
-test('a confirmed approval-channel allow records channel=approval-card in the notice', async () => {
+test('已确认的审批通道 allow 在通知中记录 channel=approval-card', async () => {
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL, services: { approval: approvalService(['allowed-once']) } })
   const deps = fakeDeps({ verdict: CONFIRM, renderDecision: SCOPED_RENDER })
   installGate(ctx, deps)
@@ -1286,7 +1286,7 @@ test('a confirmed approval-channel allow records channel=approval-card in the no
   assert.doesNotMatch(text, /policy=/, text)
 })
 
-test('an explicit structured verdict scope is used directly for the question detail', async () => {
+test('显式结构化判定范围直接用作问题详情', async () => {
   const askLog = []
   const approval = neverApproval()
   const userQuestions = questionService(() => ({ answers: [{ id: 'guardrails-confirm', selected: ['Allow once'] }] }), askLog)
@@ -1294,24 +1294,24 @@ test('an explicit structured verdict scope is used directly for the question det
   const deps = fakeDeps({
     verdict: { kind: 'confirm', ruleId: 'credential.file.read', scope: { protected: [{ path: '/a/.env', action: 'read-content' }] } },
     policy: NEVER_POLICY,
-    // No Scope line in the rendered block: the structured scope is the only input.
+    // 渲染块中无 Scope 行：结构化 scope 是唯一输入。
     renderDecision: verdict => `[GUARDRAILS] CONFIRM ${verdict.ruleId}`,
   })
   installGate(ctx, deps)
   const decision = await preExecuteOf(state)(execution({ name: 'bash', args: { command: 'x' } }), async () => ({ kind: 'allow' }))
   assert.equal(decision.kind, 'allow')
   const display = askLog[0].questions[0].intent.display
-  // Non-delete family: human single paragraph, no internal field name.
+  // 非删除族：人读单段，无内部字段名。
   assert.match(display.detail.en, /^Confirmation needed \(this call only\)/)
   assert.ok(display.detail.zh.includes('需要你确认（仅本次）'))
   assert.ok(display.detail.zh.includes('受保护文件：/a/.env（读取内容）'))
   assert.ok(display.detail.zh.includes('规则 credential.file.read'))
-  assert.ok(display.detail.en.includes('protected files: /a/.env (read)'), 'ACTION_EN maps the action token')
-  assert.doesNotMatch(display.detail.zh, /entries|范围：/, 'no internal field names')
-  assert.doesNotMatch(display.detail.zh, /\n/, 'single paragraph')
+  assert.ok(display.detail.en.includes('protected files: /a/.env (read)'), 'ACTION_EN 映射动作 token')
+  assert.doesNotMatch(display.detail.zh, /entries|范围：/, '无内部字段名')
+  assert.doesNotMatch(display.detail.zh, /\n/, '单段')
 })
 
-test('more than six delete targets collapse to a count instead of dumping every path', async () => {
+test('超过六个删除目标折叠为计数，而非倾倒每个路径', async () => {
   const askLog = []
   const approval = neverApproval()
   const userQuestions = questionService(() => ({ answers: [{ id: 'guardrails-confirm', selected: ['Allow once'] }] }), askLog)
@@ -1327,10 +1327,10 @@ test('more than six delete targets collapse to a count instead of dumping every 
   const zh = askLog[0].questions[0].intent.display.detail.zh
   assert.match(zh, /等共 9 项/)
   assert.ok(zh.includes('/t/1'), zh)
-  assert.ok(!zh.includes('/t/7'), 'paths beyond the first six are represented by the count')
+  assert.ok(!zh.includes('/t/7'), '超六个的路径由计数表示')
 })
 
-test('roots that repeat directories are not shown twice', async () => {
+test('重复目录的根不显示两次', async () => {
   const askLog = []
   const approval = neverApproval()
   const userQuestions = questionService(() => ({ answers: [{ id: 'guardrails-confirm', selected: ['Allow once'] }] }), askLog)
@@ -1345,10 +1345,10 @@ test('roots that repeat directories are not shown twice', async () => {
   assert.equal((await preExecuteOf(state)(execution({ name: 'bash', args: { command: 'x' } }), async () => ({ kind: 'allow' }))).kind, 'allow')
   const zh = askLog[0].questions[0].intent.display.detail.zh
   assert.match(zh, /目标：\/target\/file\.txt/)
-  assert.equal((zh.match(/\/dirroot/g) ?? []).length, 1, `directory shown once: ${zh}`)
+  assert.equal((zh.match(/\/dirroot/g) ?? []).length, 1, `目录只显示一次：${zh}`)
 })
 
-test('the delete preview is human: no jargon, redundant Git flag omitted', async () => {
+test('删除预览人读：无术语，省略冗余 Git 标志', async () => {
   const scope = { count: 1, countKind: 'exact', files: ['C:\\guardrails\\a.txt'], directories: ['C:\\guardrails\\guardrails-live-fixture'], roots: ['C:\\guardrails\\guardrails-live-fixture'], unknown: ['git metadata (.git) at C:\\guardrails\\.git would also be destroyed', 'git-metadata-inside-tree'] }
   const display = await questionDisplayFor(scope)
   assert.equal(display.detail.zh,
@@ -1356,10 +1356,10 @@ test('the delete preview is human: no jargon, redundant Git flag omitted', async
   assert.equal(display.detail.en,
     'Confirmation needed (this call only): it will delete 1 entry (rule data.delete.bulk). Targets: C:\\guardrails\\a.txt; directories: C:\\guardrails\\guardrails-live-fixture; also destroys: Git metadata (C:\\guardrails\\.git). The approval applies to this call only.')
   assert.doesNotMatch(display.detail.zh, /非豁免/)
-  assert.doesNotMatch(display.detail.zh, /git-metadata-inside-tree/, 'the redundant flag is omitted')
+  assert.doesNotMatch(display.detail.zh, /git-metadata-inside-tree/, '冗余标志被省略')
 })
 
-test('a Git worktree card explains the reason and never says "delete N entries"', async () => {
+test('Git worktree 卡说明原因，绝不写「delete N entries」', async () => {
   const display = await questionDisplayFor({ knownScope: ['C:\\git\\wt'], notes: ['merge state / uncommitted changes'] }, 'data.git.worktree')
   assert.ok(display.detail.zh.includes('将移除 Git 工作树（合并状态 / 未提交改动）'), display.detail.zh)
   assert.doesNotMatch(display.detail.zh, /删除/)
@@ -1367,7 +1367,7 @@ test('a Git worktree card explains the reason and never says "delete N entries"'
   assert.doesNotMatch(display.detail.en, /delete \d+ entries/)
 })
 
-test('a move card says the original locations will not remain and lists targets', async () => {
+test('移动卡说明原位置将不再保留并列出目标', async () => {
   const display = await questionDisplayFor({ files: ['/src/a', '/src/b'] }, 'data.move.source')
   assert.ok(display.detail.zh.includes('将移动这些来源（原位置不再保留）'), display.detail.zh)
   assert.match(display.detail.zh, /目标：\/src\/a、\/src\/b/)
@@ -1375,7 +1375,7 @@ test('a move card says the original locations will not remain and lists targets'
   assert.ok(display.detail.en.includes('Targets: /src/a, /src/b.'), display.detail.en)
 })
 
-test('delete heads avoid stray spaces and handle 若干 / 至少 N', async () => {
+test('删除标题避免多余空格并处理 若干 / 至少 N', async () => {
   const unknownCount = await questionDisplayFor({ files: ['/a'] })
   assert.ok(unknownCount.detail.zh.includes('将删除若干条目'), unknownCount.detail.zh)
   assert.doesNotMatch(unknownCount.detail.zh, /将删除\s+若干/)
@@ -1385,26 +1385,26 @@ test('delete heads avoid stray spaces and handle 若干 / 至少 N', async () =>
   assert.ok(atLeast.detail.en.includes('delete at least 21 entries'), atLeast.detail.en)
 })
 
-test('scope notes are rendered: known notes translated, unknown notes marked as original', async () => {
+test('范围说明被渲染：已知说明翻译，未知说明标记为原文', async () => {
   const display = await questionDisplayFor({ count: 1, countKind: 'exact', files: ['/a'], notes: ['stdin stream', 'merge state / uncommitted changes', 'custom-note-x'] })
   assert.ok(display.detail.zh.includes('说明：标准输入流；合并状态 / 未提交改动'), display.detail.zh)
   assert.ok(display.detail.zh.includes('说明（原文）：custom-note-x'), display.detail.zh)
   assert.ok(display.detail.en.includes('Note: stdin stream; merge state / uncommitted changes; custom-note-x'), display.detail.en)
 })
 
-test('a known multi-clause note is not split into two English fragments', async () => {
+test('已知多分句说明不拆成两个英文片段', async () => {
   const display = await questionDisplayFor({ count: 1, countKind: 'exact', files: ['/a'], notes: ['unresolved dynamic operand; credential name referenced in text'] })
   assert.ok(display.detail.zh.includes('说明：动态操作数无法解析；文本中出现凭据名'), display.detail.zh)
   assert.doesNotMatch(display.detail.zh, /unresolved dynamic operand/)
 })
 
-test('a compound note followed by another note is matched greedily, not shredded', async () => {
+test('复合说明后接另一说明时贪婪匹配，不撕碎', async () => {
   const display = await questionDisplayFor({ count: 1, countKind: 'exact', files: ['/a'], notes: ['unresolved dynamic operand; credential name referenced in text', 'stdin stream'] })
   assert.ok(display.detail.zh.includes('说明：动态操作数无法解析；文本中出现凭据名；标准输入流'), display.detail.zh)
   assert.doesNotMatch(display.detail.zh, /unresolved dynamic operand|credential name referenced/, display.detail.zh)
 })
 
-test('the renderList ellipsis is not counted as an item; the real count is used', async () => {
+test('renderList 省略号不作为条目计数；使用真实计数', async () => {
   const display = await questionDisplayFor({ count: 21, countKind: 'exact', files: ['a', 'b'] })
   assert.ok(display.detail.zh.includes('等共 21 项'), display.detail.zh)
   assert.ok(display.detail.zh.includes('将删除至少 21 个条目'), display.detail.zh)
@@ -1414,7 +1414,7 @@ test('the renderList ellipsis is not counted as an item; the real count is used'
   assert.ok(!display.detail.en.includes('…'), display.detail.en)
 })
 
-test('the delete card lists the non-enumerable part instead of dropping it (H2)', async () => {
+test('删除卡列出不可枚举部分而非丢弃（H2）', async () => {
   const display = await questionDisplayFor({ files: ['a'], unknown: ['unresolved-target', 'pattern * under C:\\ws'] })
   assert.ok(display.detail.zh.includes('另含无法枚举的部分'), display.detail.zh)
   assert.ok(display.detail.zh.includes('pattern * under'), display.detail.zh)
@@ -1423,32 +1423,32 @@ test('the delete card lists the non-enumerable part instead of dropping it (H2)'
   assert.ok(display.detail.en.includes('pattern * under'), display.detail.en)
 })
 
-test('Windows drive paths stay in the list and are never read as keys (H1)', async () => {
+test('Windows 盘符路径保留在列表中且绝不被读作键（H1）', async () => {
   const deleteCard = await questionDisplayFor({ count: 3, countKind: 'exact', files: ['C:\\ws\\a.txt', 'C:\\ws\\b.txt', 'C:\\ws\\c.txt'] })
   assert.ok(deleteCard.detail.zh.includes('将删除 3 个条目'), deleteCard.detail.zh)
   for (const path of ['C:\\ws\\a.txt', 'C:\\ws\\b.txt', 'C:\\ws\\c.txt']) {
-    assert.ok(deleteCard.detail.zh.includes(path), `missing ${path}: ${deleteCard.detail.zh}`)
+    assert.ok(deleteCard.detail.zh.includes(path), `缺少 ${path}：${deleteCard.detail.zh}`)
   }
 
   const moveCard = await questionDisplayFor({ knownScope: ['E:/s/a', 'E:/s/b', 'E:/s/c'] }, 'data.move.source')
   for (const path of ['E:/s/a', 'E:/s/b', 'E:/s/c']) {
-    assert.ok(moveCard.detail.zh.includes(path), `missing ${path}: ${moveCard.detail.zh}`)
+    assert.ok(moveCard.detail.zh.includes(path), `缺少 ${path}：${moveCard.detail.zh}`)
   }
 
   const protectedCard = await questionDisplayFor({ protected: [{ path: 'C:\\ws\\.env', action: 'read-content' }, { path: 'C:\\ws\\id_rsa', action: 'read-content' }] }, 'credential.file.read')
   assert.ok(protectedCard.detail.zh.includes('受保护文件：'), protectedCard.detail.zh)
   for (const path of ['C:\\ws\\.env', 'C:\\ws\\id_rsa']) {
-    assert.ok(protectedCard.detail.zh.includes(path), `missing ${path}: ${protectedCard.detail.zh}`)
+    assert.ok(protectedCard.detail.zh.includes(path), `缺少 ${path}：${protectedCard.detail.zh}`)
   }
-  assert.doesNotMatch(protectedCard.detail.zh, /C：/, 'a drive letter must not become a pseudo label')
+  assert.doesNotMatch(protectedCard.detail.zh, /C：/, '盘符不得变成伪标签')
 
   const mixed = await questionDisplayFor({ files: ['/posix/a', 'C:\\ws\\b', '/posix/c'] })
   for (const path of ['/posix/a', 'C:\\ws\\b', '/posix/c']) {
-    assert.ok(mixed.detail.zh.includes(path), `missing ${path}: ${mixed.detail.zh}`)
+    assert.ok(mixed.detail.zh.includes(path), `缺少 ${path}：${mixed.detail.zh}`)
   }
 })
 
-test('move and worktree cards disclose the entry count and directory scope', async () => {
+test('移动与 worktree 卡披露条目数与目录范围', async () => {
   const worktree = await questionDisplayFor({ count: 5, countKind: 'exact', knownScope: ['/wt'], directories: ['/dirroot'], roots: ['/dirroot'], notes: ['merge state / uncommitted changes'] }, 'data.git.worktree')
   assert.ok(worktree.detail.zh.includes('涉及 5 个条目'), worktree.detail.zh)
   assert.equal((worktree.detail.zh.match(/\/dirroot/g) ?? []).length, 1, worktree.detail.zh)
@@ -1460,18 +1460,18 @@ test('move and worktree cards disclose the entry count and directory scope', asy
   assert.ok(move.detail.en.includes('affecting at least 21 entries'), move.detail.en)
 })
 
-test('the Git metadata flag is shown in human words when no destruction note exists', async () => {
+test('无销毁说明时 Git 元数据标志以人话展示', async () => {
   const display = await questionDisplayFor({ count: 2, countKind: 'exact', files: ['/a', '/b'], unknown: ['git-metadata-inside-tree'] })
   assert.match(display.detail.zh, /范围内含 Git 元数据/)
   assert.match(display.detail.en, /also includes Git metadata/)
   assert.doesNotMatch(display.detail.zh, /git-metadata-inside-tree/)
-  assert.doesNotMatch(display.detail.zh, /另将销毁/, 'no destruction note to claim')
-  // Structural display contract (no decision block header exists for a card payload).
+  assert.doesNotMatch(display.detail.zh, /另将销毁/, '无可声称的销毁说明')
+  // 结构化展示契约（卡片载荷不存在判定块头）。
   assert.deepEqual(display.approve, { en: 'Allow once', zh: '允许一次' })
   assert.deepEqual(display.question, { en: 'Allow this operation once?', zh: '是否允许本次操作？（仅本次）' })
 })
 
-test('an unknown unobserved token is shown as original wording and stays in the reason (H2)', async () => {
+test('未知未观察 token 以原始措辞展示并保留在原因中（H2）', async () => {
   const scope = { count: 1, countKind: 'exact', files: ['/a'], unknown: ['custom-flag-x'] }
   const log = []
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL, services: { approval: approvalService(['allowed-once'], log) } })
@@ -1482,15 +1482,15 @@ test('an unknown unobserved token is shown as original wording and stays in the 
   const decision = await preExecuteOf(state)(execution({ name: 'bash', args: { command: 'x' } }), async () => ({ kind: 'allow' }))
   assert.equal(decision.kind, 'allow')
   const request = log[0]
-  assert.ok(request.displayReason, 'the card gets a localized summary')
-  // H2: unenumerable content is disclosed, unknown tokens marked as original wording.
+  assert.ok(request.displayReason, '卡片获得本地化摘要')
+  // H2：不可枚举内容被披露，未知 token 标记为原始措辞。
   assert.ok(request.displayReason.zh.includes('另含无法枚举的部分'), request.displayReason.zh)
   assert.ok(request.displayReason.zh.includes('原文：custom-flag-x'), request.displayReason.zh)
   assert.doesNotMatch(request.displayReason.zh, /其他标记/)
-  assert.ok(request.reason.includes('custom-flag-x'), 'the audit reason keeps the raw scope')
+  assert.ok(request.reason.includes('custom-flag-x'), '审计原因保留原始 scope')
 })
 
-test('the approval channel receives a localized single-paragraph displayReason', async () => {
+test('审批通道收到本地化单段 displayReason', async () => {
   const log = []
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL, services: { approval: approvalService(['allowed-once'], log) } })
   const deps = fakeDeps({ verdict: CONFIRM, renderDecision: SCOPED_RENDER })
@@ -1505,19 +1505,19 @@ test('the approval channel receives a localized single-paragraph displayReason',
   assert.doesNotMatch(request.displayReason.zh, /\n/)
   assert.ok(request.displayReason.zh.includes('需要你确认'))
   assert.match(request.displayReason.en, /^Confirmation needed \(this call only\)/)
-  // reason stays the audit/model-facing multi-line fixed block.
+  // reason 保持为面向审计/模型的多行固定块。
   assert.match(request.reason, /\[GUARDRAILS\] CONFIRM/)
   assert.match(request.reason, /\n/)
 })
 
-test('a missing confirmInfo yields no displayReason and never throws', () => {
+test('缺失 confirmInfo 不产生 displayReason 且绝不抛出', () => {
   for (const value of [undefined, null, {}, { ruleIds: 'x', scope: {} }, { ruleIds: [], scope: 42 }, { ruleIds: [], scope: [] }]) {
     assert.equal(displayReasonOf(value), undefined)
   }
   assert.equal(displayReasonOf({ ruleIds: [], scope: {} })?.en !== undefined, true)
 })
 
-test('an empty structured scope falls back to a safe default without undefined', async () => {
+test('空结构化 scope 回退到安全默认，无 undefined', async () => {
   const askLog = []
   const approval = neverApproval()
   const userQuestions = questionService(() => ({ answers: [{ id: 'guardrails-confirm', selected: ['Allow once'] }] }), askLog)
@@ -1535,7 +1535,7 @@ test('an empty structured scope falls back to a safe default without undefined',
   assert.ok(zh.includes('该操作'), zh)
 })
 
-test('a downstream block decision receives no confirmation notice', async () => {
+test('下游 block 判定不接收确认通知', async () => {
   const approval = neverApproval()
   const userQuestions = questionService(() => ({ answers: [{ id: 'guardrails-confirm', selected: ['Allow once'] }] }))
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL, services: { approval, userQuestions } })
@@ -1545,11 +1545,11 @@ test('a downstream block decision receives no confirmation notice', async () => 
   assert.equal((await preExecuteOf(state)(exec, async () => ({ kind: 'allow' }))).kind, 'allow')
   const blocked = { kind: 'block', feedback: [{ type: 'text', text: 'blocked downstream' }] }
   const merged = await postExecuteOf(state)(exec, { isError: false, content: [] }, async () => blocked)
-  assert.equal(merged, blocked, 'the block decision passes through unchanged')
+  assert.equal(merged, blocked, 'block 判定原样透传')
   assert.equal(merged.additionalContexts, undefined)
 })
 
-test('an ordinary allow without a confirmation injects no post-execute notice', async () => {
+test('无确认的普通 allow 不注入 post-execute 通知', async () => {
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
   const deps = fakeDeps({ verdict: { kind: 'allow' } })
   installGate(ctx, deps)
@@ -1560,7 +1560,7 @@ test('an ordinary allow without a confirmation injects no post-execute notice', 
   assert.equal(merged.additionalContexts, undefined)
 })
 
-test('a denied confirmation never leaves a post-execute notice behind', async () => {
+test('被拒绝的确认绝不留下 post-execute 通知', async () => {
   const approval = neverApproval()
   const userQuestions = questionService(() => ({ answers: [{ id: 'guardrails-confirm', selected: ['Reject'] }] }))
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL, services: { approval, userQuestions } })
@@ -1573,7 +1573,7 @@ test('a denied confirmation never leaves a post-execute notice behind', async ()
   assert.equal(merged.additionalContexts, undefined)
 })
 
-test('policy never + alwaysAsk:true without a question provider refuses with APPROVAL_UNAVAILABLE', async () => {
+test('策略 never + alwaysAsk:true 且无问答 provider 时以 APPROVAL_UNAVAILABLE 拒绝', async () => {
   const approval = neverApproval()
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL, services: { approval } })
   const deps = fakeDeps({ verdict: CONFIRM, policy: NEVER_POLICY })
@@ -1582,11 +1582,11 @@ test('policy never + alwaysAsk:true without a question provider refuses with APP
   assert.equal(decision.kind, 'deny')
   assert.match(decision.reason, /APPROVAL_UNAVAILABLE: No confirmation UI is available/)
   assert.doesNotMatch(decision.reason, /APPROVAL_POLICY_NEVER/)
-  assert.doesNotMatch(decision.reason, /The user rejected/, 'a silent refusal must never be reported as a user rejection')
+  assert.doesNotMatch(decision.reason, /The user rejected/, '静默拒绝绝不可报告为用户拒绝')
   assert.equal(approval.calls, 0)
 })
 
-test('policy never + alwaysAsk:false refuses without touching the question channel', async () => {
+test('策略 never + alwaysAsk:false 拒绝且不触碰问答通道', async () => {
   const askLog = []
   const approval = neverApproval()
   const userQuestions = questionService(() => ({ answers: [{ id: 'guardrails-confirm', selected: ['Allow once'] }] }), askLog)
@@ -1596,11 +1596,11 @@ test('policy never + alwaysAsk:false refuses without touching the question chann
   const decision = await preExecuteOf(state)(execution({ name: 'bash', args: { command: 'rm -rf ./build' } }), async () => ({ kind: 'allow' }))
   assert.equal(decision.kind, 'deny')
   assert.match(decision.reason, /APPROVAL_POLICY_NEVER/)
-  assert.equal(askLog.length, 0, 'the question channel is never asked when alwaysAsk is false')
+  assert.equal(askLog.length, 0, 'alwaysAsk 为 false 时绝不询问问答通道')
   assert.equal(approval.calls, 0)
 })
 
-test('policy ask + approval seam rejected stays APPROVAL_REJECTED and never asks questions', async () => {
+test('策略 ask + 审批 seam 拒绝保持 APPROVAL_REJECTED 且绝不提问', async () => {
   const askLog = []
   const approval = { config: { policy: 'ask' }, calls: 0, request() { approval.calls += 1; return Promise.resolve('rejected') } }
   const userQuestions = questionService(() => ({ answers: [{ id: 'guardrails-confirm', selected: ['Allow once'] }] }), askLog)
@@ -1616,7 +1616,7 @@ test('policy ask + approval seam rejected stays APPROVAL_REJECTED and never asks
   assert.equal(askLog.length, 0)
 })
 
-test('cancelled and failed denials each carry an actionable alternative', async () => {
+test('取消与失败的拒绝各自携带可操作替代', async () => {
   for (const [outcome, pattern] of [
     ['cancelled', /Re-issue it when it is still needed/],
     ['mysterious', /run the operation manually or ask the user to confirm from another session/],
@@ -1629,7 +1629,7 @@ test('cancelled and failed denials each carry an actionable alternative', async 
   }
 })
 
-test('question channel DELEGATED_CALLER maps to APPROVAL_DELEGATED', async () => {
+test('问答通道 DELEGATED_CALLER 映射到 APPROVAL_DELEGATED', async () => {
   const delegated = Object.assign(new Error('delegated'), { code: 'DELEGATED_CALLER' })
   const approval = neverApproval()
   const userQuestions = questionService(() => { throw delegated })
@@ -1641,7 +1641,7 @@ test('question channel DELEGATED_CALLER maps to APPROVAL_DELEGATED', async () =>
   assert.match(decision.reason, /APPROVAL_DELEGATED/)
 })
 
-test('question channel NO_PROVIDER maps to APPROVAL_UNAVAILABLE', async () => {
+test('问答通道 NO_PROVIDER 映射到 APPROVAL_UNAVAILABLE', async () => {
   const noProvider = Object.assign(new Error('no provider'), { code: 'NO_PROVIDER' })
   const approval = neverApproval()
   const userQuestions = questionService(() => { throw noProvider })
@@ -1654,7 +1654,7 @@ test('question channel NO_PROVIDER maps to APPROVAL_UNAVAILABLE', async () => {
   assert.doesNotMatch(decision.reason, /The user rejected/)
 })
 
-test('question channel CALLER_NOT_LIVE maps to APPROVAL_UNAVAILABLE', async () => {
+test('问答通道 CALLER_NOT_LIVE 映射到 APPROVAL_UNAVAILABLE', async () => {
   const notLive = Object.assign(new Error('not live'), { code: 'CALLER_NOT_LIVE' })
   const approval = neverApproval()
   const userQuestions = questionService(() => { throw notLive })
@@ -1666,9 +1666,9 @@ test('question channel CALLER_NOT_LIVE maps to APPROVAL_UNAVAILABLE', async () =
   assert.match(decision.reason, /APPROVAL_UNAVAILABLE: No confirmation UI is available/)
 })
 
-test('an answer item with a non-matching id is never read as a grant', async () => {
+test('id 不匹配的回答项绝不被读作授予', async () => {
   const approval = neverApproval()
-  // A single question id is 'guardrails-confirm'; an answer for another id must not grant.
+  // 单一问题 id 是 'guardrails-confirm'；针对其他 id 的回答不得授予。
   const userQuestions = questionService(() => ({ answers: [{ id: 'other', selected: ['Allow once'] }] }))
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL, services: { approval, userQuestions } })
   const deps = fakeDeps({ verdict: CONFIRM, policy: NEVER_POLICY })
@@ -1678,7 +1678,7 @@ test('an answer item with a non-matching id is never read as a grant', async () 
   assert.match(decision.reason, /APPROVAL_REJECTED/)
 })
 
-test('question channel ASK_ABORTED maps to APPROVAL_CANCELLED', async () => {
+test('问答通道 ASK_ABORTED 映射到 APPROVAL_CANCELLED', async () => {
   const aborted = Object.assign(new Error('aborted'), { code: 'ASK_ABORTED' })
   const approval = neverApproval()
   const userQuestions = questionService(() => { throw aborted })
@@ -1690,7 +1690,7 @@ test('question channel ASK_ABORTED maps to APPROVAL_CANCELLED', async () => {
   assert.match(decision.reason, /APPROVAL_CANCELLED/)
 })
 
-test('a question-channel Reject answer is a real APPROVAL_REJECTED', async () => {
+test('问答通道的 Reject 回答是真正的 APPROVAL_REJECTED', async () => {
   const approval = neverApproval()
   const userQuestions = questionService(() => ({ answers: [{ id: 'guardrails-confirm', selected: ['Reject'] }] }))
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL, services: { approval, userQuestions } })
@@ -1702,7 +1702,7 @@ test('a question-channel Reject answer is a real APPROVAL_REJECTED', async () =>
   assert.match(decision.reason, /The user rejected/)
 })
 
-test('a question-channel wait that never answers times out as APPROVAL_TIMEOUT', async () => {
+test('永不回答的问答通道等待超时为 APPROVAL_TIMEOUT', async () => {
   const approval = neverApproval()
   const userQuestions = questionService(() => new Promise(() => {}))
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL, services: { approval, userQuestions } })
@@ -1714,12 +1714,12 @@ test('a question-channel wait that never answers times out as APPROVAL_TIMEOUT',
 })
 
 // ---------------------------------------------------------------------------
-// Issue #5: the post-approval re-check compares the STRUCTURED scope, never the
-// rendered (display-only) Scope line. These two cases fail if the gate ever falls
-// back to parsing display text for the authorization binding.
+// Issue #5：审批后复检比较结构化 scope，绝不
+// 比较渲染的（仅展示）Scope 行。若门禁一旦回退到
+// 解析展示文本来做授权绑定，这两个用例会失败。
 // ---------------------------------------------------------------------------
 
-test('re-verification proceeds on an identical structured scope even when the rendered Scope line changed', async () => {
+test('即便渲染 Scope 行变化，复检在相同结构化 scope 上继续', async () => {
   const deps = scenarioDeps({
     analyses: [{ status: 'complete', operations: [] }],
     verdicts: [
@@ -1727,15 +1727,15 @@ test('re-verification proceeds on an identical structured scope even when the re
       { kind: 'confirm', ruleId: 'data.delete.bulk', scope: { count: 1, countKind: 'exact', files: ['./build'] } },
     ],
   })
-  // A stale/garbage display line must have no effect on the authorization decision.
+  // 陈旧/垃圾展示行绝不可影响授权判定。
   deps.renderDecision = () => '[GUARDRAILS] CONFIRM data.delete.bulk\nScope:   STALE DISPLAY TEXT\nNext:    n'
   const { ctx, state } = approvalCtx(['allowed-once'])
   installGate(ctx, deps)
   const decision = await preExecuteOf(state)(execution({ name: 'bash', args: { command: 'rm -rf ./build' } }), async () => ({ kind: 'allow' }))
-  assert.equal(decision.kind, 'allow', 'identical structured scope proceeds regardless of the rendered text')
+  assert.equal(decision.kind, 'allow', '相同结构化 scope 无论渲染文本如何都继续')
 })
 
-test('re-verification denies a real structured scope change even when the rendered Scope line is identical', async () => {
+test('即便渲染 Scope 行相同，真实结构化 scope 变化时复检拒绝', async () => {
   const deps = scenarioDeps({
     analyses: [{ status: 'complete', operations: [] }],
     verdicts: [
@@ -1743,8 +1743,8 @@ test('re-verification denies a real structured scope change even when the render
       { kind: 'confirm', ruleId: 'data.delete.bulk', scope: { count: 1, countKind: 'exact', files: ['./b'] } },
     ],
   })
-  // Identical display on both sides; only the structured scope differs. The mock
-  // renderer mirrors the real one: the fault's stage code rides in the rendered reason.
+  // 两侧展示相同；只有结构化 scope 不同。mock
+  // 渲染器镜像真实实现：故障的阶段码搭载在渲染原因中。
   deps.renderDecision = (verdict) => `[GUARDRAILS] ${String(verdict.kind).toUpperCase()} ${verdict.ruleId ?? ''}\nWhy:     ${verdict.reason ?? ''}\nScope:   same words every time\nNext:    n`
   const { ctx, state } = approvalCtx(['allowed-once'])
   installGate(ctx, deps)

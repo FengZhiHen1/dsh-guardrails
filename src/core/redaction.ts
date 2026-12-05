@@ -1,5 +1,5 @@
-// Local credential recognition and corrective inline-use decisions.
-// Only recognizable credential formats are masked; opaque entropy is not evidence.
+// 本地凭据识别与修正性的内联使用判定。
+// 只遮罩可识别的凭据格式；不可辨识的熵值不算证据。
 
 const redactionMarker = (kind: string): string => `[REDACTED:${kind}]`
 const PLACEHOLDER = /^(?:your[-_]?|example|sample|placeholder|dummy|test[-_]?|replace|insert|redacted|x{6,}|0{6,})/i
@@ -12,7 +12,7 @@ function maskPem(text: string, kinds: Set<string>): string {
   const parts: string[] = []
   let cursor = 0
   let start: RegExpMatchArray | undefined
-  // Each marker and each candidate body is visited once, even for malformed input.
+  // 每个标记与每个候选主体只遍历一次，即使输入格式损坏也是如此。
   for (const marker of text.matchAll(markers)) {
     if (marker[1] === 'BEGIN') {
       start = marker
@@ -54,20 +54,20 @@ function jwtCredential(value: string): boolean {
   }
 }
 
-/** The credential kinds recognized in one redaction pass. */
+/** 一次遮罩过程中识别出的凭据种类。 */
 export interface RedactResult {
   text: string
   changed: boolean
   kinds: string[]
 }
 
-/** Mask recognized credential spans, retaining no prefix or suffix.
- * Each marker names the recognized kind so reports can distinguish the source.
- * @throws {TypeError} If input is not text.
+/** 遮罩识别出的凭据片段，不保留任何前缀或后缀。
+ * 每个标记都注明识别出的种类，以便报告区分来源。
+ * @throws {TypeError} 当输入不是文本时。
  */
 export function redactText(text: string): RedactResult {
   if (typeof text !== 'string') throw new TypeError('redactText requires a string')
-  // eslint-disable-next-line no-control-regex -- stripping ANSI escape sequences is intentional.
+  // eslint-disable-next-line no-control-regex -- 剥离 ANSI 转义序列是有意为之。
   const uncolored = text.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
   if (uncolored !== text) {
     const redacted = redactText(uncolored)
@@ -81,7 +81,7 @@ export function redactText(text: string): RedactResult {
       kinds.add(kind)
       return redactionMarker(kind)
     }
-  // Each recognizer scans the finite input once; no truncation can expose a tail.
+  // 每个识别器只扫描有限输入一次；任何截断都不会暴露尾部。
   let output = maskPem(text, kinds)
   output = output.replace(BEARER, (whole, token) => {
     if (placeholder(token)) return whole
@@ -104,11 +104,11 @@ export function redactText(text: string): RedactResult {
   return { text: output, changed: output !== text, kinds: [...kinds] }
 }
 
-/** Replace recognized credentials in content blocks while preserving other fields.
- * Every block with a string `text` (text, reasoning, merge-extensible kinds) is
- * masked, as are tool names, call `arguments`, and attachment names. Other fields
- * are never rewritten; the adapter withholds a projection it cannot prove clean.
- * @throws {TypeError} If input is not an array of content blocks.
+/** 在内容块中替换识别出的凭据，同时保留其他字段。
+ * 每个带有字符串 `text` 的块（text、reasoning 以及可合并扩展的种类）都会被遮罩，
+ * 工具名、调用 `arguments` 和附件名同样处理。其他字段从不改写；对于无法证明干净
+ * 的投影，适配层会将其扣留。
+ * @throws {TypeError} 当输入不是内容块数组时。
  */
 export function redactContent(content: unknown): unknown {
   if (!Array.isArray(content)) throw new TypeError('redactContent requires content blocks')
@@ -162,9 +162,8 @@ export function redactContent(content: unknown): unknown {
   return changed ? blocks : content
 }
 
-/** Internal predicate: whether an execution command inlines a recognizable credential.
- * Callers only test its truthiness; no rule id or reason is emitted here (the deny
- * decision is built by the policy layer from the inline-credential fact).
+/** 内部谓词：某条执行命令是否内联了可识别的凭据。
+ * 调用方只判断其真假；此处不产生规则 id 或理由（拒绝决策由策略层依据内联凭据事实构建）。
  */
 export function inlineCredentialDecision(commands: unknown): boolean {
   if (!Array.isArray(commands)) return false

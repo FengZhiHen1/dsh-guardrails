@@ -41,11 +41,11 @@ const interpreters = new Map([
   ['fish', 'unknown'],
 ])
 
-/** Normalize a leading unquoted tilde operand to the host home directory
- * (F-24): an adapter fact at the same trust level as a verified `cd`. `~user`
- * forms and an unavailable homedir stay unresolvable (gap + null operand). */
+/** 把开头未加引号的波浪号操作数规范化为主机家目录
+ * （F-24）：与已验证的 `cd` 同属一个可信级别的 adapter 事实。`~user`
+ * 形式与不可用的 homedir 保持不可解析（gap + null 操作数）。 */
 function expandTildeOperand(value: string, index: number, options: CommandOptions, env: CommandEnv) {
-  if (options.literalOperands?.[index] === true) return value // quoted `~` is literal data, not an expansion
+  if (options.literalOperands?.[index] === true) return value // 带引号的 `~` 是字面量数据，不是展开
   const next = value.charAt(1)
   if (next !== '' && next !== '/' && next !== '\\') {
     env.gap('tilde-user', options.origin)
@@ -68,9 +68,8 @@ function emitTargets(action: string, operands: Operand[], options: CommandOption
     value: typeof value === 'string' && value.startsWith('~') ? expandTildeOperand(value, index, options, env) : value,
     index,
   }))
-  // D2 (非宿主域): a deletion whose execution domain is not the host never walks
-  // host paths. The literal operands become the known scope with the domain label;
-  // the evidence layer records the domain boundary as a deliberate unknown.
+  // D2（非宿主域）：执行域不是主机的删除绝不遍历主机路径。字面量操作数
+  // 成为带域名标签的已知范围；证据层把域边界记为有意的 unknown。
   if (
     typeof context?.domain === 'string' &&
     context.domain !== 'host' &&
@@ -93,7 +92,7 @@ function emitTargets(action: string, operands: Operand[], options: CommandOption
       )
       return
     }
-    // An operand-less destructive call in a non-host domain has nothing to express.
+    // 非宿主域中无操作数的破坏性调用没有可表达的内容。
     env.gap('command-options', options.origin)
     return
   }
@@ -104,10 +103,9 @@ function emitTargets(action: string, operands: Operand[], options: CommandOption
   )
   if (recursive === true && ['delete', 'move-source'].includes(action)) {
     if (options.exactRecursive === true) {
-      // Archive tools remove exactly the members they archived and recurse into
-      // directory members by default. Keep the member path as an EXACT target and
-      // let the evidence layer split by the real entry type (a file counts one
-      // entry, a directory is walked because recursive === true).
+      // 归档工具精确移除它们归档的成员，并默认递归进入目录成员。把成员路径保留为
+      // EXACT 目标，让证据层按真实条目类型拆分（文件计一个条目，
+      // 目录因 recursive === true 而被遍历）。
       for (const { value } of usable) env.operation(action, { kind: 'exact', paths: [value] }, options)
     } else {
       for (const { value } of usable) env.operation(action, { kind: 'subtree', root: value }, options)
@@ -382,11 +380,10 @@ function psFileCommand(name: string, args: Argv, options: CommandOptions, env: C
     if (['delete', 'move-source'].includes(action))
       env.candidate('unverified-effect', 'File operation options could not be interpreted', undefined, options.origin)
   }
-  // DSR-031 决定 9: a PowerShell deletion with no explicit path consumes the
-  // pipeline input (`Get-ChildItem … | Remove-Item`). Only the deletion intent and
-  // the ADJACENT upstream element are proven, so the target stays unknown with a
-  // non-empty known scope — never a fabricated path. An empty knownScope would
-  // deny an unscoped unknown target; a preview (`-WhatIf`) removes nothing (D3).
+  // DSR-031 决定 9：没有显式路径的 PowerShell 删除会消费流水线输入
+  // （`Get-ChildItem … | Remove-Item`）。只证明删除意图与紧邻的上游元素，
+  // 因此目标保持 unknown 并带非空已知范围——绝不臆造路径。空 knownScope 会
+  // 拒绝一个无范围的 unknown 目标；预览（`-WhatIf`）不删除任何内容（D3）。
   if (action === 'delete' && paths.length === 0 && (options.pipeline?.index ?? 0) > 0) {
     if (!preview) {
       const pipelineSource = options.pipeline?.source
@@ -407,7 +404,7 @@ function psFileCommand(name: string, args: Argv, options: CommandOptions, env: C
   }
   emitTargets(action, paths, { ...options, patterns, recursive, preview }, env)
   if (destination) {
-    // Rename-Item interprets NewName relative to the source's parent.
+    // Rename-Item 以源文件的父目录为基准解释 NewName。
     if (name === 'rename-item' && typeof paths[0]?.value === 'string' && typeof destination.value === 'string') {
       const api = options.context.platform === 'win32' ? path.win32 : path.posix
       destination = { ...destination, value: api.join(api.dirname(paths[0].value), destination.value) }
@@ -448,7 +445,7 @@ function windowsDeviceCommand(name: string, args: Argv, options: CommandOptions,
   )
 }
 
-// --- coverage additions: find, stream-fed deletion, shred, rsync, wrappers, cmd ---
+// --- 覆盖补充：find、流式删除、shred、rsync、包装器、cmd ---
 
 const FIND_VALUE_PREDICATES = new Set([
   '-maxdepth',
@@ -502,12 +499,11 @@ const FIND_FLAG_PREDICATES = new Set([
 ])
 const FIND_EXEC_FAMILY = new Set(['rm', 'rmdir', 'unlink'])
 
-/** `find` deletion forms (F-01/F-02): `-delete` and `-exec <rm family>`. All
- * read-only find usage stays untouched (D3/D4). A confirmed deletion is never
- * dropped as a bare gap (D1): an unprovable predicate keeps the start points as
- * the decision scope (dynamic confirm), an unresolvable start point escalates to
- * an unverified-effect candidate (existing deny semantics), and only the
- * prompted-exec and missing-start forms stay a plain gap. */
+/** `find` 删除形式（F-01/F-02）：`-delete` 与 `-exec <rm family>`。所有只读
+ * 的 find 用法保持不变（D3/D4）。已确认的删除绝不作为裸 gap 丢弃（D1）：
+ * 无法证明的谓词保留起始点作为决策范围（动态确认），无法解析的起始点升级为
+ * unverified-effect 风险候选（沿用既有拒绝语义），只有提示式 exec 与缺失起始点
+ * 的形式保留为普通 gap。 */
 function findCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   const bases = []
   let index = 0
@@ -518,7 +514,7 @@ function findCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
       dynamicBase = true
       index += 1
       continue
-    } // a dynamic start point
+    } // 一个动态起始点
     if (cur.startsWith('-') || cur === '!') break
     bases.push(cur)
     index += 1
@@ -535,15 +531,15 @@ function findCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     const value = rest[i]
     if (typeof value !== 'string') {
       unmodeled = true
-      dynamicBase = true // a dynamic bare word could be another start point
+      dynamicBase = true // 动态裸词可能是另一个起始点
       continue
     }
     if (value === '!' || value === '(' || value === ')') {
-      unmodeled = true // operator grouping cannot be scoped
+      unmodeled = true // 操作符分组无法界定范围
       continue
     }
     if (!value.startsWith('-')) {
-      strayBases.push(value) // an extra start point: it joins the scope, never dropped
+      strayBases.push(value) // 额外的起始点：并入范围，绝不丢弃
       continue
     }
     if (value === '-delete') {
@@ -574,8 +570,7 @@ function findCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
         end = j
         const token = rest[j]
         if (token === ';' || token === '+') break
-        // An escaped `\;` reaches the analyzer as a dynamic word; the `{}` the
-        // syntax requires proves the terminator reading.
+        // 转义的 `\;` 以动态词到达分析器；语法所要求的 `{}` 证明了终止符的读法。
         if (token === null) {
           if (tokens.includes('{}')) break
           unmodeled = true
@@ -603,7 +598,7 @@ function findCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     unmodeled = true
   }
   if (!deleteMode && !execRm) {
-    // No confirmed deletion: coverage gap only (D3), never an operation or candidate.
+    // 无已确认删除：仅覆盖缺口（D3），绝不产生操作或风险候选。
     if (unmodeled || execPrompted) {
       env.gap('command-options', options.origin)
       return
@@ -611,12 +606,12 @@ function findCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     if (execOther) env.gap('unmodeled-command', options.origin)
     return
   }
-  // A confirmed deletion must produce a decision-grade fact (D1), never a bare gap.
+  // 已确认的删除必须产出可用于决策的事实（D1），绝不只是一个裸 gap。
   if (execPrompted) {
     env.gap('command-options', options.origin)
     return
-  } // prompts gate the deletion (F-02)
-  if (execOther) env.gap('unmodeled-command', options.origin) // non-rm exec stays allowed; -delete still applies
+  } // 提示会门控该删除（F-02）
+  if (execOther) env.gap('unmodeled-command', options.origin) // 非 rm 的 exec 保持放行；-delete 仍生效
   if (dynamicBase) {
     env.candidate(
       'unverified-effect',
@@ -627,7 +622,7 @@ function findCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     return
   }
   if (bases.length + strayBases.length === 0) {
-    env.gap('command-options', options.origin) // usage error: find requires start paths
+    env.gap('command-options', options.origin) // 用法错误：find 需要起始路径
     return
   }
   const api = options.context.platform === 'win32' ? path.win32 : path.posix
@@ -636,7 +631,7 @@ function findCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     api.isAbsolute(base) ? base : typeof cwd === 'string' && api.isAbsolute(cwd) ? api.resolve(cwd, base) : null,
   )
   if (starts.some((start) => start === null)) {
-    // The start point cannot be anchored; the literal text stays the scope (F-01b).
+    // 起始点无法锚定；字面量文本保留为范围（F-01b）。
     env.operation(
       'delete',
       { kind: 'unknown', reason: 'find-base-unresolved', knownScope: [...bases, ...strayBases] },
@@ -645,8 +640,8 @@ function findCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     return
   }
   if (unmodeled || (matchPattern !== undefined && typeof matchPattern.value !== 'string')) {
-    // The predicate set is not fully provable, but every match lies inside the
-    // start points: the literal starts stay the decision scope (dynamic confirm).
+    // 谓词集合不能完全证明，但每个匹配都落在起始点内：字面量起始点保留为
+    // 决策范围（动态确认）。
     env.operation(
       'delete',
       { kind: 'unknown', reason: 'find-predicate-unresolved', knownScope: starts },
@@ -721,9 +716,9 @@ const PARALLEL_VALUE_FLAGS = new Set([
 ])
 const STREAM_FED_FAMILY = new Set(['rm', 'rmdir', 'shred', 'unlink', 'mv'])
 
-/** `xargs`/`parallel` with a literal destructive inner argv (F-03, D5): the fed
- * targets are a stream, so the scope is the stream plus the inner argv. A dynamic
- * inner program or a non-destructive inner command stays a gap — never a candidate. */
+/** `xargs`/`parallel` 携带字面量破坏性内层 argv（F-03, D5）：喂入的目标是一条流，
+ * 因此范围为流加内层 argv。动态的内层程序或非破坏性的内层命令保留为 gap——
+ * 绝不成为风险候选。 */
 function streamFedCommand(name: string, args: Argv, options: CommandOptions, env: CommandEnv) {
   const valueFlags = name === 'parallel' ? PARALLEL_VALUE_FLAGS : XARGS_VALUE_FLAGS
   const flags = name === 'parallel' ? null : XARGS_FLAGS
@@ -750,7 +745,7 @@ function streamFedCommand(name: string, args: Argv, options: CommandOptions, env
       i += 1
       continue
     }
-    i += 1 // an unknown flag would be rejected at run time; it cannot hide the inner command
+    i += 1 // 未知标志会在运行时被拒绝；它无法隐藏内层命令
   }
   const program = args[i]
   const innerFlags = []
@@ -764,10 +759,10 @@ function streamFedCommand(name: string, args: Argv, options: CommandOptions, env
     innerFlags.push(value)
   }
   if (unmodeled || program === null) {
-    env.gap('unmodeled-command', options.origin) // dynamic inner argv (D5): gap, never a candidate
+    env.gap('unmodeled-command', options.origin) // 动态内层 argv（D5）：gap，绝不是风险候选
     return
   }
-  if (typeof program !== 'string' || program.startsWith('-')) return // bare `xargs` runs echo
+  if (typeof program !== 'string' || program.startsWith('-')) return // 裸 `xargs` 执行 echo
   const destructive = STREAM_FED_FAMILY.has(program) || (program === 'git' && innerFlags[0] === 'rm')
   if (!destructive) {
     env.gap('unmodeled-command', options.origin)
@@ -780,8 +775,8 @@ function streamFedCommand(name: string, args: Argv, options: CommandOptions, env
   )
 }
 
-/** `shred` (F-04, lead ruling 2026-11-18): shredding always tiers as a deletion,
- * with or without `-u`; `--help`/`--version` are lookups with no effect. */
+/** `shred`（F-04，lead 裁决 2026-11-18）：粉碎总是按删除定级，
+ * 无论是否带 `-u`；`--help`/`--version` 是无副作用的查询。 */
 function shredCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   const operands = []
   let unmodeled = false
@@ -913,8 +908,8 @@ const RSYNC_DELETE_FLAGS = new Set([
   '--delete-missing-args',
 ])
 
-// DSR-031 第二轮 A: `host:path` / `user@host:path` / `[ipv6]:path` is a remote
-// target; a Windows drive path (`C:\...`, `C:/...`) stays local.
+// DSR-031 第二轮 A：`host:path` / `user@host:path` / `[ipv6]:path` 是远程
+// 目标；Windows 盘符路径（`C:\...`、`C:/...`）保持为本地。
 function rsyncRemoteTarget(value: unknown) {
   if (typeof value !== 'string') return false
   if (/^[A-Za-z]:[\\/]/u.test(value)) return false
@@ -928,11 +923,10 @@ function rsyncRemoteTarget(value: unknown) {
   return !host.includes('/') && !host.includes('\\')
 }
 
-/** `rsync --delete*` models the destination tree (F-05); forms without a delete
- * flag keep the existing coverage-gap allowance, and `-n`/`--dry-run` is a proven preview.
- * An unresolvable destination (variable, expansion, substitution) is the incident
- * shape (2026-11-14): the deletion is confirmed on the command shape instead of
- * being dropped — never resolved to a literal path the source text disagrees with. */
+/** `rsync --delete*` 对目标树建模（F-05）；不带删除标志的形式保留既有的
+ * 覆盖缺口放行，`-n`/`--dry-run` 是已证明的预览。无法解析的目标（变量、展开、
+ * 替换）是事故发生形态（2026-11-14）：删除按命令形状确认，而不是被丢弃——
+ * 绝不解析为源文本并不认同的字面量路径。 */
 function rsyncCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   let deleteMode = false
   let preview = false
@@ -999,9 +993,8 @@ function rsyncCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     env.gap('command-options', options.origin)
     return
   }
-  // Upload direction: a remote destination means the literal local sources are
-  // read (DSR-031 決定 6 / 第二轮 A). Independent of --delete, so the read fact
-  // can coexist with the deletion branch below; that branch is unchanged.
+  // 上传方向：远程目标意味着读取字面量本地源（DSR-031 決定 6 / 第二轮 A）。
+  // 与 --delete 相互独立，因此该读取事实可与下方的删除分支共存；该分支不变。
   if (positionals.length >= 2) {
     const target = positionals[positionals.length - 1]
     if (typeof target.value === 'string' && rsyncRemoteTarget(target.value)) {
@@ -1020,13 +1013,11 @@ function rsyncCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     env.gap('command-options', options.origin)
     return
   }
-  // The delete scope is the LAST positional (the destination copy); dynamic
-  // sources do not affect it.
+  // 删除范围是最后一个位置参数（目标副本）；动态源不影响它。
   const destination = positionals[positionals.length - 1]
   const sources = positionals.slice(0, -1)
-  // DSR-031 第二轮 F / D2: a remote destination (`host:path`) is not a host path.
-  // The deletion is still proven on the command shape, but the target stays
-  // unknown with a non-empty known scope instead of a fabricated local subtree.
+  // DSR-031 第二轮 F / D2：远程目标（`host:path`）不是主机路径。删除仍按命令
+  // 形状证明，但目标保持 unknown 并带非空已知范围，而不是臆造本地子树。
   if (typeof destination.value === 'string' && rsyncRemoteTarget(destination.value)) {
     const sourceText = sources.some((source) => source.value === null)
       ? '(unresolved source)'
@@ -1120,9 +1111,8 @@ const WRAPPER_SPECS: Record<string, WrapperSpec> = {
 }
 const TRANSPARENT_WRAPPERS = new Set(Object.keys(WRAPPER_SPECS))
 
-/** Index of the inner program token of a transparent wrapper (F-06, D5), or -1
- * when the wrapper is not executable as written (its gap was emitted), or -2
- * for a pure lookup form (`command -v x`). */
+/** 透明包装器的内层程序 token 索引（F-06, D5），或 -1（包装器按字面不可执行，
+ * 已发出其 gap），或 -2（纯查询形式，如 `command -v x`）。 */
 function wrapperUnwrap(name: string, args: Argv, options: CommandOptions, env: CommandEnv) {
   const spec = WRAPPER_SPECS[name]
   if (spec.transparentAll) return args.length > 0 ? 0 : -1
@@ -1172,12 +1162,10 @@ function wrapperUnwrap(name: string, args: Argv, options: CommandOptions, env: C
 
 const CMD_SWITCH = /^[-/](?:c|k|d|a|u|q|v|x|t|e|r|s)(?::\S*)?$/iu
 
-/** Extract the payload words of a `cmd /c <text>` / `cmd /k <text>` invocation, or
- * null when the switches cannot be proven (an unknown switch, a non-literal token,
- * or no payload). `cmd /k <text>` runs the same body and stays interactive
- * afterwards, so it takes the same control-flow analysis; a bare `cmd /k` has no
- * payload and stays a gap. Shared by the local `cmd` entry and the `ssh host cmd
- * /c …` channel. */
+/** 提取 `cmd /c <text>` / `cmd /k <text>` 调用的载荷词，或在开关无法证明
+ * 时返回 null（未知开关、非字面量 token 或无载荷）。`cmd /k <text>` 运行相同的
+ * 正文并在之后保持交互，因此走相同的控制流分析；裸 `cmd /k` 无载荷，保持为 gap。
+ * 由本地 `cmd` 入口与 `ssh host cmd /c …` 通道共享。 */
 function cmdPayload(args: Argv) {
   let index = 0
   while (index < args.length) {
@@ -1192,33 +1180,30 @@ function cmdPayload(args: Argv) {
   return payload
 }
 
-// cmd.exe control-flow markers and the deletion family (DSR-032 决定 8). The
-// lexer proves neither `for`/`if` bodies nor `%VAR%`/`!VAR!` expansion or caret
-// escapes, so a text that mixes control flow WITH a deletion in COMMAND POSITION is
-// confirmed on the range instead of being silently allowed. The deletion family is
-// never matched anywhere in the text: a segment led by `echo`/`rem` carries data,
-// and a word that is not a command is not a deletion.
+// cmd.exe 控制流标记与删除族（DSR-032 决定 8）。词法器既不证明 `for`/`if` 正文，
+// 也不证明 `%VAR%`/`!VAR!` 展开或脱字符转义，因此把控制流与位于命令位置的删除
+// 混在一起的文本按范围确认，而不是静默放行。删除族绝不在文本任意位置匹配：
+// 由 `echo`/`rem` 引导的片段携带数据，不是命令的词也不是删除。
 const CMD_CONTROL_FLOW = /\b(?:for|if|start|call)\b|%[A-Za-z_][A-Za-z0-9_]*%|![A-Za-z_][A-Za-z0-9_]*!|\^|[()]/iu
 const CMD_DELETE_FAMILY = new Set(['del', 'erase', 'rd', 'rmdir', 'move'])
-/** Segment leaders whose remaining words are data, never commands. */
+/** 片段引导词：其后的词是数据，绝非命令。 */
 const CMD_DATA_LEADERS = new Set(['echo', 'rem'])
-/** cmd keywords that hand the command position to the words after them. */
+/** 把命令位置交给其后词的 cmd 关键字。 */
 const CMD_COMMAND_INTRODUCERS = new Set(['do', 'else'])
 const CMD_DELETE_ANYWHERE = /(?:^|[^a-z0-9_])(?:del|erase|rd|rmdir|move)(?:[^a-z0-9_]|$)/iu
 const CMD_CONTROL_FLOW_SCOPE_LIMIT = 200
 
-/** One segment's leading word, normalized: a leading `@` echo-suppression prefix
- * and an attached switch run (`del/q`) are both part of the same command word. */
+/** 单个片段的引导词，已规范化：开头的 `@` 回显抑制前缀与紧贴的开关串
+ * （`del/q`）都属于同一个命令词。 */
 function cmdWord(raw: string) {
   const stripped = raw.replace(/^@+/u, '').toLowerCase()
   const slash = stripped.indexOf('/')
   return slash > 0 ? stripped.slice(0, slash) : stripped
 }
 
-/** Split cmd.exe text into command segments: an unquoted `&`, `|` or line break
- * starts a new command; a `^`-escaped character is data, and so is anything inside
- * double quotes. Parentheses do not split a segment (an `echo` group is data right
- * up to its closing parenthesis), but they do open a command position below. */
+/** 把 cmd.exe 文本切分为命令片段：未加引号的 `&`、`|` 或换行开启一条新命令；
+ * 以 `^` 转义的字符是数据，双引号内的任何内容也是数据。括号不切分片段
+ * （`echo` 分组直到其右括号都是数据），但它们在下方会开启一个命令位置。 */
 function cmdSegments(text: string) {
   const segments = []
   let current = ''
@@ -1226,7 +1211,7 @@ function cmdSegments(text: string) {
   for (let index = 0; index < text.length; index++) {
     const ch = text[index]
     if (ch === '^') {
-      index += 1 // the escaped character is a literal, never a separator
+      index += 1 // 被转义的字符是字面量，绝不是分隔符
       current += ' '
       continue
     }
@@ -1246,7 +1231,7 @@ function cmdSegments(text: string) {
   return segments
 }
 
-/** Read one quote-aware word at or after `index`: `{ word, next }`, or null. */
+/** 在 `index` 处或之后读取一个区分引号的词：`{ word, next }`，或 null。 */
 function cmdWordAt(segment: string, index: number) {
   let at = index
   while (at < segment.length && /\s/u.test(segment[at])) at += 1
@@ -1267,9 +1252,9 @@ function cmdWordAt(segment: string, index: number) {
   return { word, next: at }
 }
 
-/** Index just past an `if` condition — `if [/i] [not] exist|defined|errorlevel|
- * cmdextversion <value>` or `if [/i] [not] <a>==<b>` — or -1 when the condition
- * shape is not provable. The word after it is a command position. */
+/** 紧接一个 `if` 条件之后的索引——`if [/i] [not] exist|defined|errorlevel|
+ * cmdextversion <value>` 或 `if [/i] [not] <a>==<b>`——或在条件形状无法证明时
+ * 返回 -1。其后的词是一个命令位置。 */
 function cmdAfterIfCondition(segment: string, index: number) {
   let token = cmdWordAt(segment, index)
   if (token === null) return -1
@@ -1292,8 +1277,8 @@ function cmdAfterIfCondition(segment: string, index: number) {
   return -1
 }
 
-/** Index just past the `do` that opens a `for` body, or -1 when the body boundary
- * is not provable. The for header cannot itself contain an unquoted `do` word. */
+/** 紧接开启 `for` 正文的 `do` 之后的索引，或在正文边界无法证明时返回 -1。
+ * for 头部自身不能包含未加引号的 `do` 词。 */
 function cmdAfterForHeader(segment: string, index: number) {
   let at = index
   for (;;) {
@@ -1304,7 +1289,7 @@ function cmdAfterForHeader(segment: string, index: number) {
   }
 }
 
-/** Index of the next unquoted `)` at or after `index`, or -1. */
+/** 在 `index` 处或之后的下一个未加引号 `)` 的索引，或 -1。 */
 function cmdGroupEnd(segment: string, index: number) {
   let quoted = false
   for (let at = index; at < segment.length; at++) {
@@ -1318,9 +1303,8 @@ function cmdGroupEnd(segment: string, index: number) {
   return -1
 }
 
-/** True when this segment runs the deletion family as a command. Words inside an
- * `echo`/`rem` argument list are data; after the group's closing `)` the next word
- * is a command position again. */
+/** 当该片段把删除族作为命令运行时为真。`echo`/`rem` 参数表内的词是数据；
+ * 分组右括号 `)` 之后的下一个词又成为命令位置。 */
 function cmdSegmentDeletesAtCommandPosition(segment: string) {
   let at = 0
   for (;;) {
@@ -1330,14 +1314,14 @@ function cmdSegmentDeletesAtCommandPosition(segment: string) {
     const word = cmdWord(token.word)
     if (CMD_DATA_LEADERS.has(word)) {
       const end = cmdGroupEnd(segment, token.next)
-      if (end < 0) return false // the rest of this segment is echo/rem data
+      if (end < 0) return false // 该片段的剩余部分是 echo/rem 数据
       at = end + 1
       continue
     }
     if (word === 'if') {
       const next = cmdAfterIfCondition(segment, token.next)
-      // An unprovable condition keeps the segment's deletion word under unproven
-      // control flow (the pre-refinement behavior, scoped to this segment).
+      // 无法证明的条件使该片段的删除词处于未证明的控制流之下
+      //（细化前的行为，作用于本片段）。
       if (next < 0) return CMD_DELETE_ANYWHERE.test(segment)
       at = next
       continue
@@ -1349,7 +1333,7 @@ function cmdSegmentDeletesAtCommandPosition(segment: string) {
       continue
     }
     if (word === 'start' || word === 'call') {
-      // `start [/switches] ["title"] <program>`, `call <label|program>`.
+      // `start [/switches] ["title"] <program>`、`call <label|program>`。
       at = token.next
       for (;;) {
         const operand = cmdWordAt(segment, at)
@@ -1371,7 +1355,7 @@ function cmdSegmentDeletesAtCommandPosition(segment: string) {
   }
 }
 
-/** True when the cmd text mixes control flow with a deletion in command position. */
+/** 当 cmd 文本把控制流与位于命令位置的删除混在一起时为真。 */
 function cmdControlFlowDeletes(text: string) {
   for (const segment of cmdSegments(text)) {
     if (cmdSegmentDeletesAtCommandPosition(segment)) return true
@@ -1379,10 +1363,9 @@ function cmdControlFlowDeletes(text: string) {
   return false
 }
 
-/** Emit the range-confirmed delete fact for cmd text that mixes control flow with
- * a deletion in command position. Returns true when the fact was emitted; the
- * caller keeps its own fallback for every other text. `options` carries the
- * execution context so the ssh channel's payload stays in its own domain (D2). */
+/** 为把控制流与位于命令位置的删除混在一起的 cmd 文本发出按范围确认的删除事实。
+ * 已发出事实时返回 true；其他任何文本由调用方保留其自身的兜底。`options` 携带
+ * 执行上下文，使 ssh 通道的载荷留在其自己的域内（D2）。 */
 function emitCmdControlFlowDelete(text: string, options: CommandOptions, env: CommandEnv) {
   if (!(CMD_CONTROL_FLOW.test(text) && cmdControlFlowDeletes(text))) return false
   env.operation(
@@ -1397,9 +1380,9 @@ function emitCmdControlFlowDelete(text: string, options: CommandOptions, env: Co
   return true
 }
 
-/** `cmd /c <text>` / `cmd /k <text>` (F-09..F-11 entry from the shell layer): the
- * payload is joined back into one cmd command line and routed through the bounded
- * cmd lexer. `/c` and `/k` run the same body; `/k` only keeps the prompt open. */
+/** `cmd /c <text>` / `cmd /k <text>`（来自 shell 层的 F-09..F-11 入口）：载荷被
+ * 重新拼接为一条 cmd 命令行并送经受限 cmd 词法器。`/c` 与 `/k` 运行相同正文；
+ * `/k` 只是让提示符保持打开。 */
 function cmdCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   const payload = cmdPayload(args)
   if (payload === null) {
@@ -1407,8 +1390,8 @@ function cmdCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     return
   }
   const text = payload.join(' ')
-  // DSR-032 决定 8: control flow plus a deletion family cannot be shadowed by the
-  // lexer's `cmd-inline` gap. The literal (bounded) text is the known scope.
+  // DSR-032 决定 8：控制流加删除族不能被词法器的 `cmd-inline` 缺口遮蔽。
+  // 字面量（有界）文本是已知范围。
   if (emitCmdControlFlowDelete(text, options, env)) return
   resolveCmdText(
     text,
@@ -1417,8 +1400,8 @@ function cmdCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   )
 }
 
-/** cmd.exe builtin deletion family (F-09/F-10): `rmdir`/`rd` and `del`/`erase`
- * with `/`-switch semantics. Unknown switches stay a gap (D3). */
+/** cmd.exe 内置删除族（F-09/F-10）：`rmdir`/`rd` 与 `del`/`erase`，采用
+ * `/` 开关语义。未知开关保持为 gap（D3）。 */
 function cmdInline(name: string, args: Argv, options: CommandOptions, env: CommandEnv) {
   const delFamily = name === 'del' || name === 'erase'
   const paths = []
@@ -1478,41 +1461,36 @@ function cmdInline(name: string, args: Argv, options: CommandOptions, env: Comma
   )
 }
 
-// --- heredoc-fed stdin scripts -------------------------------------------------
+// --- 由 heredoc 喂入的 stdin 脚本 ----------------------------------------------
 
-/** POSIX shell interpreters whose stdin script a heredoc can feed. The body is
- * analyzed under the closest supported grammar: bash keeps its dialect, the
- * others the POSIX dialect (an unsupported construct stays a parse gap, never
- * a guess). */
+/** heredoc 可向其 stdin 喂入脚本的 POSIX shell 解释器。正文按最接近的受支持
+ * 文法分析：bash 保留其方言，其余按 POSIX 方言（不受支持的构造保留为解析 gap，
+ * 绝不臆测）。 */
 const HEREDOC_SHELL_RECEIVERS = new Set(['bash', 'sh', 'dash', 'zsh', 'ksh'])
 
-/** True when the receiver argv leaves the interpreter reading its script from
- * stdin: no `-c` inline script (possibly clustered) and no script-file
- * operand. Other options stay; a value-taking option followed by its value
- * looks like a file operand here, which conservatively keeps the old
- * coverage-gap behavior for that invocation. */
+/** 当接收方 argv 让解释器从 stdin 读取脚本时为真：没有 `-c` 内联脚本
+ * （可能聚簇）、也没有脚本文件操作数。其他选项保留；一个取值选项及其值
+ * 在这里看起来像文件操作数，从而保守地为该调用保留旧的覆盖缺口行为。 */
 function readsStdinScript(args: Argv) {
   for (let i = 0; i < args.length; i++) {
     const value = args[i]
     if (value === null || typeof value !== 'string') return false
     if (value === '--') return i === args.length - 1
     if (value.startsWith('-') && value !== '-') {
-      if (/^-[a-z]*c/iu.test(value)) return false // inline script mode: the heredoc stays data
+      if (/^-[a-z]*c/iu.test(value)) return false // 内联脚本模式：heredoc 保持为数据
       continue
     }
-    return false // a bare word would be the script file
+    return false // 裸词会是脚本文件
   }
   return true
 }
 
-/** A heredoc attached to a POSIX shell interpreter with no inline script and no
- * file argument IS the script that interpreter reads from stdin, quoted
- * delimiter or not (the delimiter only changes variable evaluation, not that
- * the text executes). The raw body is analyzed as a same-domain child unit.
- * Receiver option semantics stay on the invocation: `-s` is the explicit
- * stdin-script mode the body now proves, login/interactive flags still load
- * startup code, anything else stays an unmodeled option (gap, no candidate).
- * Returns true when the heredoc body was consumed. */
+/** 附加到 POSIX shell 解释器、且无内联脚本也无文件参数的 heredoc 就是该解释器
+ * 从 stdin 读取的脚本，无论定界符是否加引号（定界符只改变变量求值，不改变文本
+ * 被执行这一事实）。原始正文作为同域子单元分析。接收方选项语义仍留在调用上：
+ * `-s` 是正文现在所证明的显式 stdin 脚本模式，登录/交互标志仍加载启动代码，
+ * 其他任何内容保留为未建模选项（gap，无风险候选）。
+ * 当 heredoc 正文被消费时返回 true。 */
 function emitHeredocShellChild(
   name: string,
   args: Argv,
@@ -1539,12 +1517,10 @@ function emitHeredocShellChild(
   return true
 }
 
-// --- ssh remote payloads -------------------------------------------------------
+// --- ssh 远程载荷 --------------------------------------------------------------
 
-/** OpenSSH flags that take a value. A value letter inside a short cluster
- * cannot be split safely and stays an unmodeled option (gap). The boolean set
- * only changes local behavior; `-t`/`-T` affect only the TTY and never
- * introduce a remote command. */
+/** 取值的 OpenSSH 标志。短聚簇内的取值字母无法安全拆分，保留为未建模选项
+ * （gap）。布尔集合只改变本地行为；`-t`/`-T` 只影响 TTY，绝不引入远程命令。 */
 const SSH_VALUE_FLAGS = new Set([
   '-b',
   '-c',
@@ -1594,31 +1570,27 @@ const SSH_BOOLEAN_FLAGS = new Set([
 ])
 const SSH_VALUE_LETTERS = new Set([...'bDEeFIiJLlmOopQRSwWc'])
 
-/** Remote receivers whose payload is another interpreter dialect (DSR-031 决定 2).
- * Both spellings are literal receiver identities on the remote side, never an
- * inference from the local platform. */
+/** 其载荷是另一种解释器方言的远程接收方（DSR-031 决定 2）。两种拼写都是
+ * 远程侧的接收方字面身份，绝不从本地平台推断。 */
 const SSH_POWERSHELL_RECEIVERS = new Set(['powershell', 'pwsh', 'powershell.exe', 'pwsh.exe'])
 const SSH_CMD_RECEIVERS = new Set(['cmd', 'cmd.exe'])
 
-/** DSR-032 决定 4 (revised): reverse forwarding (`-R`) and SOCKS (`-D`) are
- * unverified-effect candidates with the option text as scope. `-L` (local
- * forwarding) is not one of them and stays a coverage gap. `-J`/`-o ProxyJump=…`
- * is ordinary jump-host administration (neither reference project blocks it), so
- * it produces no candidate either. `-o ProxyCommand=<value>` is NOT confirmed as a
- * tunnel: its value is a LOCAL command line, analyzed here as POSIX text in this
- * unit's context, so only what that command itself proves is reported —
- * `ProxyCommand="nc %h %p"` proves nothing (放行), `ProxyCommand='bash -c "rm -rf
- * /x"'` is the deletion it literally is. The tunnel fact stays independent of the
- * remote command analysis, so both can coexist. */
+/** DSR-032 决定 4（修订）：反向转发（`-R`）与 SOCKS（`-D`）是
+ * unverified-effect 风险候选，以选项文本为范围。`-L`（本地转发）不在此列，
+ * 保持为覆盖缺口。`-J`/`-o ProxyJump=…` 是普通的跳板机管理（两个参考项目都不拦截），
+ * 因此也不产生风险候选。`-o ProxyCommand=<value>` 不被确认为隧道：其值是本地命令行，
+ * 在这里以该单元上下文的 POSIX 文本分析，因此只上报该命令自身能证明的内容——
+ * `ProxyCommand="nc %h %p"` 什么都证明不了（放行），`ProxyCommand='bash -c "rm -rf
+ * /x"'` 就是它字面上的删除。隧道事实与远程命令分析相互独立，因此两者可以共存。 */
 function emitSshTunnel(flag: string, value: string | null, options: CommandOptions, env: CommandEnv) {
   if (typeof value !== 'string') return
   if (flag === '-o') {
     const proxy = /^\s*proxy(command|jump)\s*=\s*(.*)$/iu.exec(value)
     if (proxy === null) return
-    if (proxy[1].toLowerCase() === 'jump') return // a jump host leaves no local effect
+    if (proxy[1].toLowerCase() === 'jump') return // 跳板机不留下本地影响
     if (proxy[2] === '') return
-    // `%h`/`%p` stay literal words: the net-tool analysis treats them as operands,
-    // so a plain connection proxy command produces no fact.
+    // `%h`/`%p` 保持为字面量词：网络工具分析把它们当作操作数，
+    // 因此普通的连接代理命令不产生事实。
     env.child({
       source: { kind: 'inline', text: proxy[2] },
       language: 'posix',
@@ -1637,12 +1609,10 @@ function emitSshTunnel(flag: string, value: string | null, options: CommandOptio
   )
 }
 
-/** `ssh [options] <host> [command…]`: everything after the destination is one
- * POSIX shell command line executed in the `ssh` domain; a heredoc fed to a
- * POSIX shell receiver is that shell's stdin script, and a heredoc fed to a bare
- * `ssh host` is that remote shell's stdin script. A PowerShell/cmd receiver is
- * analyzed as its own dialect. A host without a command and every unmodeled
- * option stay coverage gaps (放行). */
+/** `ssh [options] <host> [command…]`：目标之后的一切都是在 `ssh` 域中执行的
+ * 一条 POSIX shell 命令行；喂给 POSIX shell 接收方的 heredoc 是该 shell 的 stdin
+ * 脚本，喂给裸 `ssh host` 的 heredoc 是该远程 shell 的 stdin 脚本。PowerShell/cmd
+ * 接收方按其自身方言分析。无命令的主机以及每个未建模选项都保持为覆盖缺口（放行）。 */
 function sshCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   let index = 0
   while (index < args.length) {
@@ -1668,7 +1638,7 @@ function sshCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
       if (value.length > 2 && /^-[a-z]+$/iu.test(value)) {
         const letters = [...value.slice(1)]
         if (letters.some((letter) => SSH_VALUE_LETTERS.has(letter))) {
-          env.gap('unmodeled-command', options.origin) // a value letter in a cluster cannot be split safely
+          env.gap('unmodeled-command', options.origin) // 聚簇中的取值字母无法安全拆分
           return
         }
         if (letters.every((letter) => SSH_BOOLEAN_FLAGS.has(`-${letter}`))) {
@@ -1707,10 +1677,10 @@ function sshCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     emitHeredocShellChild(receiver, rest.slice(1), options, env, { domain: 'ssh', platform: 'linux' })
   )
     return
-  // DSR-031 决定 2: a remote PowerShell receiver analyzes the payload as PowerShell.
-  // The sub-unit carries ONLY the ssh domain: `platform: 'win32'` would make `rm`
-  // take the Windows alias and path semantics on a remote that may run pwsh on Linux,
-  // so a deletion stays `unknown` + knownScope under `data.delete.dynamic`.
+  // DSR-031 决定 2：远程 PowerShell 接收方把载荷按 PowerShell 分析。
+  // 子单元只携带 ssh 域：`platform: 'win32'` 会让 `rm` 在可能于 Linux 上运行 pwsh 的
+  // 远程上采用 Windows 别名与路径语义，因此删除保持为 `unknown` + knownScope，
+  // 落在 `data.delete.dynamic` 下。
   if (SSH_POWERSHELL_RECEIVERS.has(loweredReceiver)) {
     wrapper('powershell', rest.slice(1), { ...options, context: { domain: 'ssh' } }, env)
     return
@@ -1722,8 +1692,8 @@ function sshCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
       return
     }
     const text = payload.join(' ')
-    // DSR-032 决定 8 applies to the ssh cmd channel too; the fact keeps the ssh
-    // domain so it never enters the host inventory.
+    // DSR-032 决定 8 也适用于 ssh cmd 通道；该事实保留 ssh 域，
+    // 因此它绝不进入主机盘存。
     if (emitCmdControlFlowDelete(text, { ...options, context: { domain: 'ssh' } }, env)) return
     env.child({
       source: { kind: 'inline', text },
@@ -1734,9 +1704,9 @@ function sshCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     })
     return
   }
-  // DSR-031 决定 1: `ssh host <<EOF` — a bare destination plus a heredoc is that
-  // remote shell's stdin script (no remote command is given, so posix is the
-  // receiver language). Without either, the host stays a coverage gap (放行).
+  // DSR-031 决定 1：`ssh host <<EOF`——裸目标加一个 heredoc 就是该远程 shell 的
+  // stdin 脚本（未给出远程命令，因此接收语言为 posix）。两者都没有时，
+  // 主机保持为覆盖缺口（放行）。
   if (rest.length === 0 && emitHeredocShellChild('posix', [], options, env, { domain: 'ssh', platform: 'linux' }))
     return
   if (rest.length === 0) {
@@ -1749,8 +1719,8 @@ function sshCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     return
   }
   if (literals.length < rest.length) env.gap('unmodeled-command', options.origin)
-  // The joined text is the literal remainder of the remote argv; local shell
-  // operators cannot appear between the arguments (they never reach ssh).
+  // 拼接后的文本是远程 argv 的字面量剩余部分；本地 shell 操作符不可能出现在
+  // 参数之间（它们根本到不了 ssh）。
   env.child({
     source: { kind: 'inline', text: literals.join(' ') },
     language: 'posix',
@@ -1760,18 +1730,18 @@ function sshCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   })
 }
 
-// --- transfer / listener tools: nc, ncat, socat, telnet (DSR-032 决定 3) ---------
+// --- 传输/监听工具：nc、ncat、socat、telnet（DSR-032 决定 3） --------------------
 
-// nc/ncat short options that take a value: `-e`/`-c` are the execution channel,
-// the rest only shift the operand positions and never prove an action themselves.
+// 取值的 nc/ncat 短选项：`-e`/`-c` 是执行通道，其余只移动操作数位置，
+// 自身绝不证明某个动作。
 const NET_VALUE_LETTERS = new Set([...'ecwpsioxqTImMXW'])
 const NET_BOOL_LETTERS = new Set([...'lkuvzdrnN'])
-// The long spellings of the execution channel (`nc --exec`, `ncat --sh-exec`,
-// `ncat --lua-exec`), attached or separate.
+// 执行通道的长写法（`nc --exec`、`ncat --sh-exec`、`ncat --lua-exec`），
+// 紧贴或分离。
 const NET_EXEC_LONGS = new Set(['--exec', '--sh-exec', '--lua-exec'])
 
-/** Local path of a socat `FILE:`/`OPEN:`/`CREATE:` address (before its `,opt,…`
- * suffix), or null when the address is not one of those kinds. */
+/** socat `FILE:`/`OPEN:`/`CREATE:` 地址的本地路径（在其 `,opt,…` 后缀之前），
+ * 或当地址不属于这些种类时返回 null。 */
 function socatAddressPath(address: string) {
   const colon = address.indexOf(':')
   if (colon <= 0) return null
@@ -1783,26 +1753,25 @@ function socatAddressPath(address: string) {
   return value === '' ? null : value
 }
 
-/** The network-class socat address kinds: `TCP:`/`UDP:`/`OPENSSL:`/`SOCKS:`/
- * `PROXY:`/`HTTP:` and their `4`/`6` and `-LISTEN`/`-CONNECT`/… spellings. A socat
- * call without one of these connects two local endpoints and moves no data off the
- * host (DCG's `socat-relay` and its `socat STDIO UNIX-CONNECT:…` allowance agree). */
+/** 网络类 socat 地址种类：`TCP:`/`UDP:`/`OPENSSL:`/`SOCKS:`/
+ * `PROXY:`/`HTTP:` 及其 `4`/`6` 与 `-LISTEN`/`-CONNECT`/… 写法。没有这些的 socat
+ * 调用连接两个本地端点，不把数据移出主机（DCG 的 `socat-relay` 与其
+ * `socat STDIO UNIX-CONNECT:…` 放行一致）。 */
 const SOCAT_NETWORK_ADDRESS =
   /^(?:openssl|socks4a?|socks5h?|socks|tcp|udp|proxy|http|https|sctp)(?:4|6)?(?:-[a-z]+)?(?:4|6)?:/iu
 
-/** True when at least one socat address names a network endpoint. */
+/** 当至少一个 socat 地址命名网络端点时为真。 */
 function socatNetworkAddress(address: unknown) {
   return typeof address === 'string' && SOCAT_NETWORK_ADDRESS.test(address)
 }
 
-/** `nc`/`ncat`/`netcat`/`nc.traditional`/`socat`: the execution channel
- * (`-e`/`-c`/`--exec`/`--sh-exec`/`--lua-exec`, socat `EXEC:`/`SYSTEM:` address) is
- * a dynamic-execution candidate; a socat local file address is a read/write fact. A
- * plain listener/connection (`nc -l 8080`, `nc host port`, `telnet host`,
- * `socat -h`) produces no fact and stays a coverage gap (放行). A socat call with no
- * network address (`socat EXEC:cat UNIX-CONNECT:/tmp/x`, `socat STDIO
- * UNIX-CONNECT:…`) is local-only: it produces no EXEC candidate and no file fact.
- * Redirects on stdin are already covered by the shell layer's redirect facts. */
+/** `nc`/`ncat`/`netcat`/`nc.traditional`/`socat`：执行通道
+ *（`-e`/`-c`/`--exec`/`--sh-exec`/`--lua-exec`、socat `EXEC:`/`SYSTEM:` 地址）是
+ * dynamic-execution 风险候选；socat 本地文件地址是读/写事实。普通监听/连接
+ *（`nc -l 8080`、`nc host port`、`telnet host`、`socat -h`）不产生事实，保持为
+ * 覆盖缺口（放行）。没有网络地址的 socat 调用（`socat EXEC:cat UNIX-CONNECT:/tmp/x`、
+ * `socat STDIO UNIX-CONNECT:…`）仅限本地：不产生 EXEC 风险候选，也不产生文件事实。
+ * stdin 上的重定向已由 shell 层的重定向事实覆盖。 */
 function netToolCommand(name: string, args: Argv, options: CommandOptions, env: CommandEnv) {
   if (name === 'telnet') {
     env.gap('unmodeled-command', options.origin)
@@ -1829,7 +1798,7 @@ function netToolCommand(name: string, args: Argv, options: CommandOptions, env: 
     if (value === '-') {
       addresses.push({ value, index: i })
       continue
-    } // STDIO address / operand
+    } // STDIO 地址 / 操作数
     if (value.startsWith('--')) {
       const eq = value.indexOf('=')
       const lower = (eq < 0 ? value : value.slice(0, eq)).toLowerCase()
@@ -1837,8 +1806,8 @@ function netToolCommand(name: string, args: Argv, options: CommandOptions, env: 
         env.gap('unmodeled-command', options.origin)
         return
       }
-      // `--exec`, `--sh-exec` and `--lua-exec` all hand the socket to a local
-      // program (Gnu netcat / Nmap ncat spellings), attached or separate.
+      // `--exec`、`--sh-exec` 与 `--lua-exec` 都把套接字交给本地程序
+      //（Gnu netcat / Nmap ncat 写法），紧贴或分离。
       if (!socat && NET_EXEC_LONGS.has(lower)) {
         const program = eq < 0 ? args[i + 1] : value.slice(eq + 1)
         if (eq < 0) i += 1
@@ -1846,7 +1815,7 @@ function netToolCommand(name: string, args: Argv, options: CommandOptions, env: 
         else unmodeled = true
         continue
       }
-      continue // other long switches; socat long options are not needed for the scope
+      continue // 其他长开关；本范围不需要 socat 长选项
     }
     if (value.startsWith('-') && value.length > 1) {
       let advance = 1
@@ -1858,7 +1827,7 @@ function netToolCommand(name: string, args: Argv, options: CommandOptions, env: 
           if (attached === '') advance = 2
           if (typeof program === 'string') execSeen = { flag: `-${letter}`, program }
           else unmodeled = true
-          break // a value letter ends the cluster
+          break // 取值字母结束聚簇
         }
         if (NET_VALUE_LETTERS.has(letter)) {
           if (value.slice(k + 1) === '') advance = 2
@@ -1872,8 +1841,8 @@ function netToolCommand(name: string, args: Argv, options: CommandOptions, env: 
     addresses.push({ value, index: i })
   }
   if (socat) {
-    // Both ends local: no network peer, so no execution channel and no outbound
-    // file read to report (放行, gap below).
+    // 两端都是本地：没有网络对端，因此没有执行通道，也没有要上报的出站文件读取
+    //（放行，下方为 gap）。
     if (!addresses.some((address) => socatNetworkAddress(address.value))) {
       env.gap(unmodeled ? 'command-options' : 'unmodeled-command', options.origin)
       return
@@ -1910,12 +1879,11 @@ function netToolCommand(name: string, args: Argv, options: CommandOptions, env: 
   env.gap(unmodeled ? 'command-options' : 'unmodeled-command', options.origin)
 }
 
-// --- awk system() payloads ------------------------------------------------------
+// --- awk system() 载荷 ----------------------------------------------------------
 
-/** Extract the literal argument of each `system("…")` call in an awk program.
- * Awk string literals and comments never execute, so they are skipped before
- * matching; only a double-quoted awk string argument is literal. An unterminated
- * string, a non-string argument or a concatenated argument is dynamic. */
+/** 提取 awk 程序中每个 `system("…")` 调用的字面量实参。awk 字符串字面量与注释
+ * 从不执行，因此在匹配前跳过；只有双引号的 awk 字符串实参是字面量。未闭合的
+ * 字符串、非字符串实参或拼接实参都是动态的。 */
 function awkSystemPrograms(program: string) {
   const literal = []
   let dynamic = false
@@ -1974,7 +1942,7 @@ function awkSystemPrograms(program: string) {
         dynamic = true
         i = j
         continue
-      } // concatenation or expression argument
+      } // 拼接或表达式实参
       if (text !== '') literal.push(text)
       i = j + 1
       continue
@@ -1984,10 +1952,9 @@ function awkSystemPrograms(program: string) {
   return { literal, dynamic }
 }
 
-/** `awk '…system("cmd")…'`: the string literal is a shell command line executed
- * through /bin/sh in the same execution domain. A non-literal `system()`
- * argument is the established dynamic-execution candidate. The awk language
- * surface itself stays an unmodeled-command gap (partial coverage). */
+/** `awk '…system("cmd")…'`：该字符串字面量是通过 /bin/sh 在同一执行域中执行的
+ * shell 命令行。非字面量的 `system()` 实参是既定的 dynamic-execution 风险候选。
+ * awk 语言表面本身保持为 unmodeled-command 覆盖缺口（部分覆盖）。 */
 function awkCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   let program
   for (let i = 0; i < args.length; i++) {
@@ -1997,8 +1964,8 @@ function awkCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
       if (/^-[fFvme]$/u.test(value)) {
         i += 1
         continue
-      } // value-taking short options
-      continue // attached or clustered options cannot hide the program word here
+      } // 取值的短选项
+      continue // 紧贴或聚簇的选项在这里无法隐藏程序词
     }
     if (value === '--') {
       program = args[i + 1]
@@ -2023,7 +1990,7 @@ function awkCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   }
 }
 
-// --- tar --remove-files ---------------------------------------------------------
+// --- tar --remove-files（归档后删除源文件） -----------------------------------
 
 const TAR_BOOLEAN_LETTERS = new Set([...'czjJtxvprukaihlmnMSsUVwWyZPGqABOo'])
 const TAR_VALUE_LETTERS = new Set([...'fbCTKXLgF'])
@@ -2048,20 +2015,16 @@ const TAR_BOOLEAN_LONGS = new Set([
   '--no-recursion',
 ])
 
-/** `tar … --remove-files`: archiving deletes the named source members afterwards.
- * Directory members (trailing separator) delete recursively; a member list that
- * cannot be fully interpreted (unknown option, dynamic operand) keeps the
- * visible members as the known scope. `-C/--directory` relocates the member
- * resolution base cumulatively (DSR-031 决定 4): a member is resolved against the
- * directory in force when it appears; an unprovable `-C` value (dynamic or a
- * relative value with no provable cwd) leaves that member's target unknown with
- * a non-empty known scope. Without `--remove-files` the call stays the existing
- * unmodeled-command gap.
+/** `tar … --remove-files`：归档之后删除所命名的源成员。目录成员（带尾部分隔符）
+ * 递归删除；无法完整解释的成员列表（未知选项、动态操作数）把可见成员保留为
+ * 已知范围。`-C/--directory` 累积地重定位成员解析基目录（DSR-031 决定 4）：
+ * 成员按其出现时生效的目录解析；无法证明的 `-C` 值（动态值或无可用 cwd 的相对值）
+ * 使该成员的目标保持 unknown 并带非空已知范围。不带 `--remove-files` 时，
+ * 该调用保持既有的 unmodeled-command 覆盖缺口。
  *
- * DSR-032: `tar --delete -f <archive> <members…>` (GNU tar) deletes entries INSIDE
- * the archive, which is irreversible and names nothing on the filesystem. The
- * archive and the member patterns are the known scope of one confirmed dynamic
- * deletion; a missing archive or member list is a usage error (gap). */
+ * DSR-032：`tar --delete -f <archive> <members…>`（GNU tar）删除归档内部的条目，
+ * 不可逆且在文件系统上不命名任何东西。归档与成员模式是一次已确认动态删除的已知
+ * 范围；缺失归档或成员列表是用法错误（gap）。 */
 function tarCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   const api = options.context?.platform === 'win32' ? path.win32 : path.posix
   let removeFiles = false
@@ -2112,8 +2075,8 @@ function tarCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
       const eq = value.indexOf('=')
       const name = eq < 0 ? value : value.slice(0, eq)
       if (name === '--remove-files') removeFiles = true
-      // GNU tar `--delete`: delete entries from the archive (no source member is
-      // removed from the filesystem, which is why it is its own fact below).
+      // GNU tar `--delete`：从归档中删除条目（不把任何源成员从文件系统移除，
+      // 这正是它在下方成为独立事实的原因）。
       else if (name === '--delete') deleteEntries = true
       else if (name === '--directory') {
         applyDirectory(eq < 0 ? args[i + 1] : value.slice(eq + 1))
@@ -2121,7 +2084,7 @@ function tarCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
       } else if (name === '--file') {
         archiveNamed = true
         archivePath = eq < 0 ? args[i + 1] : value.slice(eq + 1)
-        if (eq < 0) i += 1 // the archive path is the next argument
+        if (eq < 0) i += 1 // 归档路径是下一个参数
       } else if (name === '--files-from' || name === '--exclude-from') {
         filesFrom = name === '--files-from'
         if (eq < 0) i += 1
@@ -2129,7 +2092,7 @@ function tarCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
       i += 1
       continue
     }
-    // GNU old-style: `tar cf out.tgz src/` — a leading all-letters word is a cluster.
+    // GNU 旧式风格：`tar cf out.tgz src/`——开头全字母的词是一个聚簇。
     const isCluster =
       (value.startsWith('-') && value !== '-' && !value.startsWith('--')) || (i === 0 && /^[a-zA-Z]+$/u.test(value))
     if (!isCluster) {
@@ -2148,7 +2111,7 @@ function tarCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
           applyDirectory(args[advance])
           advance += 1
         } else applyDirectory(undefined)
-        break // the cluster ends at its value letter
+        break // 聚簇在其取值字母处结束
       }
       if (letter === 'f') {
         archiveNamed = true
@@ -2157,28 +2120,27 @@ function tarCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
           archivePath = args[advance]
           advance += 1
         } else unmodeled = true
-        break // the cluster ends at its value letter
+        break // 聚簇在其取值字母处结束
       }
       if (letter === 'T') {
         filesFrom = true
         if (letters.slice(k + 1) === '' && advance < args.length && typeof args[advance] === 'string') advance += 1
         else if (letters.slice(k + 1) === '') unmodeled = true
-        break // the cluster ends at its value letter
+        break // 聚簇在其取值字母处结束
       }
       if (TAR_VALUE_LETTERS.has(letter)) {
         if (letters.slice(k + 1) === '') {
           if (advance < args.length && typeof args[advance] === 'string') advance += 1
           else unmodeled = true
         }
-        break // the cluster ends at its value letter
+        break // 聚簇在其取值字母处结束
       }
       if (!TAR_BOOLEAN_LETTERS.has(letter)) unmodeled = true
     }
     i = advance
   }
-  // DSR-032: `tar --delete -f <archive> <members…>` removes archive entries. The
-  // archive name and the member patterns are the known scope; without a literal
-  // archive (the `-f/--file` value) or without members it is a usage error (gap).
+  // DSR-032：`tar --delete -f <archive> <members…>` 移除归档条目。归档名与成员模式
+  // 是已知范围；没有字面量归档（`-f/--file` 的值）或没有成员都是用法错误（gap）。
   if (deleteEntries) {
     if (typeof archivePath !== 'string' || archivePath === '' || positionals.length === 0) {
       env.gap('command-options', options.origin)
@@ -2203,8 +2165,8 @@ function tarCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     return
   }
   const sources = archiveNamed ? positionals : positionals.slice(1)
-  // The member list itself comes from a file (-T/--files-from): the visible
-  // operands cannot stand in for it (find's dynamic-base tier).
+  // 成员列表本身来自文件（-T/--files-from）：可见操作数不能代之
+  //（find 的动态基目录层级）。
   if (filesFrom) {
     env.gap('command-options', options.origin)
     env.candidate(
@@ -2218,8 +2180,8 @@ function tarCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   if (unmodeled || sources.length === 0) {
     env.gap('command-options', options.origin)
     if (sources.length === 0) return
-    // The deletion is proven on the command shape; the visible members stay the
-    // known scope (same treatment as an unprovable find predicate).
+    // 删除按命令形状证明；可见成员保留为已知范围
+    //（与无法证明的 find 谓词处理相同）。
     env.operation(
       'delete',
       {
@@ -2237,11 +2199,9 @@ function tarCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   for (const source of sources) {
     const dirLike = typeof source.value === 'string' && /[\\/]$/u.test(source.value)
     const glob = typeof source.value === 'string' && /[*?[]/u.test(source.value)
-    // GNU tar removes an archived directory recursively even without a trailing
-    // separator (`--no-recursion` aside), so every member fact is recursive. A
-    // trailing separator keeps the precise subtree shape; an ambiguous member
-    // stays exact and the evidence layer splits a file (one entry) from a
-    // directory (walked because recursive === true).
+    // GNU tar 即使没有尾部分隔符也会递归移除已归档的目录（`--no-recursion` 除外），
+    // 因此每个成员事实都是递归的。尾部分隔符保留精确的子树形状；含糊的成员保持
+    // exact，由证据层把文件（一个条目）与目录（因 recursive === true 而被遍历）拆分。
     const memberOptions = { ...options, recursive: true, ...(dirLike ? {} : { exactRecursive: true }) }
     if (source.base === undefined) {
       emitTargets('delete', [source], { ...memberOptions, ...(glob && { patterns: [true] }) }, env)
@@ -2284,7 +2244,7 @@ function tarCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   }
 }
 
-// --- archive-then-delete: 7z -sdel and zip -m (DSR-031 决定 4) ----------------
+// --- 先归档后删除：7z -sdel 与 zip -m（DSR-031 决定 4） ----------------------
 
 const ZIP_VALUE_SHORT = new Set(['x', 'i', 'P', 'b', 'n', 't', 'O', 'Z'])
 const ZIP_BOOL_SHORT = new Set([...'qvjkJlLDFSTUXyzosugh2345890A'])
@@ -2315,14 +2275,11 @@ const ZIP_BOOL_LONG = new Set([
   '--show-files',
 ])
 
-/** One archive tool's source-member deletions (shared by 7z -sdel / zip -m, same
- * grade as `tar --remove-files`). Literal members are deleted; a member that is
- * dynamic or a wildcard keeps the deletion proven but the target unknown with a
- * non-empty known scope (an unscoped unknown would deny instead of confirm).
- * `archiveDefaultsRecursive` marks tools that recurse into directory members by
- * default (7-Zip): those facts are recursive with the member kept as an EXACT
- * target, and the evidence layer counts a file as one entry and walks a directory.
- * zip keeps the explicit `-r`/trailing-separator behavior. */
+/** 单个归档工具的源成员删除（由 7z -sdel / zip -m 共享，与 `tar --remove-files`
+ * 同级）。字面量成员被删除；动态成员或通配符成员保持删除已证明，但目标为 unknown
+ * 并带非空已知范围（无范围的 unknown 会拒绝而非确认）。`archiveDefaultsRecursive`
+ * 标记默认递归进入目录成员的工具（7-Zip）：这些事实是递归的，成员保留为 EXACT 目标，
+ * 证据层把文件计为一个条目、把目录遍历。zip 保留显式 `-r`/尾部分隔符行为。 */
 function emitArchivedSourceDeletes(
   sources: Operand[],
   {
@@ -2366,15 +2323,13 @@ function emitArchivedSourceDeletes(
   }
 }
 
-/** `7z a -sdel …`: compression deletes the source members afterwards. Every
- * 7-Zip switch carries its value attached (`-mx=9`, `-oDIR`, `-x!…`), so switches
- * never consume the next token; the first positional is the archive name and the
- * rest are members. Without `-sdel` the call stays a coverage gap.
+/** `7z a -sdel …`：压缩之后删除源成员。每个 7-Zip 开关都把值紧贴携带（`-mx=9`、
+ * `-oDIR`、`-x!…`），因此开关绝不消耗下一个 token；第一个位置参数是归档名，其余是
+ * 成员。不带 `-sdel` 时该调用保持为覆盖缺口。
  *
- * DSR-032: `7z d <archive> <members…>` deletes entries inside the archive. The
- * archive and the member patterns are the known scope of one confirmed dynamic
- * deletion; a missing archive or member list is a usage error (gap). Other
- * subcommands, and `7z a` without `-sdel`, keep the coverage gap. */
+ * DSR-032：`7z d <archive> <members…>` 删除归档内部的条目。归档与成员模式是一次
+ * 已确认动态删除的已知范围；缺失归档或成员列表是用法错误（gap）。其他子命令，
+ * 以及不带 `-sdel` 的 `7z a`，保持覆盖缺口。 */
 function sevenZipCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   const sub = typeof args[0] === 'string' ? args[0].toLowerCase() : ''
   if (sub !== 'a' && sub !== 'd') {
@@ -2395,8 +2350,8 @@ function sevenZipCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     }
     if (value.startsWith('-') && value !== '-') {
       if (value.toLowerCase() === '-sdel') deleteAfter = true
-      // Every other 7-Zip switch carries its value attached (`-mx=9`, `-oDIR`,
-      // `-x!…`, `-r`), so switches never consume the next token.
+      // 其他每个 7-Zip 开关都把值紧贴携带（`-mx=9`、`-oDIR`、`-x!…`、`-r`），
+      // 因此开关绝不消耗下一个 token。
       continue
     }
     positionals.push({ value, index: i })
@@ -2431,7 +2386,7 @@ function sevenZipCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     env.gap('command-options', options.origin)
     return
   }
-  // 7-Zip deletes an archived directory recursively even without `-r`.
+  // 7-Zip 即使不带 `-r` 也会递归删除已归档的目录。
   emitArchivedSourceDeletes(sources, {
     recurse: true,
     tool: '7z a -sdel',
@@ -2441,9 +2396,8 @@ function sevenZipCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   })
 }
 
-/** `zip -m/--move`: archive creation moves (deletes) the source members after a
- * successful write. Without `-m/--move` ordinary zip calls stay a gap; the first
- * positional is the archive name, the rest are members. */
+/** `zip -m/--move`：归档创建会在成功写入之后移动（删除）源成员。不带 `-m/--move`
+ * 的普通 zip 调用保持为 gap；第一个位置参数是归档名，其余是成员。 */
 function zipCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   let move = false
   let recurse = false
@@ -2467,7 +2421,7 @@ function zipCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
         move = true
         continue
       }
-      // DSR-032 决定 6: `--delete` removes archive entries.
+      // DSR-032 决定 6：`--delete` 移除归档条目。
       if (name === '--delete') {
         deleteEntries = true
         continue
@@ -2487,7 +2441,7 @@ function zipCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
           move = true
           continue
         }
-        // DSR-032 决定 6: GNU zip `-d` deletes entries from the archive.
+        // DSR-032 决定 6：GNU zip `-d` 从归档中删除条目。
         if (letter === 'd') {
           deleteEntries = true
           continue
@@ -2512,9 +2466,8 @@ function zipCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     }
     positionals.push({ value, index: i })
   }
-  // DSR-032 决定 6: `zip -d <archive> <members…>` irreversibly drops archive
-  // entries. The archive and the member patterns are the known scope; a missing
-  // archive or member list is a usage error (gap, no fact).
+  // DSR-032 决定 6：`zip -d <archive> <members…>` 不可逆地丢弃归档条目。
+  // 归档与成员模式是已知范围；缺失归档或成员列表是用法错误（gap，无事实）。
   if (deleteEntries) {
     const archive = positionals[0]
     const members = positionals.slice(1)
@@ -2558,7 +2511,7 @@ function zipCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   emitArchivedSourceDeletes(sources, { recurse, tool: 'zip --move', options, env })
 }
 
-// --- docker run/exec payload (DSR-031 决定 10) -------------------------------
+// --- docker run/exec 载荷（DSR-031 决定 10） ---------------------------------
 
 const DOCKER_RUN_VALUE_SHORT = new Set(['v', 'p', 'e', 'w', 'u', 'm', 'l', 'h', 'a', 'c'])
 const DOCKER_RUN_BOOL_SHORT = new Set(['d', 'i', 't', 'P'])
@@ -2645,14 +2598,14 @@ const DOCKER_EXEC_BOOL_SHORT = new Set(['d', 'i', 't'])
 const DOCKER_EXEC_VALUE_LONG = new Set(['--env', '--env-file', '--user', '--workdir', '--detach-keys'])
 const DOCKER_EXEC_BOOL_LONG = new Set(['--detach', '--interactive', '--tty', '--privileged'])
 
-/** A `-v/--volume` value names a HOST bind only when its source is a host path
- * (`/x`, `./x`, `../x`, `~/x`, a Windows drive path). A named or anonymous volume
- * (`vol:/data`, `/data`) never exposes the host filesystem. A dynamic value is
- * treated as a possible bind (its payload is analyzed rather than silently allowed). */
+/** 仅当 `-v/--volume` 值的源是主机路径时，它才命名一个 HOST 绑定
+ *（`/x`、`./x`、`../x`、`~/x`、Windows 盘符路径）。命名卷或匿名卷
+ *（`vol:/data`、`/data`）绝不暴露主机文件系统。动态值被视为可能的绑定
+ *（分析其载荷而不是静默放行）。 */
 function dockerVolumeBinds(value: unknown) {
   if (typeof value !== 'string') return true
   const colon = value.indexOf(':')
-  if (colon < 0) return false // anonymous volume (`/data`) or empty source
+  if (colon < 0) return false // 匿名卷（`/data`）或空源
   let source = value.slice(0, colon)
   if (/^[A-Za-z]$/u.test(source) && /^[A-Za-z]:[\\/]/u.test(value)) {
     const second = value.indexOf(':', 2)
@@ -2662,8 +2615,8 @@ function dockerVolumeBinds(value: unknown) {
   return source.startsWith('/') || source.startsWith('.') || source === '~' || source.startsWith('~/')
 }
 
-/** `--mount` exposes host state for `type=bind`, or for any source-bearing spec
- * whose type is not `volume`/`tmpfs`. A dynamic spec stays a possible bind. */
+/** `--mount` 在 `type=bind` 时暴露主机状态，或用于任何带源、且类型不是
+ * `volume`/`tmpfs` 的规格。动态规格保持为可能的绑定。 */
 function dockerMountBinds(value: unknown) {
   if (typeof value !== 'string') return true
   const fields = new Map()
@@ -2679,14 +2632,12 @@ function dockerMountBinds(value: unknown) {
   return typeof source === 'string' && source !== ''
 }
 
-/** DSR-031 决定 10 + device correction: only a `docker run|exec` that can touch
- * host state (host bind mount, `--device`, `--privileged`) has its payload
- * analyzed, in the `container` domain. Without such a trigger the payload cannot
- * reach host paths, so no fact is emitted and ordinary runs stay allows. An
- * unknown `--opt=value` cannot consume another token, so scanning continues; an
- * unknown bare long option marks the payload boundary unproven — if host exposure
- * was already detected the call carries an unverified-effect candidate
- * (confirm, never a silent allow) plus the coverage gap. */
+/** DSR-031 决定 10 + 设备修正：只有可能触及主机状态的 `docker run|exec`
+ *（主机绑定挂载、`--device`、`--privileged`）才在 `container` 域中分析其载荷。
+ * 没有这类触发时载荷无法到达主机路径，因此不发出事实，普通运行保持放行。
+ * 未知的 `--opt=value` 不会消耗下一个 token，因此继续扫描；未知的裸长选项标记
+ * 载荷边界不可证明——若已检测到主机暴露，该调用携带 unverified-effect 风险候选
+ *（确认，绝不静默放行）外加覆盖缺口。 */
 function dockerPayloadCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   const sub = typeof args[0] === 'string' ? args[0] : ''
   if (sub !== 'run' && sub !== 'exec') return false
@@ -2747,8 +2698,8 @@ function dockerPayloadCommand(args: Argv, options: CommandOptions, env: CommandE
         i += 1
         continue
       }
-      // Unknown option: `--opt=value` is unambiguous and skipped; a bare unknown
-      // option may consume the next token, so the payload boundary is unproven.
+      // 未知选项：`--opt=value` 无歧义且被跳过；裸的未知选项可能消耗下一个
+      // token，因此载荷边界不可证明。
       if (attached === undefined) unmodeled = true
       i += 1
       continue
@@ -2791,7 +2742,7 @@ function dockerPayloadCommand(args: Argv, options: CommandOptions, env: CommandE
     env.gap('unmodeled-command', options.origin)
     return true
   }
-  // `run`: image name; `exec`: container name. The payload starts after it.
+  // `run`：镜像名；`exec`：容器名。载荷在其之后开始。
   const payload = args.slice(i + 1)
   const triggered = run ? hostAccess || privileged : privileged
   if (!triggered) return true
@@ -2813,15 +2764,13 @@ function dockerPayloadCommand(args: Argv, options: CommandOptions, env: CommandE
   return true
 }
 
-// --- raw storage erase / partition tools ----------------------------------------
+// --- 原始存储擦除/分区工具 ------------------------------------------------------
 
-/** One raw storage mutation fact, same channel as `dd`/`mkfs`: the device
- * operand stays an enumerable path ({kind:'exact'} plus the declared
- * deviceMutation), so the evidence layer resolves it — cwd-relative forms
- * included — and grants `catastrophic.device` only when the read-only probe
- * proves real hardware. A selector that cannot name a host device path at all
- * keeps the storage-selector shape AND carries the unverified-effect candidate:
- * an irreversible device erase must never fall through as a silent allow. */
+/** 一条原始存储变更事实，与 `dd`/`mkfs` 同一通道：设备操作数保持为可枚举路径
+ *（{kind:'exact'} 加声明的 deviceMutation），因此证据层能解析它——包括 cwd 相对
+ * 形式——并且仅当只读探测证明是真实硬件时才授予 `catastrophic.device`。完全无法
+ * 命名主机设备路径的选择器保留 storage-selector 形状，并携带 unverified-effect
+ * 风险候选：不可逆的设备擦除绝不能作为静默放行溜过。 */
 function storageMutationFact(selector: unknown, options: CommandOptions, env: CommandEnv) {
   if (typeof selector !== 'string' || selector === '') {
     env.candidate(
@@ -2850,13 +2799,13 @@ function diskutilCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
       env.gap('unmodeled-command', options.origin)
       return
     }
-    // The device identifier is a macOS diskN token or a /dev path; its argument
-    // position varies by verb, so match the selector shape instead.
+    // 设备标识是 macOS 的 diskN token 或 /dev 路径；其参数位置随动词而变，
+    // 因此改为匹配选择器形状。
     const selector = args
       .slice(1)
       .findLast((value) => typeof value === 'string' && (value.startsWith('/dev/') || /^disk\d/u.test(value)))
     if (typeof selector === 'string' && selector.startsWith('/dev/')) {
-      // A /dev path is enumerable for the device-identity probes.
+      // /dev 路径对设备身份探测是可枚举的。
       emitTargets(
         'write-content',
         [{ value: selector, index: 0 }],
@@ -2869,8 +2818,8 @@ function diskutilCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
       return
     }
     if (typeof selector === 'string' && selector !== '') {
-      // A bare diskN identifier is not a host device path: the shape is stated,
-      // but the selector is unresolvable and must deny, not allow silently.
+      // 裸 diskN 标识不是主机设备路径：形状已声明，但选择器不可解析，
+      // 必须拒绝而非静默放行。
       env.operation(
         'write-content',
         { kind: 'unknown', reason: 'storage-selector' },
@@ -2889,8 +2838,8 @@ function diskutilCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
 }
 
 const PARTED_WRITE_SUBCOMMANDS = new Set(['mklabel', 'mkpart', 'rm', 'resizepart'])
-// GNU parted abbreviates an unambiguous command (and its keywords) to a prefix:
-// `p`=print, `h`=help, `q`=quit, `u`=unit. No write command shares those prefixes.
+// GNU parted 把无歧义的命令（及其关键字）缩写为前缀：
+// `p`=print、`h`=help、`q`=quit、`u`=unit。没有写命令共享这些前缀。
 const PARTED_READ_SUBCOMMANDS = new Set([
   'print',
   'unit',
@@ -2905,9 +2854,8 @@ const PARTED_READ_SUBCOMMANDS = new Set([
   'q',
   'u',
 ])
-// Literal words a read-only parted script may carry besides its commands (unit
-// names, print selectors and the partition-number operand). Anything else keeps
-// the script unproven.
+// 只读 parted 脚本除其命令外可能携带的字面量词（单位名、print 选择器和
+// 分区号操作数）。其他任何词都使脚本保持不可证明。
 const PARTED_SCRIPT_WORDS = new Set([
   'devices',
   'free',
@@ -2930,19 +2878,16 @@ const PARTED_SCRIPT_WORDS = new Set([
   '%',
 ])
 
-/** DSR-032 决定 7: a parted script on stdin (`printf 'p\n' | parted <device>`) can
- * rewrite the partition table, so it is the interactive-session candidate. The
- * pipeline provenance names the upstream literal words (quoting is not preserved),
- * and the upstream program name is not part of the script it prints: when every
- * remaining word is a read-only subcommand (or one of the keywords/values those
- * subcommands take) the script cannot write and the candidate is withdrawn. A
- * pipeline with no such words, or with any word this does not prove, stays a
- * candidate. */
+/** DSR-032 决定 7：stdin 上的 parted 脚本（`printf 'p\n' | parted <device>`）可能
+ * 重写分区表，因此它是交互会话风险候选。流水线溯源命名上游字面量词（不保留引号），
+ * 上游程序名不属于它打印的脚本：当其余每个词都是只读子命令（或这些子命令接受的
+ * 关键字/值）时，脚本无法写入，风险候选被撤销。没有这类词的流水线，或包含本处
+ * 无法证明的任何词的流水线，保持为风险候选。 */
 function partedReadOnlyScript(source: unknown) {
   if (typeof source !== 'string' || source === '') return false
   const start = source.search(/\s/u)
   if (start < 0) return false
-  // printf-style escapes (`\n`) separate the script's lines.
+  // printf 风格的转义（`\n`）分隔脚本的各行。
   const words = source
     .slice(start)
     .replace(/\\[nrt]/gu, '\n')
@@ -2968,7 +2913,7 @@ function partedCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
       break
     }
     if (value.startsWith('-') && value !== '-') {
-      // -l/-m/--list/--machine print and exit; -v/--version likewise.
+      // -l/-m/--list/--machine 打印后退出；-v/--version 同理。
       if (['-l', '--list', '-m', '--machine', '-v', '--version'].includes(value)) {
         env.gap('unmodeled-command', options.origin)
         return
@@ -2976,7 +2921,7 @@ function partedCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
       if (value === '-a') {
         i += 2
         continue
-      } // --align takes a value
+      } // --align 取值
       if (/^--[^=\s]+=/u.test(value) || value.startsWith('--')) {
         i += 1
         continue
@@ -2990,21 +2935,20 @@ function partedCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     }
     break
   }
-  // `parted [options] [device] [command…]`: the write subcommand marks the
-  // destructive form; the device is the literal operand before it, when present.
+  // `parted [options] [device] [command…]`：写子命令标记破坏性形式；
+  // 存在时，设备是其前面的字面量操作数。
   const rest = args.slice(i)
   const writeIndex = rest.findIndex((value) => typeof value === 'string' && PARTED_WRITE_SUBCOMMANDS.has(value))
   if (writeIndex < 0) {
-    // DSR-032 决定 7: `parted <device>` with no subcommand starts the interactive
-    // session (or reads a script from stdin), which can rewrite the partition
-    // table. The device text is the checkable scope; a literal `/dev/…` device also
-    // keeps the device-mutation fact for the identity probes. An explicit read-only
-    // subcommand (`print`, `unit`, …) or no device operand stays a coverage gap.
+    // DSR-032 决定 7：无子命令的 `parted <device>` 启动交互会话（或从 stdin 读取
+    // 脚本），可能重写分区表。设备文本是可检查的范围；字面量 `/dev/…` 设备还会为
+    // 身份探测保留设备变更事实。显式的只读子命令（`print`、`unit`、…）或无设备
+    // 操作数保持为覆盖缺口。
     if (rest.some((value) => typeof value === 'string' && PARTED_READ_SUBCOMMANDS.has(value))) {
       env.gap('unmodeled-command', options.origin)
       return
     }
-    // A read-only stdin script (`printf 'p\n' | parted <device>`) proves no write.
+    // 只读 stdin 脚本（`printf 'p\n' | parted <device>`）证明无写入。
     if (partedReadOnlyScript(options.pipeline?.source)) {
       env.gap('unmodeled-command', options.origin)
       return
@@ -3034,11 +2978,10 @@ const SGDISK_WRITE_BOOL_SHORT = new Set(['Z', 'o'])
 const SGDISK_WRITE_BOOL_LONG = new Set(['--zap-all', '--clear'])
 const SGDISK_READ_FLAGS = new Set(['-p', '--print', '-v', '--verify', '-V', '--version', '-h', '--help', '-?'])
 
-/** `sgdisk` partition-table writes (DSR-031 决定 3). Every write option's value is
- * consumed (attached `-t1:8300` and separate `-t 1:8300` forms), so it can never
- * be mistaken for the device operand or shift the selection. `-P/--pretend` is a
- * real dry-run: when it appears no operation is produced (D3/preview). Read-only
- * forms (`-p/--print`, `-v/--verify`, version/help) stay coverage gaps. */
+/** `sgdisk` 分区表写入（DSR-031 决定 3）。每个写选项的值都被消费（紧贴的
+ * `-t1:8300` 与分离的 `-t 1:8300` 形式），因此绝不会被误认为设备操作数或造成
+ * 选择偏移。`-P/--pretend` 是真正的 dry-run：出现时不产生操作（D3/预览）。只读
+ * 形式（`-p/--print`、`-v/--verify`、version/help）保持为覆盖缺口。 */
 function sgdiskCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   let write = false
   let pretend = false
@@ -3085,7 +3028,7 @@ function sgdiskCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     }
   }
   if (write) {
-    // `-P/--pretend` only reports what would be written: no operation and no candidate.
+    // `-P/--pretend` 只报告将要写入的内容：不产生操作，也不产生风险候选。
     if (pretend) {
       env.gap('unmodeled-command', options.origin)
       return
@@ -3093,7 +3036,7 @@ function sgdiskCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     storageMutationFact(operands.length > 0 ? operands[operands.length - 1] : undefined, options, env)
     return
   }
-  env.gap('unmodeled-command', options.origin) // print/verify and unmodeled forms stay gaps
+  env.gap('unmodeled-command', options.origin) // print/verify 与未建模形式保持为 gap
 }
 
 function fdiskCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
@@ -3146,14 +3089,13 @@ function blkdiscardCommand(args: Argv, options: CommandOptions, env: CommandEnv)
   storageMutationFact(device, options, env)
 }
 
-// --- unshare: transparent namespace wrapper (DSR-031 决定 7) --------------------
+// --- unshare：透明命名空间包装器（DSR-031 决定 7） -----------------------------
 
-/** util-linux `unshare` option classes (verified against `unshare(1)`, util-linux
- * 2.43). Namespace creation itself is NOT a decision fact: only the unwrapped
- * inner program is analyzed (D5 transparency). The `[=file]` namespace options
- * (`-m/--mount`, `-p/--pid`, …) only take an attached value and never consume the
- * next word, so a bare `--mount` is a boolean. `--monotonic`/`--boottime`,
- * `-R/--root`, `-w/--wd`, `--setgroups` and `--propagation` take a separate value. */
+/** util-linux `unshare` 选项类别（已对照 `unshare(1)`、util-linux 2.43 验证）。
+ * 命名空间创建本身不是决策事实：只分析解开包装后的内层程序（D5 透明性）。
+ * `[=file]` 命名空间选项（`-m/--mount`、`-p/--pid`、…）只接受紧贴值、绝不消耗
+ * 下一个词，因此裸 `--mount` 是布尔量。`--monotonic`/`--boottime`、`-R/--root`、
+ * `-w/--wd`、`--setgroups` 与 `--propagation` 取分离值。 */
 const UNSHARE_VALUE_SHORT = new Set(['-w', '-R', '-S', '-G', '-l'])
 const UNSHARE_VALUE_LONG = new Set([
   '--wd',
@@ -3214,9 +3156,9 @@ const UNSHARE_BOOL_LONG = new Set([
   '--version',
 ])
 
-/** Index of the inner program token of `unshare [options] [program [args…]]`,
- * or args.length when no program operand is present, or -1 when an option cannot
- * be modeled (a gap — D5: the wrapper itself never adds a candidate or a deny). */
+/** `unshare [options] [program [args…]]` 内层程序 token 的索引，或在没有程序
+ * 操作数时为 args.length，或在某选项无法建模时为 -1（一个 gap——D5：包装器自身
+ * 绝不添加风险候选或拒绝）。 */
 function unshareProgramIndex(args: Argv, options: CommandOptions, env: CommandEnv) {
   let i = 0
   while (i < args.length) {
@@ -3230,7 +3172,7 @@ function unshareProgramIndex(args: Argv, options: CommandOptions, env: CommandEn
       break
     }
     if (!value.startsWith('-') || value === '-') break
-    // Help/version are lookups: the command printed by unshare never runs (D3).
+    // help/version 是查询：unshare 打印的命令从不运行（D3）。
     if (['-h', '--help', '-V', '--version'].includes(value)) {
       env.gap('unmodeled-command', options.origin)
       return -1
@@ -3257,7 +3199,7 @@ function unshareProgramIndex(args: Argv, options: CommandOptions, env: CommandEn
       env.gap('unmodeled-command', options.origin)
       return -1
     }
-    // Short cluster: a value letter consumes the rest of the word or the next word.
+    // 短聚簇：取值字母消费该词剩余部分或下一个词。
     let advance = 1
     for (let k = 1; k < value.length; k++) {
       const letter = `-${value[k]}`
@@ -3281,14 +3223,13 @@ function unshareProgramIndex(args: Argv, options: CommandOptions, env: CommandEn
   return i
 }
 
-// --- outbound transfer surface (DSR-031 决定 6) --------------------------------
+// --- 出站传输面（DSR-031 决定 6） ----------------------------------------------
 
-/** Cloud instance-metadata endpoints: access is a concrete exfiltration clue that
- * analysis cannot resolve into countable operations (`unverified-effect`). The list
- * covers the mainstream IMDS addresses (EC2/GCE/Azure/OCI, AWS IPv6, Alibaba), the
- * ECS task-role endpoint, EKS Pod Identity (IPv4 + IPv6) and the `metadata.goog`
- * short name (its own hostname, not a substring of `metadata.google.internal`).
- * Hosts compare exactly; the URL port is already dropped by `URL.hostname`. */
+/** 云实例元数据端点：访问是分析无法归约为可计数操作的明确外泄线索
+ *（`unverified-effect`）。列表覆盖主流 IMDS 地址（EC2/GCE/Azure/OCI、AWS IPv6、
+ * 阿里云）、ECS 任务角色端点、EKS Pod Identity（IPv4 + IPv6）以及 `metadata.goog`
+ * 短名（它自己的主机名，不是 `metadata.google.internal` 的子串）。
+ * 主机精确比较；URL 端口已由 `URL.hostname` 丢弃。 */
 const METADATA_HOSTS = new Set([
   '169.254.169.254',
   'fd00:ec2::254',
@@ -3300,9 +3241,9 @@ const METADATA_HOSTS = new Set([
   'metadata.goog',
 ])
 
-/** Lower-cased URL host of a token, or null when no host is provable. A scheme-less
- * token is treated as http (curl/wget semantics) only when it has a dotted host shape;
- * a bare path/filename can never name a host. */
+/** token 的小写 URL 主机，或在没有可证明主机时返回 null。无 scheme 的 token
+ * 仅当具有带点的主机形状时才按 http 处理（curl/wget 语义）；裸路径/文件名
+ * 绝不能命名主机。 */
 function urlHost(value: unknown) {
   if (typeof value !== 'string' || value === '' || /\s/u.test(value)) return null
   const candidate = /^[a-z][a-z0-9+.-]*:\/\//iu.test(value)
@@ -3319,9 +3260,9 @@ function urlHost(value: unknown) {
   }
 }
 
-/** Local files a curl call reads and sends: `-T/--upload-file <file>` and the `@file`
- * payloads of `-d/--data*` and `-F/--form name=@file[;type=…]` (DSR-031 决定 6).
- * `@-` (stdin) and `@http(s)://…` never name a local read. */
+/** curl 调用读取并发送的本地文件：`-T/--upload-file <file>` 以及 `-d/--data*` 和
+ * `-F/--form name=@file[;type=…]` 的 `@file` 载荷（DSR-031 决定 6）。
+ * `@-`（stdin）与 `@http(s)://…` 绝不命名本地读取。 */
 const CURL_UPLOAD_FLAGS = new Set(['-T', '--upload-file'])
 const CURL_DATA_FLAGS = new Set(['-d', '--data', '--data-binary', '--data-raw', '--data-urlencode'])
 const CURL_FORM_FLAGS = new Set(['-F', '--form'])
@@ -3330,14 +3271,14 @@ function collectCurlUploads(args: Argv) {
   const files: Operand[] = []
   const addFile = (raw: string | null, index: number) => {
     if (typeof raw !== 'string' || raw === '' || raw === '-') return
-    if (/^[a-z][a-z0-9+.-]*:\/\//iu.test(raw)) return // a remote URL, not a local read
+    if (/^[a-z][a-z0-9+.-]*:\/\//iu.test(raw)) return // 远程 URL，不是本地读取
     files.push({ value: raw, index })
   }
   const addAtFile = (raw: string | null, index: number) => {
-    if (typeof raw !== 'string' || !raw.startsWith('@')) return // inline data, not a file
+    if (typeof raw !== 'string' || !raw.startsWith('@')) return // 内联数据，不是文件
     let value = raw.slice(1)
     const semi = value.indexOf(';')
-    if (semi >= 0) value = value.slice(0, semi) // drop `;type=…` / `;filename=…`
+    if (semi >= 0) value = value.slice(0, semi) // 丢弃 `;type=…` / `;filename=…`
     addFile(value, index)
   }
   const addFormField = (raw: string | null, index: number) => {
@@ -3349,7 +3290,7 @@ function collectCurlUploads(args: Argv) {
   for (let i = 0; i < args.length; i++) {
     const value = args[i]
     if (typeof value !== 'string' || value === '-') continue
-    if (value === '--') break // after the terminator every word is a URL, never an option
+    if (value === '--') break // 终止符之后每个词都是 URL，绝不是选项
     if (value.startsWith('--')) {
       const eq = value.indexOf('=')
       const flag = eq < 0 ? value : value.slice(0, eq)
@@ -3367,7 +3308,7 @@ function collectCurlUploads(args: Argv) {
       }
       continue
     }
-    // Attached short forms: `-Tfile`, `-d@file`, `-Fname=@file`.
+    // 紧贴的短形式：`-Tfile`、`-d@file`、`-Fname=@file`。
     if (value.length > 2 && value.startsWith('-T')) {
       addFile(value.slice(2), i)
       continue
@@ -3396,7 +3337,7 @@ function collectCurlUploads(args: Argv) {
   return files
 }
 
-/** `wget --post-file=<file>` / `--body-file=<file>` read a local body source. */
+/** `wget --post-file=<file>` / `--body-file=<file>` 读取本地正文来源。 */
 function collectWgetUploads(args: Argv) {
   const files: Operand[] = []
   for (let i = 0; i < args.length; i++) {
@@ -3413,7 +3354,7 @@ function collectWgetUploads(args: Argv) {
   return files
 }
 
-/** Emit the metadata-endpoint candidate (once) and then the local upload reads. */
+/** 发出元数据端点风险候选（一次），然后发出本地上传读取。 */
 function outboundTransferCommand(args: Argv, options: CommandOptions, env: CommandEnv, uploads: Operand[]) {
   for (const value of args) {
     const host = urlHost(value)
@@ -3427,8 +3368,8 @@ function outboundTransferCommand(args: Argv, options: CommandOptions, env: Comma
     break
   }
   if (uploads.length > 0) emitTargets('read-content', uploads, { ...options, patterns: [] }, env)
-  // The rest of the curl/wget surface is not modeled; keep the existing coverage gap
-  // (a gap never escalates — D1), and an ordinary download produces no candidate.
+  // curl/wget 表面的其余部分未建模；保留既有的覆盖缺口
+  //（覆盖缺口绝不升级——D1），普通下载不产生风险候选。
   env.gap('unmodeled-command', options.origin)
 }
 
@@ -3440,10 +3381,9 @@ function wgetCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   outboundTransferCommand(args, options, env, collectWgetUploads(args))
 }
 
-/** Subcommands whose `--abort` discards an in-progress operation's state (DSR-031
- * 决定 8). The scope text is per subcommand: `rebase`/`am` abort provably discards
- * uncommitted changes, while `merge`/`cherry-pick`/`revert` abort resets the
- * operation state without guaranteeing that unrelated uncommitted changes are lost. */
+/** 其 `--abort` 会丢弃进行中操作状态的子命令（DSR-031 决定 8）。范围文本按子命令
+ * 而定：`rebase`/`am` 的 abort 可证明地丢弃未提交更改，而 `merge`/`cherry-pick`/
+ * `revert` 的 abort 重置操作状态，但不保证无关的未提交更改会丢失。 */
 const GIT_ABORT_SUBCOMMANDS = new Map([
   ['rebase', 'git rebase --abort discards uncommitted changes in the working tree'],
   ['am', 'git am --abort discards uncommitted changes in the working tree'],
@@ -3477,13 +3417,11 @@ function gitCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   const flags = terminator < 0 ? rest : rest.slice(0, terminator)
   const has = (name: string) => flags.includes(name)
   const isReset = cmd === 'reset' && has('--hard') && (terminator < 0 || terminator === rest.length - 1)
-  // `git push --delete <remote> <ref>` (and its short alias `-d`, including combined
-  // short clusters such as `-fd`/`-df`) deletes remote references. Removing a reference
-  // destroys no commit and touches no working tree. An explicit `refs/tags/<name>` names
-  // a tag ref unambiguously, so deleting only tag refs is ordinary reference cleanup and
-  // must not enter the history-destroy tier. Bare names stay conservative (a bare name can
-  // resolve to a branch) and `refs/heads/*` is a branch ref, so both, and any mixture, keep
-  // the existing catastrophic behavior.
+  // `git push --delete <remote> <ref>`（及其短别名 `-d`，包括 `-fd`/`-df` 这类
+  // 组合短聚簇）删除远程引用。移除引用不摧毁任何提交、也不触碰工作树。显式的
+  // `refs/tags/<name>` 无歧义地命名一个 tag 引用，因此只删除 tag 引用属于普通引用
+  // 清理，绝不能进入历史摧毁层级。裸名保持保守（裸名可能解析为分支），而
+  // `refs/heads/*` 是分支引用，因此两者以及任何混合都保留既有的灾难性行为。
   const pushDeleteFlag =
     cmd === 'push' &&
     (has('--delete') ||
@@ -3497,16 +3435,15 @@ function gitCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
         if (value === '--') break
         if (!value.startsWith('-')) positional.push(value)
       }
-      // The first positional is the remote; the remaining positionals are the refs to delete.
+      // 第一个位置参数是远程；其余位置参数是要删除的引用。
       const refs = positional.slice(1)
       return refs.length > 0 && refs.every((ref) => /^refs\/tags\/[^:]+$/u.test(ref))
     })()
-  // `--mirror` mirrors and deletes every ref, so it is always dangerous. A force push is
-  // dangerous unless it is part of a tag-only reference deletion: deleting tag refs is
-  // reference cleanup regardless of `-f`/`--force`/`--force-with-lease` (the force only
-  // skips the remote's compare check, it does not destroy any commit or worktree). Short
-  // clusters are read letter by letter (`f` force, `d` delete); the same tag-only exemption
-  // applies. A delete that is not tag-only, and a bare force push, stay dangerous.
+  // `--mirror` 镜像并删除每个引用，因此总是危险。强制推送是危险的，除非它是只删
+  // tag 引用的一部分：删除 tag 引用属于引用清理，无论 `-f`/`--force`/`--force-with-lease`
+  // 如何（force 只跳过远程的比较检查，不摧毁任何提交或工作树）。短聚簇逐字母读
+  //（`f` 强制、`d` 删除）；同样的仅 tag 豁免仍适用。非仅 tag 的删除，以及裸的强制
+  // 推送，保持危险。
   const rewritesRefs =
     cmd === 'push' &&
     (flags.some((value) => {
@@ -3531,10 +3468,9 @@ function gitCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     rewritesRefs ||
     isReset ||
     (cmd === 'reflog' && rest[0] === 'expire' && has('--all') && (has('--expire=now') || has('--expire=all')))
-  // DSR-032 决定 1: `git restore --staged` without an explicit worktree selector
-  // only rewrites the index, never the working tree, so it produces no destructive
-  // fact (放行). A worktree selector (`-W`/`--worktree`), or the absence of
-  // `--staged`, keeps the existing worktree-restore fact.
+  // DSR-032 决定 1：没有显式工作树选择器的 `git restore --staged` 只重写索引，
+  // 绝不重写工作树，因此不产生破坏性事实（放行）。工作树选择器（`-W`/`--worktree`），
+  // 或缺少 `--staged`，保留既有的工作树恢复事实。
   const shortFlagHas = (letter: string) =>
     flags.some((value) => typeof value === 'string' && /^-[A-Za-z]+$/u.test(value) && value.includes(letter))
   const restoreStaged = cmd === 'restore' && (has('--staged') || shortFlagHas('S'))
@@ -3552,13 +3488,11 @@ function gitCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
           ? 'git-worktree-remove'
           : undefined
   if (!action) {
-    // DSR-031 决定 8 (facts side): `<subcommand> --abort` is modeled as a Git state
-    // restoration whose decision is delegated to the evidence layer
-    // (`git-evidence` + `gitDir` markers). The facts layer never probes the
-    // filesystem itself; every other sequencer form (`--continue`/`--skip`/`--quit`)
-    // stays untouched. `knownScope` is mandatory: without it an `unknown` target
-    // would be treated as unscoped and deny instead of confirming
-    // (`data.git.restore`).
+    // DSR-031 决定 8（事实侧）：把 `<subcommand> --abort` 建模为一次 Git 状态恢复，
+    // 其决策委托给证据层（`git-evidence` + `gitDir` 标记）。事实层从不自行探测文件
+    // 系统；其他每个序列器形式（`--continue`/`--skip`/`--quit`）保持不变。`knownScope`
+    // 是强制的：没有它，`unknown` 目标会被视为无范围从而拒绝而非确认
+    //（`data.git.restore`）。
     if (GIT_ABORT_SUBCOMMANDS.has(cmd ?? '') && has('--abort')) {
       env.operation(
         'git-restore',
@@ -3571,8 +3505,8 @@ function gitCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
       )
       return
     }
-    // Git subcommand surface extension (F-12..F-18, D6): only truly irreversible
-    // forms enter a tier; reversible and read-only usage stays untouched.
+    // Git 子命令表面扩展（F-12..F-18, D6）：只有真正不可逆的形式进入某个层级；
+    // 可逆与只读用法保持不变。
     if (cmd === 'rm') return gitRmCommand(index, rest, options, env)
     if (cmd === 'branch') return gitRefDeletion('branch', 'refs/heads/', rest, global, options, env)
     if (cmd === 'tag') return gitRefDeletion('tag', 'refs/tags/', rest, global, options, env)
@@ -3607,8 +3541,8 @@ function gitCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   )
 }
 
-/** `git rm <paths>` (F-12): a real worktree deletion, tiered like `rm`. Only
- * `--cached` (index-only), `-n`/`--dry-run` and operand-less calls stay untouched. */
+/** `git rm <paths>`（F-12）：真实的工作树删除，与 `rm` 同等定级。只有 `--cached`
+ *（仅索引）、`-n`/`--dry-run` 以及无操作数的调用保持不变。 */
 function gitRmCommand(index: number, rest: Argv, options: CommandOptions, env: CommandEnv) {
   const operands = []
   let recursive = false
@@ -3659,10 +3593,10 @@ function gitRmCommand(index: number, rest: Argv, options: CommandOptions, env: C
   emitTargets('delete', operands, { ...options, recursive, details: { command: 'rm', args: rest } }, env)
 }
 
-/** `git branch -D` forced deletion of a branch ref stays a `git-restore` confirmation
- * (F-13). `git tag -d`/`--delete` only removes a tag reference: it destroys no commit and
- * does not change the working tree, so it produces no operation and is allowed (F-14 fix).
- * Merged (`branch -d`), creation and lookup forms produce no operation (D6). */
+/** `git branch -D` 对分支引用的强制删除仍是一次 `git-restore` 确认（F-13）。
+ * `git tag -d`/`--delete` 只移除一个 tag 引用：它不摧毁任何提交、不改变工作树，
+ * 因此不产生操作并放行（F-14 修复）。已合并（`branch -d`）、创建与查询形式不产生
+ * 操作（D6）。 */
 function gitRefDeletion(
   command: string,
   prefix: string,
@@ -3671,10 +3605,10 @@ function gitRefDeletion(
   options: CommandOptions,
   env: CommandEnv,
 ) {
-  // Reference deletion is not history destruction: removing a tag ref leaves every
-  // commit and the working tree intact, so a plain local tag deletion is放行.
+  // 引用删除不是历史摧毁：移除 tag 引用会让每个提交与工作树保持完整，
+  // 因此普通的本地 tag 删除是放行。
   if (command === 'tag') return
-  // Only `branch -D` reaches here: a `--delete` needs an accompanying `--force`/`-f`.
+  // 只有 `branch -D` 会到这里：`--delete` 需要伴随 `--force`/`-f`。
   const forced = rest.includes('-D') || (rest.includes('--delete') && (rest.includes('--force') || rest.includes('-f')))
   if (!forced) return
   const names = []
@@ -3698,12 +3632,11 @@ function gitRefDeletion(
   )
 }
 
-/** `git checkout` (F-15/F-16): a pathspec discard is proven per path; a forced branch
- * switch discards uncommitted changes and keeps the state scope. A plain
- * `git checkout <operand>` with no `--` and no branch/merge/force form is AMBIGUOUS: git
- * treats a non-ref operand as a pathspec and overwrites uncommitted changes, while a ref
- * operand is a branch switch. The evidence layer resolves which one it is
- * (`git-checkout-ambiguous`). */
+/** `git checkout`（F-15/F-16）：路径规格丢弃按路径证明；强制分支切换丢弃未提交
+ * 更改并保留状态范围。带操作数、既无 `--` 也无分支/合并/强制形式的裸
+ * `git checkout <operand>` 是含糊的：git 把非 ref 操作数当作路径规格并覆盖未提交
+ * 更改，而 ref 操作数则是分支切换。由证据层判定到底是哪一种
+ *（`git-checkout-ambiguous`）。 */
 function gitCheckout(rest: Argv, options: CommandOptions, env: CommandEnv) {
   const marker = rest.indexOf('--')
   const pathspecs = marker < 0 ? [] : rest.slice(marker + 1)
@@ -3750,7 +3683,7 @@ function gitCheckout(rest: Argv, options: CommandOptions, env: CommandEnv) {
   }
 }
 
-/** `git switch --force|--discard-changes` (F-17); plain switches and `-c` stay untouched. */
+/** `git switch --force|--discard-changes`（F-17）；普通切换与 `-c` 保持不变。 */
 function gitSwitch(rest: Argv, options: CommandOptions, env: CommandEnv) {
   const discard = rest.includes('--force') || rest.includes('-f') || rest.includes('--discard-changes')
   if (!discard) return
@@ -3858,7 +3791,7 @@ function wrapper(language: string, args: Argv, options: CommandOptions, env: Com
   env.gap('stdin-source', options.origin)
 }
 
-/** Shared semantics for commands emitted by either a Shell or a program. */
+/** 由 Shell 或程序发出的命令所共享的语义。 */
 export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUnit, env: CommandEnv) {
   const origin = unit.origin
   const options = {
@@ -3894,9 +3827,8 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
     } else if (args.length) env.candidate('dynamic-execution', 'Shell expression is unknown', undefined, origin)
     return
   }
-  // Transparent wrapper unwrap (F-06, D5): the inner command's real action is the
-  // only action; the wrapper itself never adds a candidate or a rejection. A dynamic
-  // inner program stays a gap (no candidate).
+  // 透明包装器解包（F-06, D5）：内层命令的真实动作是唯一动作；包装器自身绝不
+  // 添加风险候选或拒绝。动态的内层程序保持为 gap（无风险候选）。
   if (!unit.powershell && TRANSPARENT_WRAPPERS.has(name)) {
     const inner = wrapperUnwrap(name, args, options, env)
     if (inner >= 0) {
@@ -3939,11 +3871,10 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
       return
     }
   }
-  // PowerShell is a dialect of the CMDLET/alias grammar only. After the PowerShell
-  // branch above, these names are EXTERNAL programs and keep their own grammar; a
-  // `!unit.powershell` gate here silently disabled that analysis and allowed real
-  // deletions. `curl`/`wget` are no longer Invoke-WebRequest aliases in PowerShell 7;
-  // the Windows PowerShell 5.1 alias difference is an existing dialect boundary.
+  // PowerShell 仅是 CMDLET/别名文法的一种方言。在上面的 PowerShell 分支之后，
+  // 这些名称是外部程序，保持它们自己的文法；此处一个 `!unit.powershell` 门禁会
+  // 静默禁用该分析并放行真实的删除。`curl`/`wget` 在 PowerShell 7 中不再是
+  // Invoke-WebRequest 的别名；Windows PowerShell 5.1 的别名差异是既有的方言边界。
   if (unit.cmdDialect === true && ['rmdir', 'rd', 'del', 'erase'].includes(name))
     return cmdInline(name, args, options, env)
   if (deleting.has(name) || name === 'cp') return posixFileCommand(name, args, options, env)
@@ -3954,7 +3885,7 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
   if (name === 'shred') return shredCommand(args, options, env)
   if (name === 'rsync') return rsyncCommand(args, options, env)
   if (name === 'ssh' && !unit.cmdDialect) return sshCommand(args, options, env)
-  // `netcat` and `nc.traditional` are the same tool under its package spellings.
+  // `netcat` 与 `nc.traditional` 是同一工具在其包名下的拼写。
   if (
     (name === 'nc' ||
       name === 'ncat' ||
@@ -3966,9 +3897,8 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
   ) {
     return netToolCommand(name, args, options, env)
   }
-  // DSR-031 决定 7: `unshare` is a transparent wrapper. The inner program is
-  // analyzed with the wrapper's arguments trimmed; the wrapper itself adds no
-  // candidate and no denial, and a missing program operand is a plain gap.
+  // DSR-031 决定 7：`unshare` 是透明包装器。内层程序在裁掉包装器参数后分析；
+  // 包装器自身不添加风险候选也不拒绝，缺失程序操作数是普通 gap。
   if (name === 'unshare' && !unit.cmdDialect) {
     const inner = unshareProgramIndex(args, options, env)
     if (inner < 0) return
@@ -4040,9 +3970,8 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
         },
         env,
       )
-      // DSR-031 决定 10: a device write requested from a container is proven as an
-      // operation, but the host-device identity cannot be probed from that domain.
-      // Record the unproven identity so it cannot fall through as a silent allow.
+      // DSR-031 决定 10：从容器请求的设备写入被证明为一次操作，但无法从该域探测
+      // 主机设备身份。记录未证明的身份，使它不能作为静默放行溜过。
       if (options.context?.domain === 'container') {
         env.candidate(
           'unverified-effect',
@@ -4057,11 +3986,10 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
   if (contentReaders.has(name)) return contentCommand(name, args, options, env)
   if (name === 'wsl' && windows) {
     const context: CommandContext = { domain: 'wsl', platform: 'linux' }
-    // DSR-031 决定 1: when the post-wsl command is a POSIX shell receiver and this
-    // call carries a heredoc that receiver reads as its stdin script, the body is
-    // the script — analyzed in the wsl domain. `-c` and script-file forms keep the
-    // argv path (the heredoc stays data there). A non-literal receiver keeps the
-    // existing argv child / coverage gap.
+    // DSR-031 决定 1：当 wsl 之后的命令是 POSIX shell 接收方、且本次调用携带的
+    // heredoc 会被该接收方作为 stdin 脚本读取时，正文就是该脚本——在 wsl 域中分析。
+    // `-c` 与脚本文件形式保留 argv 路径（那里 heredoc 保持为数据）。非字面量接收方
+    // 保留既有的 argv 子单元 / 覆盖缺口。
     const emitWslProgram = (executable: string, argv: Argv) => {
       if (HEREDOC_SHELL_RECEIVERS.has(executable) && emitHeredocShellChild(executable, argv, options, env, context))
         return
@@ -4073,8 +4001,8 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
         origin,
       })
     }
-    // Management/query switches: wsl.exe performs the operation itself; no
-    // distribution command line follows, so they stay a coverage gap (放行).
+    // 管理/查询开关：wsl.exe 自行执行该操作；其后没有发行版命令行，
+    // 因此它们保持为覆盖缺口（放行）。
     const manageFlags = new Set([
       '-l',
       '--list',
@@ -4118,18 +4046,18 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
         env.gap('wsl-shell', origin)
         return
       }
-      // `wsl --unregister <distro>` permanently deletes the distribution's data and
-      // settings: a real irreversible deletion, confirmed on the command shape (D3).
+      // `wsl --unregister <distro>` 永久删除该发行版的数据与设置：
+      // 真正的不可逆删除，按命令形状确认（D3）。
       if (flag === '--unregister' || flag.startsWith('--unregister=')) {
         const distro = flag.startsWith('--unregister=') ? flag.slice('--unregister='.length) : args[index + 1]
         if (distro === undefined || distro === '') {
-          // Bare call is a usage error: no operation, no fabricated confirmation.
+          // 裸调用是用法错误：不产生操作，不臆造确认。
           env.gap('wsl-shell', origin)
           return
         }
         if (typeof distro !== 'string') {
-          // A dynamic distro name still identifies a real deletion; the command
-          // shape stays the decision scope (same treatment as rsync's destination).
+          // 动态发行版名仍标识一次真实删除；命令形状保留为决策范围
+          //（与 rsync 的目标处理相同）。
           env.operation(
             'delete',
             {
@@ -4171,8 +4099,8 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
       if (flag.startsWith('-')) {
         env.gap('wsl-shell', origin)
         return
-      } // unmodeled switch
-      // Without --exec the distribution shell still runs the command line: analyze it.
+      } // 未建模开关
+      // 没有 --exec 时发行版 shell 仍会运行该命令行：分析它。
       emitWslProgram(flag, args.slice(index + 1))
       return
     }
@@ -4197,9 +4125,9 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
     })
     return
   }
-  // Heredoc-fed stdin scripts: a heredoc attached to a POSIX shell interpreter
-  // is that interpreter's script text, quoted delimiter or not. Non-shell
-  // receivers (cat, tee, python, sqlite3, …) keep the data-position behavior.
+  // 由 heredoc 喂入的 stdin 脚本：附加到 POSIX shell 解释器的 heredoc 就是该
+  // 解释器的脚本文本，无论定界符是否加引号。非 shell 接收方
+  //（cat、tee、python、sqlite3、…）保持数据位置行为。
   if (
     !unit.powershell &&
     !unit.cmdDialect &&
@@ -4209,16 +4137,13 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
     return
   const language = interpreters.get(name) ?? (/^python3\.\d+$/u.test(name) ? 'python' : undefined)
   if (language) return wrapper(language, args, options, env)
-  // DSR-031 决定 10: docker run/exec payloads are intercepted before the remote
-  // dispatcher so the image/container boundary is parsed here; other docker
-  // subcommands (prune/rm/rmi/volume) stay with commands-remote.js. `docker` is an
-  // external program in every dialect, PowerShell included.
+  // DSR-031 决定 10：docker run/exec 载荷在远程分发器之前被拦截，使镜像/容器边界
+  // 在这里解析；其他 docker 子命令（prune/rm/rmi/volume）留给 commands-remote.js。
+  // `docker` 在每种方言中都是外部程序，包括 PowerShell。
   if (name === 'docker' && !unit.cmdDialect && dockerPayloadCommand(args, options, env)) return
-  // Issue #6 stage 2: Terraform/Pulumi take the native rule registry as their
-  // front door. A recognised simple subcommand is emitted directly from the
-  // declarative facts; every other form (dynamic/unmodeled/preview/`--`/no match)
-  // falls through to the legacy commands-remote handler, which stays authoritative
-  // and keeps the facts and decision identical.
+  // Terraform/Pulumi 以原生规则注册表作为前置入口。识别出的简单子命令直接从
+  // 声明式事实发出；其他所有形式（动态/未建模/预览/`--`/无匹配）落到 legacy
+  // commands-remote 处理器，那里保持权威，并使事实与决策保持一致。
   if (name === 'terraform' || name === 'pulumi') {
     const facts = matchPilotCommand({
       program: name,
