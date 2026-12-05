@@ -1,24 +1,22 @@
-// python — runtime discovery and helper protocol for the Python program provider.
+// python — Python 程序提供方的运行时发现与辅助协议。
 //
-// The source under review is only ever stdin data for the stdlib-ast helper
-// (python-ast-helper.py); it is never executed. The helper is spawned as a
-// one-shot `python -I -B <helper>` process per unit, bounded by env.limits
-// (timeoutMs, maxInputBytes, maxOutputBytes).
+// 受检源码只作为 stdlib-ast 辅助脚本（python-ast-helper.py）的 stdin 数据；绝不
+// 执行。每个单元以一次性 `python -I -B <helper>` 进程派生该辅助脚本，受
+// env.limits（timeoutMs、maxInputBytes、maxOutputBytes）约束。
 //
-// Runtime discovery is explicit-first and never guesses a policy shim:
-// 1. options.pythonExecutable (string or [exe, ...args]),
-// 2. process.env.DSH_GUARDRAILS_PYTHON,
-// 3. bare `python3` on PATH (`python` is intentionally NOT probed: on managed
-//    hosts it can be a local policy shim, not a real interpreter),
-// 4. `py -3` on Windows,
-// 5. uv-managed interpreter installs (standard uv data locations).
-// A candidate is accepted only after `--version` exits 0.
+// 运行时发现是显式优先的，且绝不猜测策略 shim：
+// 1. options.pythonExecutable（字符串或 [exe, ...args]），
+// 2. process.env.DSH_GUARDRAILS_PYTHON，
+// 3. PATH 上的裸 `python3`（有意不探测 `python`：在受管主机上它可能是本地策略
+//    shim，而非真正的解释器），
+// 4. Windows 上的 `py -3`，
+// 5. uv 管理的解释器安装（标准 uv 数据位置）。
+// 只有在 `--version` 以 0 退出后才接受一个候选。
 //
-// Failure semantics (distinguished, per the shared failure table):
-// - executable absent (no candidate probes, spawn ENOENT) -> kind 'no-python-runtime'
-// - runtime present but the parse subprocess failed (nonzero exit, timeout,
-//   protocol damage) -> kind 'parser-failed'
-// - source failed to parse (helper reports a SyntaxError) -> fact gap 'parse-failed'
+// 失败语义（按共享失败表区分）：
+// - 可执行文件缺失（无候选探测、spawn ENOENT） -> 类型 'no-python-runtime'
+// - 运行时存在但解析子进程失败（非零退出、超时、协议损坏） -> 类型 'parser-failed'
+// - 源码解析失败（辅助脚本报告 SyntaxError） -> 事实覆盖缺口 'parse-failed'
 
 import { spawn } from 'node:child_process'
 import { readdir } from 'node:fs/promises'
@@ -31,7 +29,7 @@ import type { ProgramLimits, ProviderOutcome } from './common.js'
 const HELPER_PATH = fileURLToPath(new URL('./python-ast-helper.py', import.meta.url))
 const PROBE_TIMEOUT_MS = 3000
 
-/** A resolved Python interpreter candidate (executable + leading argv). */
+/** 一个已解析的 Python 解释器候选（可执行文件 + 前导 argv）。 */
 export interface PythonCandidate {
   executable: string
   args: string[]
@@ -77,7 +75,7 @@ function runOnce(
     let out = Buffer.alloc(0)
     let err = Buffer.alloc(0)
     let settled = false
-    // Promise settle helper: resolve and reject share one guarded call path.
+    // Promise 完成辅助函数：resolve 与 reject 共用一条带守卫的调用路径。
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const done = (fn: (value: any) => void, value: any): void => {
       if (!settled) {
@@ -125,7 +123,7 @@ function runOnce(
       done(resolve, out.toString('utf8'))
     })
     child.stdin.on('error', () => {
-      /* close handler reports the failure */
+      /* close 处理器负责上报失败 */
     })
     child.stdin.end(input)
   })
@@ -207,7 +205,7 @@ export function createPythonProvider(options: { pythonExecutable?: unknown } = {
   }
 
   return {
-    /** Parse one inline Python unit into fact objects; throws RuntimeAbsent/RuntimeFailed. */
+    /** 将一个内联 Python 单元解析为事实对象；抛出 RuntimeAbsent/RuntimeFailed。 */
     async analyze(
       source: string,
       {
@@ -223,8 +221,8 @@ export function createPythonProvider(options: { pythonExecutable?: unknown } = {
         source,
         cwd: typeof cwd === 'string' && cwd.length > 0 ? cwd : null,
         platform: platform ?? null,
-        // maxNodes is the shared remaining walker budget; the helper debits
-        // exactly the AST steps it walks and reports them back as `nodes`.
+        // maxNodes 是共享的剩余遍历器预算；辅助脚本恰好扣减它遍历的 AST 步数，
+        // 并以 `nodes` 回报。
         limits: { maxNodes: Math.min(200000, Math.max(1, limits.maxSteps)), maxFacts: 4096 },
       })
       if (signal?.aborted) throw new RuntimeFailed('cancelled')
@@ -246,7 +244,7 @@ export function createPythonProvider(options: { pythonExecutable?: unknown } = {
             : String((error as { message?: unknown } | null | undefined)?.message ?? error),
         )
       }
-      // Helper stdout is a dynamic JSON protocol boundary; its shape is validated below.
+      // 辅助脚本的 stdout 是一个动态 JSON 协议边界；其形状在下方校验。
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       let result: any
       try {

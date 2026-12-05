@@ -1,11 +1,9 @@
-// Static native rule registry: registration, lookup, uniqueness and structural
-// validation, plus a pure matcher that walks the declarative rules and falls
-// back to a trusted code handler for the parsing a rule cannot express.
+// 静态原生规则注册表：注册、查找、唯一性与结构校验，外加一个纯匹配器，它遍历
+// 声明式规则，并对规则无法表达的解析回退到受信任的代码处理器。
 //
-// The registry never authorises and never emits into an execution environment.
-// It returns structured facts/findings. Since Issue #6 stage 2 it is consulted
-// from commands.ts (via `dispatch.ts`) as the Terraform/Pulumi front door; the
-// returned facts are replayed into the analyzer env, never used to decide.
+// 注册表从不授权，也从不产出到执行环境。它返回结构化事实/发现。自 Issue #6
+// 阶段 2 起，它从 commands.ts（经 `dispatch.ts`）作为 Terraform/Pulumi 前门被
+// 查询；返回的事实被回放进分析器 env，绝不用于决策。
 
 import {
   RuleValidationError,
@@ -59,7 +57,7 @@ interface ValidatedPack {
   readonly entries: readonly RuleEntry[]
 }
 
-/** Structurally validate a pack and return normalised copies plus its entries. */
+/** 结构校验一个规则包，返回归一化副本及其条目。 */
 function validatePack(input: unknown, path: string): ValidatedPack {
   if (!isPlainObject(input)) invalid(path, 'expected an object')
   const pack = input
@@ -94,7 +92,7 @@ function validatePack(input: unknown, path: string): ValidatedPack {
 
   const entries: RuleEntry[] = [...rules, ...analyzers, ...policies]
 
-  // Reference legality: a policy may only consume rules/analyzers in its own pack.
+  // 引用合法性：策略只能消费本规则包内的规则/分析器。
   const declared = new Set<string>([...rules.map((rule) => rule.id), ...analyzers.map((analyzer) => analyzer.id)])
   for (const policy of policies) {
     for (const reference of policy.appliesTo) {
@@ -121,7 +119,7 @@ export interface RegistryOptions {
   readonly packs?: readonly Pack[]
 }
 
-/** Static registry of native rule packs. Ids are unique per registry instance. */
+/** 原生规则包的静态注册表。id 在每个注册表实例内唯一。 */
 export class NativeRegistry {
   private readonly packs: Pack[] = []
   private readonly entries = new Map<string, RuleEntry>()
@@ -132,7 +130,7 @@ export class NativeRegistry {
     for (const pack of options.packs ?? []) this.register(pack)
   }
 
-  /** Register one pack. Throws `RuleValidationError` on any invalid item. */
+  /** 注册一个规则包。任何无效项都会抛出 `RuleValidationError`。 */
   register(pack: Pack): this {
     const { pack: normalised, entries } = validatePack(pack, `pack(${String((pack as { id?: unknown }).id)})`)
 
@@ -162,22 +160,22 @@ export class NativeRegistry {
     return this
   }
 
-  /** Look up any rule/analyzer/policy by its stable id. */
+  /** 按稳定 id 查找任意规则/分析器/策略。 */
   get(id: string): RuleEntry | undefined {
     return this.entries.get(id)
   }
 
-  /** All registered packs (normalised copies). */
+  /** 所有已注册的规则包（归一化副本）。 */
   list(): readonly Pack[] {
     return this.packs
   }
 
-  /** Every entry id currently registered (for uniqueness inspection). */
+  /** 当前注册的每个条目 id（用于唯一性检查）。 */
   ids(): readonly string[] {
     return [...this.entries.keys()]
   }
 
-  /** Match an argv vector: declarative rules first, then a code handler. */
+  /** 匹配一个 argv 向量：先声明式规则，再代码处理器。 */
   match(input: MatchInput): MatchOutcome {
     const program = input.program.toLowerCase()
     const rules = this.rulesByProgram.get(program) ?? []
@@ -208,7 +206,7 @@ export class NativeRegistry {
     return { status: 'no-match' }
   }
 
-  /** Convenience: the structured facts/findings a match produces (empty if none). */
+  /** 便捷方法：匹配产出的结构化事实/发现（没有则为空）。 */
   collect(input: MatchInput): { facts: readonly NativeFact[]; findings: readonly NativeFinding[] } {
     const outcome = this.match(input)
     if (outcome.status === 'hit') return { facts: outcome.facts, findings: outcome.findings }
@@ -228,7 +226,7 @@ function toHandlerInput(input: MatchInput): HandlerInput {
   }
 }
 
-/** Fill any envelope fields a code handler omitted so facts are self-describing. */
+/** 填充代码处理器省略的信封字段，使事实自描述。 */
 function stampFact(fact: NativeFact, input: MatchInput): NativeFact {
   return {
     ...fact,
@@ -238,8 +236,8 @@ function stampFact(fact: NativeFact, input: MatchInput): NativeFact {
   }
 }
 
-/** Factory used by tests; the production front door builds its registry with
- * `createPilotRegistry()` in `dispatch.ts`. */
+/** 供测试使用的工厂；生产前门用 `dispatch.ts` 中的 `createPilotRegistry()` 构建
+ * 其注册表。 */
 export function createRegistry(packs: readonly Pack[] = []): NativeRegistry {
   return new NativeRegistry({ packs })
 }

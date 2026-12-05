@@ -1,12 +1,10 @@
-// Trusted code-handler bridge for the pilot packs. The declarative rules cover
-// the simple literal forms; the remaining/complex forms (dynamic operands,
-// unenumerated flag combinations, exit paths) are delegated to the EXISTING
-// trusted handler in commands-remote.js rather than reimplemented here. This is
-// reuse, not a parallel parser: the production module stays the single source of
-// truth for those forms.
+// 试点规则包的受信任代码处理器桥。声明式规则覆盖简单字面形态；其余/复杂形态
+//（动态操作数、未枚举的标志组合、退出路径）委托给 commands-remote.js 中既有的
+// 受信任处理器，而不是在此重新实现。这是复用，不是并行解析器：生产模块仍是那些
+// 形态的唯一事实源。
 //
-// The bridge only captures the handler's structured output (facts/findings); it
-// never turns an outcome into a decision and never calls an execution tool.
+// 本桥只捕获处理器的结构化输出（事实/发现）；绝不把结果变成决策，也绝不调用
+// 执行工具。
 
 import type { HandlerInput, HandlerResult, NativeFact, NativeFinding } from '../types.js'
 import { resolveRemoteCommand } from '../../commands-remote.js'
@@ -25,8 +23,8 @@ interface CaptureEnv {
   child(): void
 }
 
-/** Run the existing remote handler for `program` and return its structured
- * facts/findings. Domain, origin and condition come from the request envelope. */
+/** 为 `program` 运行既有的远程处理器，并返回其结构化事实/发现。domain、来源和
+ * condition 来自请求信封。 */
 export function delegateRemote(program: string, input: HandlerInput): HandlerResult {
   const facts: NativeFact[] = []
   const findings: NativeFinding[] = []
