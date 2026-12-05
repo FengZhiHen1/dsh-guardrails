@@ -4153,6 +4153,7 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
       context: unit.context,
       origin: origin as Record<string, unknown> | undefined,
       condition: unit.condition,
+      enabledPacks: env.domainPacks,
     })
     if (facts) {
       for (const fact of facts) {

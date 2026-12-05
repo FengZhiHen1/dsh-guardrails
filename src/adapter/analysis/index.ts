@@ -114,6 +114,8 @@ interface FactOptions {
 interface AnalyzerEnv {
   [key: string]: unknown
   signal: AbortSignal
+  /** 本次调用生效的可选领域识别包 id；命令目录据此决定原生增量分析是否参与。 */
+  domainPacks: readonly string[]
   gap(kind: string, origin?: unknown): void
   operation(action: string, target: unknown, options?: FactOptions): void
   candidate(kind: unknown, reason: unknown, knownScope?: unknown, origin?: unknown): void
@@ -133,6 +135,12 @@ interface ExecutionAnalyzerOptions {
   limits?: Partial<Limits>
   shell?: AnalyzerProvider
   program?: AnalyzerProvider
+}
+
+/** 单次 analyze 调用的选项；`domainPacks` 是调用级有效配置中的可选领域包集合。 */
+export interface AnalyzeCallOptions {
+  signal?: AbortSignal
+  domainPacks?: readonly string[]
 }
 
 // 临时上限在发布测量尚未就绪期间让分析保持有界。
@@ -300,7 +308,10 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
     ['typescript', programAnalyzer],
   ])
 
-  async function analyze(input: UnitInput, { signal: callerSignal }: { signal?: AbortSignal } = {}) {
+  async function analyze(input: UnitInput, { signal: callerSignal, domainPacks }: AnalyzeCallOptions = {}) {
+    const enabledPacks: readonly string[] = Array.isArray(domainPacks)
+      ? domainPacks.filter((id): id is string => typeof id === 'string')
+      : []
     const timeout = AbortSignal.timeout(limits.timeoutMs)
     const deadline = performance.now() + limits.timeoutMs
     const deadlineMs = Date.now() + limits.timeoutMs
@@ -395,6 +406,7 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
         const child = (input: UnitInput): void => enqueue(input, unit!.depth + 1)
         const env: AnalyzerEnv = {
           signal,
+          domainPacks: enabledPacks,
           gap,
           operation,
           candidate,

@@ -51,6 +51,9 @@ export interface CommandEnv {
   operation(action: string, target: unknown, options?: Record<string, unknown>): void
   candidate(kind: unknown, reason: unknown, knownScope?: unknown, origin?: unknown): void
   child(input: unknown): void
+  /** 本次调用生效的可选领域识别包 id（调用级配置快照；未启用任何包时为 []）。
+   * 命令目录据此决定是否向原生领域注册表查询增量分析。 */
+  domainPacks?: readonly string[]
 }
 
 /** 远程目录处理函数：argv 加 options 与 env，返回它是否已发出事实
