@@ -175,3 +175,46 @@ export interface EvidenceContext {
   getSystemTrees(): Promise<unknown>
   protectedPaths: Set<string>
 }
+
+/** 灾难身份命中（规则 id + 观察到的路径 + 动作）。 */
+export interface EvidenceIdentity {
+  ruleId: string
+  path: string
+  action: string
+}
+
+/** 受保护路径命中。 */
+export interface EvidenceProtectedHit {
+  path: string
+  action: string
+}
+
+/** Git 风险观察（受影响路径 + 原因）。 */
+export interface EvidenceGitRisk {
+  paths: string[]
+  reason: string
+}
+
+/**
+ * 一次取证的结构化快照（#11）：供风险裁决消费的只读结果。
+ *
+ * 区分“裁决证据”（operations / inventory / identities / protectedHits / 逐操作观测）与
+ * “仅显示或转发”的信息（exemptions / issues / 凭据标志）。分析状态与缺口原样转发。
+ * 本快照由证据层产出后视为只读，不据其展示文本做权限判定（权限归 core/decision）。
+ */
+export interface EvidenceSnapshot {
+  analysisStatus: 'complete' | 'partial' | 'fault'
+  operations: EvidenceOperation[]
+  candidates: unknown[]
+  gaps: unknown[]
+  identities: EvidenceIdentity[]
+  inventory: InventoryView
+  protectedHits: EvidenceProtectedHit[]
+  exemptions: ExemptionRecord[]
+  issues: EvidenceIssue[]
+  operationScopes: string[][]
+  operationGitEvidence: boolean[]
+  inlineCredential?: boolean
+  credentialTextMention?: boolean
+  gitRisk?: EvidenceGitRisk
+}
