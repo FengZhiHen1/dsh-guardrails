@@ -1,7 +1,7 @@
-// Scoped tests for the Python content-access facts (read-content / write-content)
-// emitted by python-ast-helper.py. Synthetic inline sources only; the analyzer
-// never executes the source and these tests create no files. This file stands
-// alone so it can cherry-pick without overlap with target-program.test.mjs.
+// Python 内容访问事实（read-content / write-content）的作用域测试，
+// 这些事实由 python-ast-helper.py 产出。仅使用合成内联源码；分析器
+// 绝不执行源码，且这些测试不创建任何文件。本文件保持
+// 独立，以便 cherry-pick 时不与 target-program.test.mjs 重叠。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createProgramAnalyzer } from '../dist/src/adapter/analysis/program.js'
@@ -194,7 +194,7 @@ pyTest('content facts do not disturb delete-sink analysis in the same unit', asy
   assert.deepEqual(ops.map(op => op.action), ['read-content', 'delete'])
 })
 
-test('pure-computation python still reports no content facts', async (t) => {
+test('纯计算型 python 仍报告无内容事实', async (t) => {
   if (!pythonReady) return t.skip(pythonSkipReason)
   const { env, facts } = makeEnv()
   await analyzer.analyze(unit('python', 'value = 40 + 2\n'), env)

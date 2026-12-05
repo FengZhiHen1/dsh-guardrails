@@ -1,10 +1,10 @@
-// Terraform/Pulumi pilot equivalence (Issue #6 stage 1). For the same argv the
-// new native registry must produce the SAME structured operation facts as the
-// existing analyzer in commands-remote.js. Simple literal forms are recognised
-// declaratively; dynamic/complex forms are delegated to the existing handler.
-// (Stage 2 wires this registry in as the production front door; this file keeps
-// the stage-1 fact-equivalence checks. See native-tf-pulumi-dispatch.test.mjs
-// for the dispatch-level integration equivalence.)
+// Terraform/Pulumi pilot 等价性（Issue #6 阶段 1）。对同一 argv，
+// 新原生注册表必须产出与 commands-remote.js 中现有分析器
+// 相同的结构化操作事实。简单的字面量形态由
+// 声明式识别；动态/复杂形态委托给现有处理器。
+// （阶段 2 将该注册表接入为生产前门；本文件保留
+// 阶段 1 的事实等价校验。派发层集成等价性见
+// native-tf-pulumi-dispatch.test.mjs。）
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -55,7 +55,7 @@ function registryFacts(registry, program, args) {
     .facts.map(project)
 }
 
-// Simple literal forms the declarative rules are expected to cover on their own.
+// 声明式规则应能自行覆盖的简单字面量形态。
 const DECLARATIVE_LITERAL = [
   ['terraform', ['destroy']],
   ['terraform', ['destroy', '-auto-approve']],
@@ -69,8 +69,8 @@ const DECLARATIVE_LITERAL = [
   ['pulumi', ['stack', 'rm']],
 ]
 
-// Complex/dynamic forms: the declarative rules defer or model nothing, and the
-// delegated code handler reproduces the existing fact (or the existing silence).
+// 复杂/动态形态：声明式规则延迟或不做建模，
+// 由委托的代码处理器复现现有事实（或保持现有的静默）。
 const DELEGATED = [
   ['terraform', ['state', 'rm', null]],
   ['terraform', ['plan']],
@@ -83,23 +83,23 @@ const DELEGATED = [
   ['pulumi', ['stack', 'rm', '--help']],
 ]
 
-test('declarative rules alone reproduce the existing facts on simple literal argv', () => {
+test('仅声明式规则即可在简单字面量 argv 上复现现有事实', () => {
   for (const [program, args] of DECLARATIVE_LITERAL) {
     const registry = new NativeRegistry({ packs: [program === 'terraform' ? terraformPack : pulumiPack] })
     assert.deepEqual(registryFacts(registry, program, args), existingFacts(program, args),
-      `${program} ${JSON.stringify(args)}: declarative facts must equal the existing analyzer`)
+      `${program} ${JSON.stringify(args)}: 声明式事实必须等于现有分析器`)
   }
 })
 
-test('the pilot registry (declarative + delegated handler) matches the existing facts everywhere', () => {
+test('pilot 注册表（声明式 + 委托处理器）处处与现有事实一致', () => {
   const registry = createPilotRegistry()
   for (const [program, args] of [...DECLARATIVE_LITERAL, ...DELEGATED]) {
     assert.deepEqual(registryFacts(registry, program, args), existingFacts(program, args),
-      `${program} ${JSON.stringify(args)}: registry facts must equal the existing analyzer`)
+      `${program} ${JSON.stringify(args)}: 注册表事实必须等于现有分析器`)
   }
 })
 
-test('simple literal forms are resolved by a declarative rule, not the handler', () => {
+test('简单字面量形态由声明式规则解析，而非处理器', () => {
   const registry = createPilotRegistry()
   const expectedRuleId = new Map([
     ['terraform destroy', 'native.terraform.destroy'],
@@ -113,27 +113,27 @@ test('simple literal forms are resolved by a declarative rule, not the handler',
     const outcome = registry.match({ program, args, dialect: 'posix', domain: 'host', context: CONTEXT, origin: ORIGIN })
     const key = [program, ...args].join(' ')
     if (expectedRuleId.has(key)) {
-      assert.equal(outcome.status, 'hit', `${key}: expected a declarative hit`)
-      assert.equal(outcome.ruleId, expectedRuleId.get(key), `${key}: must be recognised declaratively`)
+      assert.equal(outcome.status, 'hit', `${key}: 期望声明式命中`)
+      assert.equal(outcome.ruleId, expectedRuleId.get(key), `${key}: 必须被声明式识别`)
     }
   }
 })
 
-test('dynamic and unmodeled forms are delegated to the trusted handler', () => {
+test('动态与未建模形态委托给受信处理器', () => {
   const registry = createPilotRegistry()
-  // A dynamic address is a real deletion; the handler reproduces the fact.
+  // 动态地址是真实删除；处理器复现该事实。
   const dynamic = registry.match({ program: 'terraform', args: ['state', 'rm', null], dialect: 'posix', domain: 'host', context: CONTEXT, origin: ORIGIN })
   assert.equal(dynamic.status, 'hit')
   assert.equal(dynamic.ruleId, 'native.terraform.handler')
   assert.equal(dynamic.facts[0].target.knownScope[0], 'terraform state rm (selection not literal)')
 
-  // Pulumi's dynamic stack operand produces nothing in the existing handler.
+  // Pulumi 的动态 stack 操作数在现有处理器中不产生任何结果。
   const pulumiDynamic = registry.match({ program: 'pulumi', args: ['stack', 'rm', null], dialect: 'posix', domain: 'host', context: CONTEXT, origin: ORIGIN })
   assert.equal(pulumiDynamic.status, 'deferred')
   assert.deepEqual(registryFacts(registry, 'pulumi', ['stack', 'rm', null]), [])
 })
 
-test('the pilot facts carry the shared target/details contract', () => {
+test('pilot 事实携带共享的 target/details 契约', () => {
   const registry = createPilotRegistry()
   const { facts } = registry.collect({ program: 'terraform', args: ['destroy'], dialect: 'posix', domain: 'host', context: CONTEXT, origin: ORIGIN })
   assert.equal(facts.length, 1)

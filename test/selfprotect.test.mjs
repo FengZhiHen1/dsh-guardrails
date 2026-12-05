@@ -1,19 +1,19 @@
-// Process-in tests for Issue #9 stage B: minimal self-protection of the
-// `plugin_manager` tool vector. Bare Node, synthetic and harmless: a fake Cordis
-// context, an injected fake analysis pipeline, and synthetic tool calls. No DSH
-// instance is started, no profile is written, no real tool body runs.
+// Issue #9 阶段 B 的进程内测试：对
+// `plugin_manager` 工具向量的最小自我保护。裸 Node、合成且无害：伪造的 Cordis
+// 上下文、注入的伪造分析管道，以及合成工具调用。不启动 DSH
+// 实例、不写 profile、不运行真实工具主体。
 //
-// Coverage:
-//   - pure target/action classification (guardrails identity + weakening matrix)
-//   - ① plugin_manager disabling guardrails + human channel → confirm once:
-//        allowed-once releases this call; rejected refuses with 0 dispatch
-//   - ② no human channel → refuse fail-closed; delegated session → refuse
-//   - ③ enabling guardrails → pass, no ask
-//   - ④ unrelated plugin disable / remove → pass, no ask
-//   - ⑤ list_* read-only actions → pass, no ask
-//   - ⑥ non-plugin_manager tools keep their pre-existing pipeline behavior
-//   - ⑦ forced / non-configurable: minimal preset + attempts to disable, and
-//        alwaysAsk off, still never auto-allow a weakening call
+// 覆盖：
+//   - 纯目标/动作分类（guardrails 身份 + 弱化矩阵）
+//   - ① plugin_manager 禁用 guardrails + 人工通道 → 确认一次：
+//        允许一次即放行本次调用；拒绝则以 0 派发拒绝
+//   - ② 无人工通道 → 失败关闭式拒绝；委派会话 → 拒绝
+//   - ③ 启用 guardrails → 通过，不询问
+//   - ④ 无关插件禁用/移除 → 通过，不询问
+//   - ⑤ list_* 只读动作 → 通过，不询问
+//   - ⑥ 非 plugin_manager 工具保持其既有管道行为
+//   - ⑦ 强制/不可配置：minimal 预设 + 尝试禁用，并且
+//        alwaysAsk 关闭，仍绝不自动放行弱化调用
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -35,7 +35,7 @@ import {
 import { resolveEffectiveConfig, SELFPROTECT_FORCED_RULES } from '../dist/src/core/presets.js'
 
 // ---------------------------------------------------------------------------
-// Minimal fake Cordis context + injected fake pipeline (mirrors target-host).
+// 最小伪造 Cordis 上下文 + 注入的伪造管道（镜像 target-host）。
 // ---------------------------------------------------------------------------
 
 function fakeCtx({ services = {}, definitions = {} } = {}) {
@@ -100,12 +100,12 @@ function fakeDeps({ policy = { askTimeoutMs: 50, alwaysAsk: true }, verdict = { 
 
 function preExecuteOf(state) {
   const entry = state.listeners.find((listener) => listener.event === 'tools/pre-execute')
-  assert.ok(entry, 'gate must register tools/pre-execute')
+  assert.ok(entry, '门禁必须注册 tools/pre-execute')
   return entry.listener
 }
 
 function guardOf(state) {
-  assert.equal(state.guards.length, 1, 'gate must register exactly one monotonic guard')
+  assert.equal(state.guards.length, 1, '门禁必须恰好注册一个单调守卫')
   return state.guards[0]
 }
 
@@ -137,10 +137,10 @@ function mount(opts = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Pure classification: guardrails identity
+// 纯分类：guardrails 身份
 // ---------------------------------------------------------------------------
 
-test('selfprotect: identity helpers recognise guardrails and reject look-alikes', () => {
+test('selfprotect：身份辅助函数识别 guardrails 并拒绝仿冒者', () => {
   assert.equal(isGuardrailsEntryId('guardrails'), true)
   assert.equal(isGuardrailsEntryId(' Guardrails '), true)
   assert.equal(isGuardrailsEntryId('dsh-guardrails'), false)
@@ -158,10 +158,10 @@ test('selfprotect: identity helpers recognise guardrails and reject look-alikes'
 })
 
 // ---------------------------------------------------------------------------
-// Pure classification: weakening matrix
+// 纯分类：弱化矩阵
 // ---------------------------------------------------------------------------
 
-test('selfprotect: weakening actions targeting guardrails are classified', () => {
+test('selfprotect：针对 guardrails 的弱化动作被分类', () => {
   const weakening = [
     [{ action: 'set_plugin', target: 'guardrails', enabled: false }, 'set_plugin'],
     [{ action: 'set_plugin', target: 'dsh-guardrails', enabled: false }, 'set_plugin'],
@@ -179,7 +179,7 @@ test('selfprotect: weakening actions targeting guardrails are classified', () =>
   }
 })
 
-test('selfprotect: non-weakening actions are never classified', () => {
+test('selfprotect：非弱化动作从不被分类', () => {
   const benign = [
     { action: 'list_plugins' },
     { action: 'list_bundles' },
@@ -201,10 +201,10 @@ test('selfprotect: non-weakening actions are never classified', () => {
 })
 
 // ---------------------------------------------------------------------------
-// ① human channel → confirm once (grant releases this call / deny refuses)
+// ① 人工通道 → 确认一次（授予放行本次调用 / 拒绝则拒绝）
 // ---------------------------------------------------------------------------
 
-test('selfprotect ①: allowed-once releases this plugin_manager call exactly once', async () => {
+test('selfprotect ①：允许一次恰好放行本次 plugin_manager 调用', async () => {
   const requests = []
   const { run, guard, state } = mount({
     services: { approval: { config: { policy: 'ask' }, request: async (options) => { requests.push(options); return 'allowed-once' } } },
@@ -215,9 +215,9 @@ test('selfprotect ①: allowed-once releases this plugin_manager call exactly on
   assert.equal(nexted, true)
   assert.equal(requests.length, 1)
   assert.equal(requests[0].toolName, 'plugin_manager')
-  // A non-analyzed management call passes the monotonic guard untouched.
+  // 未被分析的管理调用原样通过单调守卫。
   assert.equal(guard(execution), undefined)
-  // A second, separate weakening call asks again (never a standing authorization).
+  // 第二次、独立的弱化调用会再次询问（绝不成为长期授权）。
   const second = exec({ args: { action: 'remove_bundle', target: 'dsh-guardrails' } })
   const again = await run(second)
   assert.equal(again.decision.kind, 'allow')
@@ -225,7 +225,7 @@ test('selfprotect ①: allowed-once releases this plugin_manager call exactly on
   assert.ok(state.effects.length >= 1)
 })
 
-test('selfprotect ①: rejected confirmation refuses with 0 dispatch', async () => {
+test('selfprotect ①：被拒绝的确认以 0 派发拒绝', async () => {
   const requests = []
   const { run } = mount({
     services: { approval: { config: { policy: 'ask' }, request: async (options) => { requests.push(options); return 'rejected' } } },
@@ -238,10 +238,10 @@ test('selfprotect ①: rejected confirmation refuses with 0 dispatch', async () 
 })
 
 // ---------------------------------------------------------------------------
-// ② no human channel → fail-closed; delegated → refuse
+// ② 无人工通道 → 失败关闭；委派 → 拒绝
 // ---------------------------------------------------------------------------
 
-test('selfprotect ②: no human channel refuses fail-closed with 0 dispatch', async () => {
+test('selfprotect ②：无人工通道以 0 派发失败关闭式拒绝', async () => {
   const { run } = mount({ policy: { askTimeoutMs: 50, alwaysAsk: true }, services: {} })
   const { decision, nexted } = await run(exec({ args: { action: 'set_plugin', target: 'guardrails', enabled: false } }))
   assert.equal(decision.kind, 'deny')
@@ -249,7 +249,7 @@ test('selfprotect ②: no human channel refuses fail-closed with 0 dispatch', as
   assert.match(decision.reason, /APPROVAL_UNAVAILABLE/)
 })
 
-test('selfprotect ②: a delegated subagent session cannot ask and is refused', async () => {
+test('selfprotect ②：被委派的子代理会话无法询问并被拒绝', async () => {
   const { run } = mount({
     policy: { askTimeoutMs: 50, alwaysAsk: true },
     services: {
@@ -264,10 +264,10 @@ test('selfprotect ②: a delegated subagent session cannot ask and is refused', 
 })
 
 // ---------------------------------------------------------------------------
-// ③ enabling guardrails → pass; ④ unrelated target → pass; ⑤ list_* → pass
+// ③ 启用 guardrails → 通过；④ 无关目标 → 通过；⑤ list_* → 通过
 // ---------------------------------------------------------------------------
 
-test('selfprotect ③④⑤: enabling / unrelated / read-only calls pass without any ask', async () => {
+test('selfprotect ③④⑤：启用/无关/只读调用一律通过，无需任何询问', async () => {
   const requests = []
   const { run } = mount({
     services: { approval: { config: { policy: 'ask' }, request: async (options) => { requests.push(options); return 'rejected' } } },
@@ -287,15 +287,15 @@ test('selfprotect ③④⑤: enabling / unrelated / read-only calls pass without
     assert.equal(decision.kind, 'allow', JSON.stringify(args))
     assert.equal(nexted, true, JSON.stringify(args))
   }
-  assert.equal(requests.length, 0, 'no confirmation is asked for non-weakening calls')
+  assert.equal(requests.length, 0, '非弱化调用不请求确认')
 })
 
 // ---------------------------------------------------------------------------
-// ⑥ non-plugin_manager tools keep the existing pipeline behavior
+// ⑥ 非 plugin_manager 工具保持现有管道行为
 // ---------------------------------------------------------------------------
 
-test('selfprotect ⑥: a non-plugin_manager tool is unaffected (analysis pipeline intact)', async () => {
-  // Allow path: the analysis pipeline runs and dispatch is reached.
+test('selfprotect ⑥：非 plugin_manager 工具不受影响（分析管道完好）', async () => {
+  // 放行路径：分析管道运行且到达派发。
   const allow = mount({
     definitions: { pwsh: officialDefinition('pwsh', 'command') },
     verdict: { kind: 'allow' },
@@ -303,8 +303,8 @@ test('selfprotect ⑥: a non-plugin_manager tool is unaffected (analysis pipelin
   const allowed = await allow.run(exec({ name: 'pwsh', args: { command: 'Get-Content ./a' } }))
   assert.equal(allowed.decision.kind, 'allow')
   assert.equal(allowed.nexted, true)
-  assert.equal(allow.deps.analyzer.analyzeCalls, 1) // the analysis pipeline actually ran
-  // Deny path: the same pipeline still refuses a catastrophic call with 0 dispatch.
+  assert.equal(allow.deps.analyzer.analyzeCalls, 1) // 分析管道确实运行了
+  // 拒绝路径：同一管道仍以 0 派发拒绝灾难性调用。
   const deny = mount({
     definitions: { pwsh: officialDefinition('pwsh', 'command') },
     verdict: { kind: 'deny', ruleId: 'catastrophic.device', reason: 'catastrophic device identity' },
@@ -316,16 +316,16 @@ test('selfprotect ⑥: a non-plugin_manager tool is unaffected (analysis pipelin
 })
 
 // ---------------------------------------------------------------------------
-// ⑦ forced / non-configurable: minimal preset + disable attempts still protect
+// ⑦ 强制/不可配置：minimal 预设 + 禁用尝试仍保护
 // ---------------------------------------------------------------------------
 
-test('selfprotect ⑦: the rule is non-configurable in the policy model', () => {
+test('selfprotect ⑦：该规则在策略模型中不可配置', () => {
   assert.equal(SELFPROTECT_RULES.has(SELFPROTECT_RULE_ID), true)
   assert.equal(NONCONFIGURABLE_RULES.has(SELFPROTECT_RULE_ID), true)
   assert.equal(SELFPROTECT_FORCED_RULES.includes(SELFPROTECT_RULE_ID), true)
 
-  // A profile cannot disable it via rules.<id>, nor carry it in allowOnce, nor
-  // loosen tightenOnly. Profile mode rejects the whole allowOnce key.
+  // Profile 无法通过 rules.<id> 禁用它，也无法将其纳入 allowOnce，更无法
+  // 放宽 tightenOnly。Profile 模式会拒绝整个 allowOnce 键。
   const policy = normalizePolicy({
     rules: { [SELFPROTECT_RULE_ID]: { enabled: false } },
     allowOnce: [SELFPROTECT_RULE_ID],
@@ -338,12 +338,12 @@ test('selfprotect ⑦: the rule is non-configurable in the policy model', () => 
   assert.equal(Object.hasOwn(policy.rules, SELFPROTECT_RULE_ID), false)
   assert.equal(policy.allowOnce.includes(SELFPROTECT_RULE_ID), false)
 
-  // Even under call-scoped sanitization a per-call allowOnce cannot waive it.
+  // 即便在调用级清洗下，逐调用 allowOnce 也不能豁免它。
   const callScoped = normalizePolicy({ allowOnce: [SELFPROTECT_RULE_ID] }, { callScoped: true })
   assert.ok(callScoped.configIssues.some((issue) => issue.code === 'allow-once-not-configurable'))
   assert.equal(callScoped.allowOnce.includes(SELFPROTECT_RULE_ID), false)
 
-  // Even a preset "minimal" plus a disable attempt keeps it in the forced set.
+  // 即便预设 "minimal" 加禁用尝试，它仍留在强制集内。
   const effective = resolveEffectiveConfig({
     preset: 'minimal',
     rules: { [SELFPROTECT_RULE_ID]: { enabled: false } },
@@ -351,13 +351,13 @@ test('selfprotect ⑦: the rule is non-configurable in the policy model', () => 
   assert.ok(effective.diagnostics.some((issue) => issue.code === 'rule-override-not-configurable'))
 })
 
-test('selfprotect ⑦: minimal preset + alwaysAsk off still never auto-allows', async () => {
+test('selfprotect ⑦：minimal 预设 + alwaysAsk 关闭仍绝不自动放行', async () => {
   const policy = resolveEffectiveConfig({
     preset: 'minimal',
     rules: { [SELFPROTECT_RULE_ID]: { enabled: false } },
     alwaysAsk: false,
   }).policy
-  // No human channel and ask disabled: a weakening call is refused, never allowed.
+  // 无人工通道且询问关闭：弱化调用被拒绝，绝不放行。
   const { run } = mount({ policy, services: {} })
   const { decision, nexted } = await run(exec({ args: { action: 'set_plugin', target: 'guardrails', enabled: false } }))
   assert.equal(decision.kind, 'deny')
