@@ -17,15 +17,11 @@
 // 纯函数，事实形状没有 decision/effect/allow 字段。规则在构造上就无法放宽或禁用
 // 门禁。
 
-// 归一化的操作目标由核心决策层拥有；复用此类型可保持单一领域模型，而不是并行
-// 的第二套（统一事实契约）。
-import type { OperationTarget } from '../../../core/decision.js'
+// 归一化的操作目标、执行域、方言与操作事实由 `src/core/facts.ts` 单一契约拥有；
+// 这里复用它们（并转出给既有导入方），而不是并行维护第二套定义。
+import type { Dialect, ExecutionDomain, OperationFact, RiskFinding } from '../../../core/facts.js'
 
-/** argv 向量产出时所处的执行方言。 */
-export type Dialect = 'posix' | 'powershell' | 'cmd' | 'unknown'
-
-/** 粗略的执行 domain，对应分析约定中的 context.domain。 */
-export type ExecutionDomain = 'host' | 'wsl' | 'ssh' | 'container' | 'remote' | 'unknown'
+export type { Dialect, ExecutionDomain, OperationTarget } from '../../../core/facts.js'
 
 /** 规则职责判别符。 */
 export type RuleCategory = 'command-recognition' | 'semantic-analyzer' | 'policy'
@@ -50,27 +46,14 @@ export class RuleValidationError extends Error {
 }
 
 /**
- * 规则或处理器提交的一条结构化操作事实。与分析的 `env.operation` 事实对应
- *（action/target/recursive/preview/condition 加上可选 details），并有意不含任何
- * 决策字段。
+ * 规则或处理器提交的一条结构化操作事实——即公共契约的 `OperationFact`
+ *（action/target/recursive/preview/condition 加上可选 context/details），并有意不含
+ * 任何决策字段。
  */
-export interface NativeFact {
-  readonly action: string
-  readonly target: OperationTarget
-  readonly recursive: boolean | 'unknown'
-  readonly preview: boolean
-  readonly condition: string
-  readonly domain?: ExecutionDomain
-  readonly origin?: Readonly<Record<string, unknown>>
-  readonly details?: Readonly<Record<string, unknown>>
-}
+export type NativeFact = OperationFact
 
-/** 一条结构化风险发现（`env.candidate` 形状），绝不是决策。 */
-export interface NativeFinding {
-  readonly kind: string
-  readonly reason: string
-  readonly knownScope?: readonly string[]
-}
+/** 一条结构化风险发现（`env.candidate` 形状），绝不是决策——公共契约的 `RiskFinding`。 */
+export type NativeFinding = RiskFinding
 
 /** 声明式匹配器遍历 argv 时可跳过的标志族。 */
 export interface FlagTable {

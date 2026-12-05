@@ -175,6 +175,13 @@ export class NativeRegistry {
     return [...this.entries.keys()]
   }
 
+  /** 是否有任一已注册的命令规则或语义分析器覆盖 `program`。主分派据此决定是否
+   * 查询本注册表，因此新增规则包无需在主分派里追加程序名分支。 */
+  handlesProgram(program: string): boolean {
+    const key = program.toLowerCase()
+    return this.rulesByProgram.has(key) || this.analyzersByProgram.has(key)
+  }
+
   /** 匹配一个 argv 向量：先声明式规则，再代码处理器。 */
   match(input: MatchInput): MatchOutcome {
     const program = input.program.toLowerCase()

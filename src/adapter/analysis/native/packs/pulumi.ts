@@ -45,6 +45,9 @@ const PULUMI_BOOL_FLAGS = [
   '-h',
   '--help',
 ] as const
+// 全局选项（子命令之前）与操作数选项（子命令之后）解析规则相同：只定义一次，三条
+// 规则共享同一张表，避免重复参数定义。该表逐字对齐遗留 `collectNames` 的已知选项。
+const PULUMI_FLAGS = { valueFlags: [...PULUMI_VALUE_FLAGS], boolFlags: [...PULUMI_BOOL_FLAGS] }
 
 const rules: CommandRule[] = [
   {
@@ -61,8 +64,8 @@ const rules: CommandRule[] = [
       // 声明式命中。
       caseInsensitiveFlags: false,
       caseInsensitiveTokens: true,
-      globalFlags: { valueFlags: [...PULUMI_VALUE_FLAGS], boolFlags: [...PULUMI_BOOL_FLAGS] },
-      operandFlags: { valueFlags: [...PULUMI_VALUE_FLAGS], boolFlags: [...PULUMI_BOOL_FLAGS] },
+      globalFlags: PULUMI_FLAGS,
+      operandFlags: PULUMI_FLAGS,
       previewFlags: ['--dry-run', '--dryrun', '--help'],
     },
     emit: {
@@ -87,8 +90,8 @@ const rules: CommandRule[] = [
       subcommands: ['destroy'],
       caseInsensitiveFlags: false,
       caseInsensitiveTokens: true,
-      globalFlags: { valueFlags: [...PULUMI_VALUE_FLAGS], boolFlags: [...PULUMI_BOOL_FLAGS] },
-      operandFlags: { valueFlags: [...PULUMI_VALUE_FLAGS], boolFlags: [...PULUMI_BOOL_FLAGS] },
+      globalFlags: PULUMI_FLAGS,
+      operandFlags: PULUMI_FLAGS,
       previewFlags: ['--dry-run', '--dryrun', '--help'],
     },
     emit: {
@@ -108,8 +111,8 @@ const rules: CommandRule[] = [
       subcommands: ['state', 'delete'],
       caseInsensitiveFlags: false,
       caseInsensitiveTokens: true,
-      globalFlags: { valueFlags: [...PULUMI_VALUE_FLAGS], boolFlags: [...PULUMI_BOOL_FLAGS] },
-      operandFlags: { valueFlags: [...PULUMI_VALUE_FLAGS], boolFlags: [...PULUMI_BOOL_FLAGS] },
+      globalFlags: PULUMI_FLAGS,
+      operandFlags: PULUMI_FLAGS,
       previewFlags: ['--dry-run', '--dryrun', '--help'],
     },
     emit: {

@@ -1,4 +1,12 @@
-import type { ExecutionContext } from '../context.js'
+import type {
+  CoverageIssue,
+  CoverageStatus,
+  EmittedTarget,
+  ExecutionContext,
+  GitRisk,
+  OperationIdentity,
+  ProtectedHit,
+} from '../../core/facts.js'
 
 // types — evidence 适配器共享的结构类型（evidence/index.ts +
 // evidence/inventory.ts）。
@@ -6,23 +14,19 @@ import type { ExecutionContext } from '../context.js'
 // 这些接口描述跨越“分析 → 证据”边界以及“证据编排 → 盘存”边界的对象。它们刻意保持
 // 结构化：分析层构建普通对象，而这些类型只命名 evidence 层读取或修改的字段。
 // 动态/未经证明的值保持 `unknown`，由消费方代码（规则、守卫）收窄，绝不盲目断言。
+//
+// 归一化目标与执行上下文不再在此重复定义：`EvidenceTarget`/`OperationContext` 均转出
+// `src/core/facts.ts` 的单一契约。
 
-/** 分析层产出的一个操作目标。`reason` 用于区分未知类别。 */
-export interface EvidenceTarget {
-  [key: string]: unknown
-  kind: string
-  paths?: unknown[]
-  root?: unknown
-  base?: unknown
-  maxDepth?: unknown
-  reason?: unknown
-  knownScope?: unknown[]
-}
+/** 分析层产出的一个操作目标——公共契约 `EmittedTarget`（规范化前的结构投影；
+ * 唯一规范化点为 `core/decision.ts` 的 `readTarget`）。 */
+export type EvidenceTarget = EmittedTarget
 
-/** 操作携带的执行上下文（结构化；所有字段可选）；唯一权威定义见 `../context.ts`。 */
+/** 操作携带的执行上下文（结构化；所有字段可选）；唯一权威定义见 `core/facts.ts`。 */
 export type OperationContext = ExecutionContext
 
-/** 一个已分析的操作（仅含 evidence 层消费的字段）。 */
+/** 一个已分析的操作在证据层的只读读取投影（字段多可选，因证据层对缺席字段保守
+ * 处理）；操作事实的权威定义见 `core/facts.ts` 的 `EmittedOperationFact`/`OperationFact`。 */
 export interface EvidenceOperation {
   [key: string]: unknown
   action: string
@@ -43,12 +47,8 @@ export interface EvidenceLimits {
   threshold: number
 }
 
-/** evidence 层记录的一条结构化阶段问题。 */
-export interface EvidenceIssue {
-  kind: string
-  reason?: unknown
-  path?: string
-}
+/** evidence 层记录的一条结构化检查问题——公共契约 `CoverageIssue`。 */
+export type EvidenceIssue = CoverageIssue
 
 /** 不透明的 `domain: 'fs'` provider（DSH 受管文件服务契约）。 */
 export interface FsProvider {
@@ -132,9 +132,9 @@ export interface InventoryState {
   hostVersions: string[][]
   stoppedAtThreshold: boolean
   failed: boolean
-  /** 证据层对单个操作的展示范围补充，按操作对象身份映射；只读观测，不改写分析事实本身（#10）。 */
+  /** 证据层对单个操作的展示范围补充，按操作对象身份映射；只读观测，不改写分析事实本身。 */
   operationScopes: WeakMap<object, string[]>
-  /** 证据层标记“git 证据已定范围”的操作；只读观测，不改写分析事实本身（#10）。 */
+  /** 证据层标记“git 证据已定范围”的操作；只读观测，不改写分析事实本身。 */
   gitEvidenceOps: WeakSet<object>
 }
 
@@ -176,34 +176,24 @@ export interface EvidenceContext {
   protectedPaths: Set<string>
 }
 
-/** 灾难身份命中（规则 id + 观察到的路径 + 动作）。 */
-export interface EvidenceIdentity {
-  ruleId: string
-  path: string
-  action: string
-}
+/** 灾难身份命中——公共契约 `OperationIdentity`。 */
+export type EvidenceIdentity = OperationIdentity
 
-/** 受保护路径命中。 */
-export interface EvidenceProtectedHit {
-  path: string
-  action: string
-}
+/** 受保护路径命中——公共契约 `ProtectedHit`。 */
+export type EvidenceProtectedHit = ProtectedHit
 
-/** Git 风险观察（受影响路径 + 原因）。 */
-export interface EvidenceGitRisk {
-  paths: string[]
-  reason: string
-}
+/** Git 风险观察——公共契约 `GitRisk`。 */
+export type EvidenceGitRisk = GitRisk
 
 /**
- * 一次取证的结构化快照（#11）：供风险裁决消费的只读结果。
+ * 一次取证的结构化快照：供风险裁决消费的只读结果。
  *
  * 区分“裁决证据”（operations / inventory / identities / protectedHits / 逐操作观测）与
  * “仅显示或转发”的信息（exemptions / issues / 凭据标志）。分析状态与缺口原样转发。
  * 本快照由证据层产出后视为只读，不据其展示文本做权限判定（权限归 core/decision）。
  */
 export interface EvidenceSnapshot {
-  analysisStatus: 'complete' | 'partial' | 'fault'
+  analysisStatus: CoverageStatus
   operations: EvidenceOperation[]
   candidates: unknown[]
   gaps: unknown[]

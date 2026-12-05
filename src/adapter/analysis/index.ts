@@ -7,6 +7,7 @@ import { createShellAnalyzer } from './shell.js'
 import { createProgramAnalyzer } from './program.js'
 import { inlineCredentialDecision } from '../../core/redaction.js'
 import { textMentionsCredential } from '../../core/rules.js'
+import type { CoverageGap, CoverageStatus, EmittedOperationFact, ExecutionCondition } from '../../core/facts.js'
 import type { ExecutionContext } from '../context.js'
 
 /** 单个分析器实例的有界资源包络。 */
@@ -65,17 +66,9 @@ interface Frame {
   source: InnerSource
 }
 
-/** 一条已发出的操作事实。 */
-interface Operation {
-  action: string
-  target: unknown
-  context: UnitContext
-  origin: Record<string, unknown>
-  condition: string
-  recursive: boolean | 'unknown'
-  preview: boolean
-  details?: unknown
-}
+/** 一条已发出的操作事实——公共契约 `EmittedOperationFact`（`target` 为规范化前的
+ * 动态值）。唯一权威定义见 `src/core/facts.ts`。 */
+type Operation = EmittedOperationFact
 
 interface Candidate {
   kind: unknown
@@ -84,14 +77,11 @@ interface Candidate {
   origin: Record<string, unknown>
 }
 
-interface Gap {
-  kind: string
-  unitId?: string
-  origin?: unknown
-}
+/** 一条覆盖缺口——公共契约 `CoverageGap`。 */
+type Gap = CoverageGap
 
 interface AnalysisResult {
-  status: 'complete' | 'partial' | 'fault'
+  status: CoverageStatus
   operations: Operation[]
   candidates: Candidate[]
   gaps: Gap[]
@@ -161,7 +151,7 @@ const DEFAULT_LIMITS: Limits = Object.freeze({
 
 class LocalBudgetError extends Error {}
 
-function combineCondition(left: string | undefined, right: string | undefined): string {
+function combineCondition(left: string | undefined, right: string | undefined): ExecutionCondition {
   if (left === 'unknown' || right === 'unknown') return 'unknown'
   if (left === 'possible' || right === 'possible') return 'possible'
   return 'certain'
