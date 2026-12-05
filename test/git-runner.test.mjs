@@ -6,7 +6,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { createGitEnvironment, gitTimeoutRemaining, runGitCli } from '../dist/src/adapter/evidence/git-runner.js'
+import { checkoutRefState, createGitEnvironment, gitTimeoutRemaining, runGitCli } from '../dist/src/adapter/evidence/git-runner.js'
 
 test('createGitEnvironment 净化继承的 GIT_* 并设置只读约束', () => {
   const prev = process.env.GIT_DIR
@@ -71,4 +71,48 @@ test('runGitCli 在临时仓库执行真实只读 git 并归一化 stdout（#12�
     }),
     '不存在的 ref 应抛错而非返回空',
   )
+})
+
+test('checkoutRefState 经注入 run 判定 ref/not-ref/unknown/超时（#12）', async () => {
+  const base = { cwd: '/r', name: 'main', deadlineAt: Date.now() + 10_000 }
+  // 有输出 -> ref；空/空白输出 -> not-ref。
+  assert.deepEqual(await checkoutRefState({ ...base, run: async () => ({ stdout: 'abc\n' }) }), { state: 'ref' })
+  assert.deepEqual(await checkoutRefState({ ...base, run: async () => ({ stdout: '' }) }), { state: 'not-ref' })
+  assert.deepEqual(await checkoutRefState({ ...base, run: async () => ({ stdout: '  \n' }) }), { state: 'not-ref' })
+  // 退出 1 -> 已证实的非 ref；其他退出码 -> unknown（失败关闭）。
+  const code1 = Object.assign(new Error('x'), { code: 1 })
+  assert.deepEqual(
+    await checkoutRefState({
+      ...base,
+      run: async () => {
+        throw code1
+      },
+    }),
+    { state: 'not-ref' },
+  )
+  const code128 = Object.assign(new Error('x'), { code: 128 })
+  assert.deepEqual(
+    await checkoutRefState({
+      ...base,
+      run: async () => {
+        throw code128
+      },
+    }),
+    { state: 'unknown', reason: 'rev-parse exit 128' },
+  )
+  // 截止已过期：直接 unknown(deadline)，且不调用 run。
+  let called = false
+  assert.deepEqual(
+    await checkoutRefState({
+      cwd: '/r',
+      name: 'main',
+      deadlineAt: Date.now() - 1_000,
+      run: async () => {
+        called = true
+        return { stdout: 'x' }
+      },
+    }),
+    { state: 'unknown', reason: 'deadline' },
+  )
+  assert.equal(called, false)
 })
