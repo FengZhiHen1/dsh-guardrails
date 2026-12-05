@@ -39,7 +39,6 @@ import {
 import {
   COUNT_THRESHOLD,
   createInventoryState,
-  finalizeInventory,
   grantDirectoryExemptions,
   noteUnknown,
   observeOperation,
@@ -61,6 +60,7 @@ import type {
 } from './types.js'
 import type { WindowsInventory } from '../windows-devices.js'
 import { MUTATING_ACTIONS, knownScopeOf, scopesOverlap as scopesOverlapWith, type ScopeLike } from './write-scope.js'
+import { assembleEvidenceSnapshot } from './snapshot.js'
 
 const DEFAULT_LIMITS = Object.freeze({
   deadlineMs: 5_000, // 整个收集的截止时间（与每次探测和遍历共享）
@@ -396,66 +396,6 @@ async function collect({
     operationGitEvidence,
     gitRisk: gitRisk ?? undefined,
   })
-}
-
-/**
- * 把盘存状态与分析事实组装成只读的结构化证据快照（#11：单一快照装配点，降低 collect 耦合）。
- * 证据层拥有的裁决/展示数据在此冻结；分析事实由 #10 只读契约保护，不在本轮冻结。
- */
-function assembleEvidenceSnapshot(
-  state: InventoryState,
-  analysis: AnalysisLike,
-  extras: {
-    identities: EvidenceSnapshot['identities']
-    protectedHits: EvidenceSnapshot['protectedHits']
-    issues: EvidenceSnapshot['issues']
-    operationScopes: string[][]
-    operationGitEvidence: boolean[]
-    gitRisk: EvidenceSnapshot['gitRisk']
-  },
-): EvidenceSnapshot {
-  const snapshot: EvidenceSnapshot = {
-    analysisStatus: analysis.status,
-    operations: analysis.operations,
-    candidates: analysis.candidates,
-    gaps: analysis.gaps,
-    identities: extras.identities,
-    inventory: finalizeInventory(state),
-    protectedHits: extras.protectedHits,
-    exemptions: state.exemptions,
-    issues: extras.issues,
-    operationScopes: extras.operationScopes,
-    operationGitEvidence: extras.operationGitEvidence,
-  }
-  // 宿主机收集原样转发分析凭据标志（凭据面）。
-  if (analysis.inlineCredential !== undefined) snapshot.inlineCredential = analysis.inlineCredential
-  if (analysis.credentialTextMention !== undefined) snapshot.credentialTextMention = analysis.credentialTextMention
-  if (extras.gitRisk) snapshot.gitRisk = extras.gitRisk
-  freezeEvidenceSnapshot(snapshot)
-  return snapshot
-}
-
-/** 递归冻结对象图（容忍循环与已冻结值）。 */
-function deepFreeze<T>(value: T): T {
-  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
-    Object.freeze(value)
-    for (const key of Object.keys(value as Record<string, unknown>)) {
-      deepFreeze((value as Record<string, unknown>)[key])
-    }
-  }
-  return value
-}
-
-/** 冻结证据快照里由证据层拥有的裁决/展示数据，防止下游误改（分析事实不在此冻结）。 */
-function freezeEvidenceSnapshot(snapshot: EvidenceSnapshot): void {
-  deepFreeze(snapshot.inventory)
-  deepFreeze(snapshot.identities)
-  deepFreeze(snapshot.protectedHits)
-  deepFreeze(snapshot.exemptions)
-  deepFreeze(snapshot.issues)
-  deepFreeze(snapshot.operationScopes)
-  deepFreeze(snapshot.operationGitEvidence)
-  if (snapshot.gitRisk) deepFreeze(snapshot.gitRisk)
 }
 
 // --- 灾难身份 ----------------------------------------------------
