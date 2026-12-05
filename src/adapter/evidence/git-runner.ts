@@ -50,3 +50,46 @@ export async function runGitCli(
   const { stdout } = await runFile('git', argv, { shell: false, windowsHide: true, ...options })
   return typeof stdout === 'string' ? stdout : String(stdout ?? '')
 }
+
+/** checkout 歧义 ref 探测的逐调用超时上限与输出上限。 */
+const CHECKOUT_TIMEOUT_MS = 10_000
+const CHECKOUT_MAX_BUFFER = 1 << 20
+
+/** 读取错误的 `code`（回退 `name`），且不收窄 catch 值。 */
+function probeErrorCode(error: unknown): unknown {
+  const value = error as { code?: unknown; name?: unknown } | null | undefined
+  return value?.code ?? value?.name
+}
+
+/** `name` 在 `cwd` 中是否为 ref（分支/标签/提交）：只读 `rev-parse --verify --quiet`。
+ * 解析为提交（退出 0 且有输出）→ `{state:'ref'}`；不解析（退出 1/空输出）→ `{state:'not-ref'}`；
+ * 真实失败或错过截止时间 → `{state:'unknown'}`（失败关闭）。集中此只读探测（#12）。 */
+export async function checkoutRefState({
+  cwd,
+  name,
+  deadlineAt,
+  signal,
+  run,
+}: {
+  cwd: string
+  name: string
+  deadlineAt: number
+  signal?: AbortSignal
+  run?: (argv: string[], options: { timeout: number }) => Promise<{ stdout?: unknown }>
+}): Promise<{ state: string; reason?: string }> {
+  const timeout = gitTimeoutRemaining(deadlineAt, CHECKOUT_TIMEOUT_MS, { zeroWhenExpired: true })
+  if (timeout === 0) return { state: 'unknown', reason: 'deadline' }
+  const argv = ['-C', cwd, 'rev-parse', '--verify', '--quiet', `${name}^{commit}`]
+  try {
+    const stdout =
+      typeof run === 'function'
+        ? String((await run(argv, { timeout })).stdout ?? '')
+        : await runGitCli(argv, { timeout, maxBuffer: CHECKOUT_MAX_BUFFER, signal, env: createGitEnvironment() })
+    return stdout.trim() !== '' ? { state: 'ref' } : { state: 'not-ref' }
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason ?? error
+    const code = probeErrorCode(error)
+    if (code === 1) return { state: 'not-ref' }
+    return { state: 'unknown', reason: code != null ? `rev-parse exit ${String(code)}` : 'rev-parse failed' }
+  }
+}
