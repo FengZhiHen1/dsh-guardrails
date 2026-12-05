@@ -1,4 +1,4 @@
-// #11/#12：identity.gitCommonDir 的状态映射确定性单测。
+// gitCommonDir 状态映射的确定性单测。
 // 通过既有的 `run` 注入缝隙模拟 Git 探测，不依赖真实 Git 或真实间歇：
 // 成功目录 -> 真实路径；空结果 / 探测失败 / 过期截止 -> null（失败关闭，绝不作身份）。
 import test from 'node:test'
