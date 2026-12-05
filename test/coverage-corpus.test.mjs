@@ -124,3 +124,52 @@ for (const domain of DOMAINS) {
     for (const entry of entries) await assertCase(entry)
   })
 }
+
+// #8：在既有事实基线之上，额外断言与安全语义相关的执行域、平台、条件与来源，
+// 并补充「同一命令跨执行域」对照，说明「无最终裁决期望」用例的适用边界。
+test('覆盖语料：操作事实的执行域/平台/条件/来源合法，且同一命令跨执行域事实一致', async () => {
+  const KNOWN_DOMAINS = new Set(['host', 'wsl', 'ssh', 'container', 'remote', 'unknown', 'fs'])
+  const KNOWN_PLATFORMS = new Set([undefined, 'linux', 'win32', 'darwin'])
+  const CONDITIONS = new Set(['certain', 'possible', 'unknown'])
+  let withDecision = 0
+  let withoutDecision = 0
+  for (const entry of corpus) {
+    const { analysis } = await evaluate(entry)
+    for (const operation of analysis.operations) {
+      // 执行域/平台：合法枚举值（合成证据，不涉及真实取证）。
+      assert.ok(KNOWN_DOMAINS.has(operation.context?.domain), `${entry.id}: 执行域 ${operation.context?.domain}`)
+      assert.ok(KNOWN_PLATFORMS.has(operation.context?.platform), `${entry.id}: 平台 ${operation.context?.platform}`)
+      // 条件：固定枚举，绝不出现其它值。
+      assert.ok(CONDITIONS.has(operation.condition), `${entry.id}: 条件 ${operation.condition}`)
+      // 来源：来自语料入口，且保留 origin 对象。
+      assert.equal(operation.origin?.entry, 'coverage-corpus', `${entry.id}: 来源`)
+    }
+    if (entry.expect.decision) withDecision += 1
+    else withoutDecision += 1
+  }
+  // 无最终裁决期望的用例属于「仅锁定事实/覆盖」的边界：不因此断言放行/确认/拒绝。
+  assert.ok(withDecision > 0, '需要带最终裁决期望的用例')
+  assert.ok(withoutDecision > 0, '需要记录无最终裁决期望用例的边界')
+
+  // 同一命令跨执行域对照：action/recursive/preview 在各域一致（命令语义不随域变化），
+  // 而目标解析按域保守化——宿主机域解析出具体目标，非宿主机域（wsl/ssh/container）
+  // 无法静态证明范围，故目标保守记为 unknown（导致确认而非误放行）。
+  const text = 'rm -rf /tmp/fixture-target'
+  const shapes = []
+  for (const domain of ['host', 'wsl', 'ssh', 'container']) {
+    const analysis = await analyzer.analyze({
+      source: { kind: 'inline', text },
+      language: 'bash',
+      context: { domain, platform: 'linux', cwd: '/fixture' },
+      origin: { entry: 'coverage-corpus' },
+    })
+    assert.ok(analysis.operations.length > 0, `跨域对照：${domain} 应识别删除操作`)
+    for (const operation of analysis.operations) {
+      assert.equal(operation.context.domain, domain, `跨域对照：${domain} 上下文`)
+      if (domain === 'host') assert.notEqual(operation.target.kind, 'unknown', '宿主机域应解析出具体目标')
+      else assert.equal(operation.target.kind, 'unknown', '非宿主机域目标应保守为 unknown')
+    }
+    shapes.push(JSON.stringify(analysis.operations.map((op) => ({ action: op.action, recursive: op.recursive, preview: op.preview }))))
+  }
+  for (const shape of shapes) assert.equal(shape, shapes[0], '同一命令跨执行域的操作语义（action/recursive/preview）应一致')
+})
