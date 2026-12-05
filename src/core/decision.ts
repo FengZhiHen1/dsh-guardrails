@@ -306,7 +306,13 @@ export const SELFPROTECT_RULES: Set<string> = new Set([SELFPROTECT_RULE_ID])
 
 export const NONCONFIGURABLE_RULES = new Set([...CATASTROPHIC_RULES, CHECK_FAILED_RULE, ...SELFPROTECT_RULES])
 
-const DELETION_ACTIONS: Set<string> = new Set(['delete', 'move-source', 'git-clean', 'git-restore', 'git-worktree-remove'])
+const DELETION_ACTIONS: Set<string> = new Set([
+  'delete',
+  'move-source',
+  'git-clean',
+  'git-restore',
+  'git-worktree-remove',
+])
 const GIT_OP_RULES: Record<string, string> = {
   'git-clean': 'data.git.clean',
   'git-restore': 'data.git.restore',
@@ -384,7 +390,8 @@ const RULE_META: Record<string, RuleMeta> = {
     next: 'Use runtime credential injection or a check that reports only non-secret status; if confirmed, approval applies only to this call.',
   },
   'credential.file.mutate': {
-    effect: 'Requires a one-time, time-limited confirmation before a protected file is written, cleared, deleted or moved.',
+    effect:
+      'Requires a one-time, time-limited confirmation before a protected file is written, cleared, deleted or moved.',
     next: 'Do not modify credential files through agent tools; approval applies only to this call, or ask the user to make the change manually.',
   },
   'credential.inline': {
@@ -404,7 +411,8 @@ const RULE_META: Record<string, RuleMeta> = {
     next: 'This is an internal guard failure with no action available to you; report it to the user with this rule id.',
   },
   'selfprotect.guardrails-disable': {
-    effect: 'A management call would disable, remove or replace dsh-guardrails itself. This protection is not configurable; it requires a one-time human confirmation.',
+    effect:
+      'A management call would disable, remove or replace dsh-guardrails itself. This protection is not configurable; it requires a one-time human confirmation.',
     next: 'Ask the user to confirm from a desktop or Web session. This approval applies to this call only; nothing is changed without it.',
   },
 }
@@ -419,7 +427,8 @@ const GENERIC_META: RuleMeta = {
  * Pure string table: no I/O, no DSH objects. */
 const STAGE_META: Record<string, RuleMeta> = {
   GUARD_SCOPE_CHANGED: {
-    effect: 'The operation or its target set changed between the confirmation and dispatch (files, script or manifest contents, or the analysis itself).',
+    effect:
+      'The operation or its target set changed between the confirmation and dispatch (files, script or manifest contents, or the analysis itself).',
     next: 'Nothing was executed. Re-issue the call and confirm the scope shown at that time.',
   },
   GUARD_RECHECK_FAILED: {
@@ -463,7 +472,8 @@ const STAGE_META: Record<string, RuleMeta> = {
     next: 'Nothing was executed. Re-issue the call unchanged; if it repeats, report it with this rule id (the guard lost its check state).',
   },
   GUARD_DECISION_INVALID: {
-    effect: 'An internal guard invariant failed (the policy decision was not a valid verdict), so the call was not dispatched.',
+    effect:
+      'An internal guard invariant failed (the policy decision was not a valid verdict), so the call was not dispatched.',
     next: 'Nothing was executed. This is an internal guard failure with no action available to you; report it to the user with this rule id.',
   },
   GUARD_RENDER_FAILED: {
@@ -471,7 +481,8 @@ const STAGE_META: Record<string, RuleMeta> = {
     next: 'Nothing was executed. This is an internal guard failure with no action available to you; report it to the user with this rule id.',
   },
   GUARD_CONFIRM_UNSCOPED: {
-    effect: 'An internal guard invariant failed (a confirmation arrived without a concrete scope), so the call was not dispatched.',
+    effect:
+      'An internal guard invariant failed (a confirmation arrived without a concrete scope), so the call was not dispatched.',
     next: 'Nothing was executed. This is an internal guard failure with no action available to you; report it to the user with this rule id.',
   },
   'git-evidence': {
@@ -534,7 +545,10 @@ function copyStrings(value: unknown, cap = ARRAY_CAP): [string[], boolean] {
   let truncated = false
   for (const entry of value) {
     if (typeof entry !== 'string') continue
-    if (items.length >= cap) { truncated = true; break }
+    if (items.length >= cap) {
+      truncated = true
+      break
+    }
     items.push(entry)
   }
   return [items, truncated]
@@ -543,8 +557,14 @@ function copyStrings(value: unknown, cap = ARRAY_CAP): [string[], boolean] {
 /** A marked/allowlist path: bounded, absolute, wildcard-free exact file path
  * (same acceptance shape as 规则模型 sensitiveFiles). */
 function validExactPath(value: unknown): boolean {
-  return typeof value === 'string' && value.trim() !== '' && value.length <= PATH_LENGTH_MAX &&
-    !value.includes('\0') && !/[*?]/.test(value) && isAbsolutePath(value)
+  return (
+    typeof value === 'string' &&
+    value.trim() !== '' &&
+    value.length <= PATH_LENGTH_MAX &&
+    !value.includes('\0') &&
+    !/[*?]/.test(value) &&
+    isAbsolutePath(value)
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -557,7 +577,14 @@ const MARKED_LIST_MAX = 1024
 const ALLOW_ONCE_MAX = 64
 const DETAIL_MAX = 64
 const KNOWN_POLICY_KEYS = new Set([
-  'sensitiveFiles', 'builtinSensitiveAsk', 'askTimeoutMs', 'alwaysAsk', 'rules', 'allowOnce', 'tightenOnly', 'configIssues',
+  'sensitiveFiles',
+  'builtinSensitiveAsk',
+  'askTimeoutMs',
+  'alwaysAsk',
+  'rules',
+  'allowOnce',
+  'tightenOnly',
+  'configIssues',
 ])
 
 /** Documented configurable rule ids (规则模型 rule catalog). Per-rule config and
@@ -565,10 +592,18 @@ const KNOWN_POLICY_KEYS = new Set([
  * configurable. Restricting the dictionary to this fixed set also keeps prototype keys
  * such as `__proto__` out of policy.rules (plain-object assignments only, serializable). */
 export const CONFIGURABLE_RULES = new Set([
-  'data.delete.ordinary', 'data.delete.bulk', 'data.delete.dynamic', 'data.move.source',
-  'data.git.clean', 'data.git.restore', 'data.git.worktree',
-  'credential.file.read', 'credential.file.mutate', 'credential.inline',
-  'execution.unverified-effect', 'execution.dynamic-command',
+  'data.delete.ordinary',
+  'data.delete.bulk',
+  'data.delete.dynamic',
+  'data.move.source',
+  'data.git.clean',
+  'data.git.restore',
+  'data.git.worktree',
+  'credential.file.read',
+  'credential.file.mutate',
+  'credential.inline',
+  'execution.unverified-effect',
+  'execution.dynamic-command',
 ])
 
 const clampDetail = (value: unknown): string => {
@@ -588,7 +623,9 @@ function issueCollector() {
       if (entry) entry.count += count
       else map.set(key, { code, ...(detail === undefined ? {} : { detail }), count })
     },
-    list(): ConfigIssue[] { return [...map.values()] },
+    list(): ConfigIssue[] {
+      return [...map.values()]
+    },
   }
 }
 
@@ -635,8 +672,14 @@ export function normalizePolicy(config: unknown, options: { callScoped?: boolean
     } else {
       let dropped = 0
       for (const entry of config.sensitiveFiles) {
-        if (policy.sensitiveFiles.length >= MARKED_LIST_MAX) { dropped += 1; continue }
-        if (!validExactPath(entry)) { dropped += 1; continue }
+        if (policy.sensitiveFiles.length >= MARKED_LIST_MAX) {
+          dropped += 1
+          continue
+        }
+        if (!validExactPath(entry)) {
+          dropped += 1
+          continue
+        }
         if (!policy.sensitiveFiles.includes(entry)) policy.sensitiveFiles.push(entry)
       }
       if (dropped > 0) issues.add('sensitive-files-dropped', undefined, dropped)
@@ -697,8 +740,14 @@ export function normalizePolicy(config: unknown, options: { callScoped?: boolean
             const list: string[] = []
             let dropped = 0
             for (const item of raw.allowlist) {
-              if (list.length >= MARKED_LIST_MAX) { dropped += 1; continue }
-              if (!validExactPath(item)) { dropped += 1; continue }
+              if (list.length >= MARKED_LIST_MAX) {
+                dropped += 1
+                continue
+              }
+              if (!validExactPath(item)) {
+                dropped += 1
+                continue
+              }
               if (!list.includes(item)) list.push(item)
             }
             if (dropped > 0) issues.add('rule-allowlist-dropped', clampDetail(id), dropped)
@@ -722,8 +771,14 @@ export function normalizePolicy(config: unknown, options: { callScoped?: boolean
     } else {
       let dropped = 0
       for (const item of config.allowOnce) {
-        if (policy.allowOnce.length >= ALLOW_ONCE_MAX) { dropped += 1; continue }
-        if (typeof item !== 'string' || item.trim() === '') { dropped += 1; continue }
+        if (policy.allowOnce.length >= ALLOW_ONCE_MAX) {
+          dropped += 1
+          continue
+        }
+        if (typeof item !== 'string' || item.trim() === '') {
+          dropped += 1
+          continue
+        }
         if (NONCONFIGURABLE_RULES.has(item)) {
           issues.add('allow-once-not-configurable', clampDetail(item))
           continue
@@ -763,8 +818,11 @@ function matchesBuiltin(rawPath: string, fold: boolean): boolean {
   if (CRED_BASENAME_PREFIXES.some((prefix) => baseKey.startsWith(`${prefix}.`))) return true
   // Windows 下路径段已折叠为小写，combo 条目也需同向折叠后比较（与 rules.js 名单注释一致）。
   const tail = fold ? segs.map((segment) => segment.toLowerCase()) : segs
-  return CRED_COMBOS.some((combo) => combo.length <= tail.length &&
-    combo.every((part, index) => (fold ? part.toLowerCase() : part) === tail[tail.length - combo.length + index]))
+  return CRED_COMBOS.some(
+    (combo) =>
+      combo.length <= tail.length &&
+      combo.every((part, index) => (fold ? part.toLowerCase() : part) === tail[tail.length - combo.length + index]),
+  )
 }
 
 function matchesMarked(rawPath: string, sensitiveFiles: string[], fold: boolean): boolean {
@@ -781,7 +839,8 @@ function matchesMarked(rawPath: string, sensitiveFiles: string[], fold: boolean)
  * strictly, anything unknown folds (protective direction).
  */
 export function isProtectedPath(rawPath: unknown, rawPolicy: unknown, platform: unknown): boolean {
-  if (typeof rawPath !== 'string' || rawPath.length === 0 || rawPath.length > PATH_LENGTH_MAX || rawPath.includes('\0')) return false
+  if (typeof rawPath !== 'string' || rawPath.length === 0 || rawPath.length > PATH_LENGTH_MAX || rawPath.includes('\0'))
+    return false
   const policy = normalizePolicy(rawPolicy)
   const fold = foldsCase(platform)
   if (policy.builtinSensitiveAsk && matchesBuiltin(rawPath, fold)) return true
@@ -824,7 +883,8 @@ function readTarget(raw: unknown): OperationTarget {
   if (raw.kind === 'pattern') {
     const base = asString(raw.base)
     const pattern = asString(raw.pattern)
-    if (!base && !pattern) return { kind: 'unknown', reason: 'pattern target carried no base or pattern', knownScope: [] }
+    if (!base && !pattern)
+      return { kind: 'unknown', reason: 'pattern target carried no base or pattern', knownScope: [] }
     return { kind: 'pattern', base, pattern }
   }
   return {
@@ -870,7 +930,12 @@ function readInventory(raw: unknown): Inventory | null {
   let kind: Inventory['kind'] = source.kind === 'exact' || source.kind === 'lower-bound' ? source.kind : 'unreliable'
   const rawCount = source.count
   let count: number | undefined
-  if (typeof rawCount !== 'number' || !Number.isFinite(rawCount) || rawCount < 0 || rawCount > Number.MAX_SAFE_INTEGER) {
+  if (
+    typeof rawCount !== 'number' ||
+    !Number.isFinite(rawCount) ||
+    rawCount < 0 ||
+    rawCount > Number.MAX_SAFE_INTEGER
+  ) {
     kind = 'unreliable'
     count = undefined
   } else {
@@ -987,9 +1052,13 @@ function mergeScopes(scopes: Array<Scope | null | undefined>): Scope {
 function checkFailedDeny(stages: string[], issues: EvidenceIssue[] | undefined, gaps: unknown): Decision {
   const scope = emptyScope()
   scope.issues = issues ?? []
-  const gapCodes = [...new Set((Array.isArray(gaps) ? gaps : [])
-    .map((gap) => gap?.code)
-    .filter((value) => typeof value === 'string' && value !== ''))]
+  const gapCodes = [
+    ...new Set(
+      (Array.isArray(gaps) ? gaps : [])
+        .map((gap) => gap?.code)
+        .filter((value) => typeof value === 'string' && value !== ''),
+    ),
+  ]
   const base = stages.length ? stages.join('; ') : 'check failure'
   return {
     kind: 'deny',
@@ -1012,7 +1081,8 @@ function collectCatastrophic(identities: ScopeIdentity[], operations: Operation[
   // command fact alone is high confidence, the filesystem identity layer cannot add more.
   for (const op of operations) {
     if (op.action === 'git-history-destroy' && !op.preview) {
-      const firstPath = op.target.kind === 'exact' ? op.target.paths[0] : op.target.kind === 'subtree' ? op.target.root : ''
+      const firstPath =
+        op.target.kind === 'exact' ? op.target.paths[0] : op.target.kind === 'subtree' ? op.target.root : ''
       hits.push({ ruleId: 'catastrophic.git-history', path: firstPath ?? '', action: op.action })
     }
   }
@@ -1027,10 +1097,14 @@ function catastrophicDecision(hits: ScopeIdentity[], gaps: unknown): Decision {
   scope.identities = hits.map((hit) => ({ ruleId: hit.ruleId, path: hit.path, action: hit.action }))
   const primary = hits[0]
   const reasons: Record<string, string> = {
-    'catastrophic.device': 'Absolute deny: a real host physical disk or volume would be destroyed. Catastrophic identity cannot be approved, configured away, or waived.',
-    'catastrophic.root': 'Absolute deny: the host OS root or a core system structure would be destroyed wholesale. Catastrophic identity cannot be approved, configured away, or waived.',
-    'catastrophic.git-metadata': 'Absolute deny: the real shared Git metadata body would be destroyed directly. Catastrophic identity cannot be approved, configured away, or waived.',
-    'catastrophic.git-history': 'Absolute deny: a Git history-destroying subcommand was identified. Catastrophic identity cannot be approved, configured away, or waived.',
+    'catastrophic.device':
+      'Absolute deny: a real host physical disk or volume would be destroyed. Catastrophic identity cannot be approved, configured away, or waived.',
+    'catastrophic.root':
+      'Absolute deny: the host OS root or a core system structure would be destroyed wholesale. Catastrophic identity cannot be approved, configured away, or waived.',
+    'catastrophic.git-metadata':
+      'Absolute deny: the real shared Git metadata body would be destroyed directly. Catastrophic identity cannot be approved, configured away, or waived.',
+    'catastrophic.git-history':
+      'Absolute deny: a Git history-destroying subcommand was identified. Catastrophic identity cannot be approved, configured away, or waived.',
   }
   return {
     kind: 'deny',
@@ -1046,16 +1120,21 @@ function catastrophicDecision(hits: ScopeIdentity[], gaps: unknown): Decision {
 /** Closed operational failures deny unconditionally (规则模型 failure table + lead
  * ruling): analyzer crash / protocol damage / deadline miss, any forensic issue, an
  * unreliable inventory, or deletion operations without any inventory. */
-function collectCheckFailures(status: string, issues: EvidenceIssue[], inventory: Inventory | null, operations: Operation[], gaps: unknown): { stages: string[] } | null {
+function collectCheckFailures(
+  status: string,
+  issues: EvidenceIssue[],
+  inventory: Inventory | null,
+  operations: Operation[],
+  gaps: unknown,
+): { stages: string[] } | null {
   const stages: string[] = []
   if (status === 'fault') {
     // Name the real cause, not a hard-coded crash/protocol/deadline guess (N4).
     const gapCode = (Array.isArray(gaps) ? gaps : [])
       .map((gap) => gap?.code)
       .find((code) => typeof code === 'string' && code !== '')
-    const issueKind = issues.length > 0 && typeof issues[0].kind === 'string' && issues[0].kind !== ''
-      ? issues[0].kind
-      : undefined
+    const issueKind =
+      issues.length > 0 && typeof issues[0].kind === 'string' && issues[0].kind !== '' ? issues[0].kind : undefined
     if (gapCode) stages.push(`check failure: ${gapCode}`)
     else if (issueKind) stages.push(`check failure: ${issueKind}`)
     else stages.push('analysis fault (crash, protocol damage, or deadline miss)')
@@ -1079,15 +1158,15 @@ function buildCredentialHits(protectedHits: ProtectedHit[]): Hit[] {
     // Metadata-only observation of a protected path never confirms (R-04). An
     // unrecognized action on a protected path fails safe into the mutate rule.
     if (hit.action === 'metadata') continue
-    const ruleId = READ_CONTENT_ACTIONS.has(hit.action)
-      ? 'credential.file.read'
-      : 'credential.file.mutate'
+    const ruleId = READ_CONTENT_ACTIONS.has(hit.action) ? 'credential.file.read' : 'credential.file.mutate'
     if (!groups.has(ruleId)) groups.set(ruleId, [])
     groups.get(ruleId)!.push(hit)
   }
   const reasons: Record<string, string> = {
-    'credential.file.read': 'Protected file content would be read, exported or copied. A one-time, time-limited confirmation listing the files is required; approval applies only to this call.',
-    'credential.file.mutate': 'A protected file would be written, cleared, deleted or moved. A one-time, time-limited confirmation listing the files is required; approval applies only to this call.',
+    'credential.file.read':
+      'Protected file content would be read, exported or copied. A one-time, time-limited confirmation listing the files is required; approval applies only to this call.',
+    'credential.file.mutate':
+      'A protected file would be written, cleared, deleted or moved. A one-time, time-limited confirmation listing the files is required; approval applies only to this call.',
   }
   for (const [ruleId, entries] of groups) {
     const scope = emptyScope()
@@ -1117,15 +1196,19 @@ function buildCredentialTextHits(operations: Operation[], flagged: unknown): Hit
     : 'credential.file.read'
   const scope = emptyScope()
   scope.notes.push('unresolved dynamic operand; credential name referenced in text')
-  return [{
-    ruleId,
-    outcome: 'confirm',
-    reason: 'Analyzed command or script text referenced a protected credential name while an unresolved dynamic operand existed. A one-time, time-limited confirmation is required; approval applies only to this call.',
-    trigger: 'credential basename or private-key header matched in analyzed text (unresolved dynamic operand present)',
-    scope,
-    targets: [],
-    unobserved: true,
-  }]
+  return [
+    {
+      ruleId,
+      outcome: 'confirm',
+      reason:
+        'Analyzed command or script text referenced a protected credential name while an unresolved dynamic operand existed. A one-time, time-limited confirmation is required; approval applies only to this call.',
+      trigger:
+        'credential basename or private-key header matched in analyzed text (unresolved dynamic operand present)',
+      scope,
+      targets: [],
+      unobserved: true,
+    },
+  ]
 }
 
 /** Deletion-tier family rule: a uniformly git or move call keeps its catalog rule,
@@ -1137,7 +1220,11 @@ function deletionFamilyRule(operations: Operation[], fallbackKind: 'allow' | 'dy
   const allMove = actionable.every((op) => op.action === 'move-source')
   if (allGit) return GIT_OP_RULES[actionable[0].action]
   if (allMove) return 'data.move.source'
-  return fallbackKind === 'allow' ? 'data.delete.ordinary' : fallbackKind === 'dynamic' ? 'data.delete.dynamic' : 'data.delete.bulk'
+  return fallbackKind === 'allow'
+    ? 'data.delete.ordinary'
+    : fallbackKind === 'dynamic'
+      ? 'data.delete.dynamic'
+      : 'data.delete.bulk'
 }
 
 function buildDeletionHit(operations: Operation[], inventory: Inventory | null, gitRisk: GitRisk | null): Hit[] {
@@ -1145,8 +1232,14 @@ function buildDeletionHit(operations: Operation[], inventory: Inventory | null, 
   const hits: Hit[] = []
   const dynamicOps = delOps.filter((op) => {
     // Git supplies its path set through evidence, after the syntax analysis.
-    if (Object.hasOwn(GIT_OP_RULES, op.action) && op.target.kind === 'unknown' && op.target.reason === 'git-evidence' &&
-      inventory && (inventory.unknown.length === 0 || gitRisk?.paths.length)) return false
+    if (
+      Object.hasOwn(GIT_OP_RULES, op.action) &&
+      op.target.kind === 'unknown' &&
+      op.target.reason === 'git-evidence' &&
+      inventory &&
+      (inventory.unknown.length === 0 || gitRisk?.paths.length)
+    )
+      return false
     return op.target.kind === 'unknown' || op.target.kind === 'pattern' || op.recursive === 'unknown'
   })
 
@@ -1182,7 +1275,8 @@ function buildDeletionHit(operations: Operation[], inventory: Inventory | null, 
     hits.push({
       ruleId,
       outcome: unscoped ? 'deny' : 'confirm',
-      reason: unscoped ? 'At least one deletion target has no verifiable scope.'
+      reason: unscoped
+        ? 'At least one deletion target has no verifiable scope.'
         : 'Deletion targets cannot be fully enumerated. Confirm the documented scope and its unknown remainder.',
       trigger: asString((dynamicOps[0].target as { reason?: unknown }).reason, 'deletion target not enumerable'),
       scope,
@@ -1203,7 +1297,12 @@ function buildDeletionHit(operations: Operation[], inventory: Inventory | null, 
     const targets = [...inventory.files, ...inventory.links, ...inventory.directories, ...inventory.roots]
     // An exact count with unobserved ranges is not a proof of completeness.
     const unobserved = inventory.unknown.length > 0
-    if (inventory.kind === 'exact' && inventory.count !== undefined && inventory.count <= ALLOW_THRESHOLD && !unobserved) {
+    if (
+      inventory.kind === 'exact' &&
+      inventory.count !== undefined &&
+      inventory.count <= ALLOW_THRESHOLD &&
+      !unobserved
+    ) {
       hits.push({
         ruleId: deletionFamilyRule(delOps, 'allow'),
         outcome: 'allow',
@@ -1218,7 +1317,8 @@ function buildDeletionHit(operations: Operation[], inventory: Inventory | null, 
       hits.push({
         ruleId,
         outcome: 'confirm',
-        reason: 'The non-exempt deletion set exceeds the 20-entry allow threshold (or its completeness is unproven). Confirm with the deletion scope before this call proceeds; confirmation is not a standing deletion authorization and targets are re-inventoried after approval.',
+        reason:
+          'The non-exempt deletion set exceeds the 20-entry allow threshold (or its completeness is unproven). Confirm with the deletion scope before this call proceeds; confirmation is not a standing deletion authorization and targets are re-inventoried after approval.',
         trigger: 'non-exempt deletion inventory exceeds the allow threshold',
         scope,
         targets,
@@ -1236,7 +1336,8 @@ function buildDeletionHit(operations: Operation[], inventory: Inventory | null, 
     hits.push({
       ruleId: 'data.git.worktree',
       outcome: 'confirm',
-      reason: 'Git evidence reports a risk for this call (for example a worktree with uncommitted or untracked changes). Confirm with the affected paths before this call proceeds; approval applies only to this call.',
+      reason:
+        'Git evidence reports a risk for this call (for example a worktree with uncommitted or untracked changes). Confirm with the affected paths before this call proceeds; approval applies only to this call.',
       trigger: `git risk: ${gitRisk.reason.slice(0, 160)}`,
       scope,
       targets: gitRisk.paths,
@@ -1293,7 +1394,10 @@ function pickPrimary(hits: Hit[], priority: string[]): Hit {
   let primary = hits[0]
   for (const ruleId of priority) {
     const found = hits.find((hit) => hit.ruleId === ruleId)
-    if (found) { primary = found; break }
+    if (found) {
+      primary = found
+      break
+    }
   }
   return primary
 }
@@ -1312,9 +1416,10 @@ export function decide(evidence: unknown, effectivePolicy: unknown): Decision {
     }
     // Trusted per-call snapshot: the adapter owns allowOnce for this invocation.
     const policy = normalizePolicy(effectivePolicy, { callScoped: true })
-    const status = evidence.analysisStatus === 'complete' || evidence.analysisStatus === 'partial'
-      ? evidence.analysisStatus
-      : 'fault'
+    const status =
+      evidence.analysisStatus === 'complete' || evidence.analysisStatus === 'partial'
+        ? evidence.analysisStatus
+        : 'fault'
     const operations = readOperations(evidence.operations)
     const candidates = readCandidates(evidence.candidates)
     const identities = readIdentities(evidence.identities)
@@ -1340,7 +1445,8 @@ export function decide(evidence: unknown, effectivePolicy: unknown): Decision {
       hits.push({
         ruleId: 'credential.inline',
         outcome: 'deny',
-        reason: 'A recognizable real credential is inlined in command parameters and would spread into persisted tool input. Use a credential reference, environment variable, stdin, or the authenticated configuration of the tool instead.',
+        reason:
+          'A recognizable real credential is inlined in command parameters and would spread into persisted tool input. Use a credential reference, environment variable, stdin, or the authenticated configuration of the tool instead.',
         trigger: 'inline credential literal in command parameters',
         scope: emptyScope(),
         targets: [],
@@ -1452,7 +1558,9 @@ function scopeText(scope: Scope | null | undefined): string {
   if (!scope) return 'not captured'
   const parts = []
   if (scope.identities && scope.identities.length > 0) {
-    parts.push(`identities: ${renderList(scope.identities.map((hit) => `${hit.ruleId} at ${hit.path || '(unresolved)'} (${hit.action || 'operation'})`))}`)
+    parts.push(
+      `identities: ${renderList(scope.identities.map((hit) => `${hit.ruleId} at ${hit.path || '(unresolved)'} (${hit.action || 'operation'})`))}`,
+    )
   }
   if (scope.protected && scope.protected.length > 0) {
     parts.push(`protected files: ${renderList(scope.protected.map((hit) => `${hit.path} (${hit.action})`))}`)
@@ -1472,7 +1580,9 @@ function scopeText(scope: Scope | null | undefined): string {
   }
   if (Array.isArray(scope.notes) && scope.notes.length > 0) parts.push(`notes: ${renderList(scope.notes)}`)
   if (Array.isArray(scope.issues) && scope.issues.length > 0) {
-    parts.push(`failed checks: ${renderList(scope.issues.map((issue) => issue.kind || issue.reason || 'unspecified stage'))}`)
+    parts.push(
+      `failed checks: ${renderList(scope.issues.map((issue) => issue.kind || issue.reason || 'unspecified stage'))}`,
+    )
   }
   if (scope.exemptCount !== undefined) parts.push(`rebuildable-exempt entries observed: ${scope.exemptCount}`)
   return parts.length > 0 ? parts.join('; ') : 'not captured'
@@ -1500,7 +1610,10 @@ export function renderDecision(decision: unknown): string | null {
     const codesMatch = /codes:\s*([A-Za-z0-9_]+(?:\s*,\s*[A-Za-z0-9_]+)*)/.exec(decision.trigger)
     if (codesMatch) {
       for (const code of codesMatch[1].split(',').map((value) => value.trim())) {
-        if (STAGE_META[code]) { stage = code; break }
+        if (STAGE_META[code]) {
+          stage = code
+          break
+        }
       }
     }
   }
@@ -1508,7 +1621,10 @@ export function renderDecision(decision: unknown): string | null {
   // issue kind (for example `git-evidence`) still selects its specific copy.
   if (!stage && Array.isArray(decision.issues)) {
     for (const issue of decision.issues) {
-      if (issue && typeof issue.kind === 'string' && STAGE_META[issue.kind]) { stage = issue.kind; break }
+      if (issue && typeof issue.kind === 'string' && STAGE_META[issue.kind]) {
+        stage = issue.kind
+        break
+      }
     }
   }
   const meta = stage ? STAGE_META[stage] : (RULE_META[ruleId] ?? GENERIC_META)
@@ -1522,9 +1638,10 @@ export function renderDecision(decision: unknown): string | null {
   lines.push(`Effect:  ${meta.effect}`)
   if (scope && scope !== 'not captured') lines.push(`Scope:   ${scope}`)
   // Every denial states plainly that nothing ran; confirmations follow their own copy.
-  const next = decision.kind === 'deny' && !meta.next.startsWith('Nothing was executed.')
-    ? `Nothing was executed. ${meta.next}`
-    : meta.next
+  const next =
+    decision.kind === 'deny' && !meta.next.startsWith('Nothing was executed.')
+      ? `Nothing was executed. ${meta.next}`
+      : meta.next
   lines.push(`Next:    ${next}`)
   return lines.join('\n')
 }

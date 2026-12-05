@@ -73,7 +73,12 @@ export interface MountBoundary {
 
 /** Rebuildable-evidence adapter (the disposable-evidence module instance). */
 export interface DisposableAdapter {
-  verify(args: { absolute: string; projectRoot: string; projectMarkers: string[]; ruleId: string }): Promise<{ eligible: boolean; reason?: string }>
+  verify(args: {
+    absolute: string
+    projectRoot: string
+    projectMarkers: string[]
+    ruleId: string
+  }): Promise<{ eligible: boolean; reason?: string }>
 }
 
 /** Result of a rebuildable-shape classification (pure core matcher). */
@@ -83,7 +88,10 @@ export interface DisposableShape {
 }
 
 /** A located project root with the marker basenames observed there. */
-export interface ProjectRootInfo { root: string; markers: string[] }
+export interface ProjectRootInfo {
+  root: string
+  markers: string[]
+}
 
 /** Directory-level rebuildable observation record (inventory walk state). */
 export interface DirRecord {
@@ -105,7 +113,10 @@ export interface ExemptionRecord {
 }
 
 /** fs-domain backend identity plus content version pair. */
-export interface FsIdentity { key: string; version: string | null }
+export interface FsIdentity {
+  key: string
+  version: string | null
+}
 
 /** Mutable inventory accumulation state (see createInventoryState). */
 export interface InventoryState {

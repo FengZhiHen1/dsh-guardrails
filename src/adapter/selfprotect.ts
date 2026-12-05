@@ -107,7 +107,10 @@ export function installSpecPackageName(spec: unknown): string {
   }
   // raw git / http(s) / ssh URLs: take the last path segment before any #ref
   if (/^(?:git\+|git:|https?:|ssh:)/i.test(value)) {
-    const rest = value.split('#')[0].replace(/\.git$/i, '').replace(/\/+$/, '')
+    const rest = value
+      .split('#')[0]
+      .replace(/\.git$/i, '')
+      .replace(/\/+$/, '')
     return bareName(rest)
   }
   return npmName(value)

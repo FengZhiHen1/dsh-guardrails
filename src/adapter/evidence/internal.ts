@@ -46,13 +46,20 @@ export function isWellFormedName(name: unknown): boolean {
   if (typeof name !== 'string' || name.length === 0) return false
   if (name.includes('\uFFFD')) return false
   const candidate = name as string & { isWellFormed?: () => boolean }
-  if (typeof candidate.isWellFormed === 'function' ? !candidate.isWellFormed() : /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(name)) return false
+  if (
+    typeof candidate.isWellFormed === 'function'
+      ? !candidate.isWellFormed()
+      : /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(name)
+  )
+    return false
   return true
 }
 
 /** True when any path segment is `..`: lexical resolution could hide a link escape. */
 export function hasDotDot(value: unknown): boolean {
-  return String(value).split(/[\\/]/).some((segment) => segment === '..')
+  return String(value)
+    .split(/[\\/]/)
+    .some((segment) => segment === '..')
 }
 
 /** A usable execution cwd: absolute, no `..`, normalized. */

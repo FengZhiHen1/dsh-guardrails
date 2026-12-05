@@ -173,7 +173,11 @@ export const PRESETS: Readonly<Record<PresetName, PresetDefinition>> = {
 // future edit cannot silently weaken a forced protection.
 for (const preset of PRESET_NAMES.map((name) => PRESETS[name])) {
   for (const id of preset.disabledRules) {
-    if (FORCED_SAFETY_RULES.includes(id) || PROTECTED_CREDENTIAL_RULES.includes(id) || SELFPROTECT_FORCED_RULES.includes(id)) {
+    if (
+      FORCED_SAFETY_RULES.includes(id) ||
+      PROTECTED_CREDENTIAL_RULES.includes(id) ||
+      SELFPROTECT_FORCED_RULES.includes(id)
+    ) {
       throw new Error(`preset ${preset.name} must not disable forced rule ${id}`)
     }
   }
@@ -217,7 +221,12 @@ function mergeDiagnostics(a: readonly ConfigIssue[], b: readonly ConfigIssue[]):
     const key = `${issue.code}|${issue.detail ?? ''}`
     const existing = map.get(key)
     if (existing) existing.count += issue.count
-    else map.set(key, { code: issue.code, ...(issue.detail === undefined ? {} : { detail: issue.detail }), count: issue.count })
+    else
+      map.set(key, {
+        code: issue.code,
+        ...(issue.detail === undefined ? {} : { detail: issue.detail }),
+        count: issue.count,
+      })
   }
   return [...map.values()]
 }

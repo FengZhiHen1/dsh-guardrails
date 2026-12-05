@@ -40,13 +40,7 @@ import { CHECK_FAILED_RULE } from '../core/decision.js'
 import { confirmSummary } from './confirm-text.js'
 import { classifyPluginManagerCall, type SelfProtectHit } from './selfprotect.js'
 import { randomUUID } from 'node:crypto'
-import {
-  planExecution,
-  requiresAnalysis,
-  workspaceRootOf,
-  type DshCtx,
-  type Execution,
-} from './dsh-input.js'
+import { planExecution, requiresAnalysis, workspaceRootOf, type DshCtx, type Execution } from './dsh-input.js'
 
 /** One injected policy verdict (structural; fields vary by kind). */
 interface Verdict {
@@ -76,7 +70,10 @@ interface Grant {
 }
 
 /** Structured confirmation info derived from a confirm verdict. */
-interface ConfirmInfo { ruleIds: string[]; scope?: unknown }
+interface ConfirmInfo {
+  ruleIds: string[]
+  scope?: unknown
+}
 
 /** The approval seam shape read by the gate (structural boundary). */
 interface ApprovalLike {
@@ -91,7 +88,12 @@ interface UserQuestionsLike {
 }
 
 /** A recorded confirmed-grant for the post-execute notice. */
-interface ConfirmedGrant { ruleIds: string[]; scope?: unknown; channel?: unknown; policy?: unknown }
+interface ConfirmedGrant {
+  ruleIds: string[]
+  scope?: unknown
+  channel?: unknown
+  policy?: unknown
+}
 
 /** The analyzer member contract (subset used by the gate). */
 interface GateAnalyzer {
@@ -112,9 +114,10 @@ interface GateDeps {
 }
 
 /** The plan forms that carry an analyzable stage. */
-type AnalyzedPlan = ReturnType<typeof planExecution> extends Promise<infer P>
-  ? Extract<P, { kind: 'command' } | { kind: 'structured' }>
-  : never
+type AnalyzedPlan =
+  ReturnType<typeof planExecution> extends Promise<infer P>
+    ? Extract<P, { kind: 'command' } | { kind: 'structured' }>
+    : never
 
 /** Cordis plugin context subset used by the gate (structural boundary). */
 interface GateCtx extends DshCtx {
@@ -140,7 +143,10 @@ interface GateCtx extends DshCtx {
  *   - diagnose? (gaps: array) → string|undefined — sanitized diagnostic renderer for
  *     gap lists; when absent (or empty-handed) the built-in stable text is used
  */
-export function installGate(ctx: GateCtx, deps: GateDeps): { completed: WeakMap<Execution, { kind: string; reason?: string }>; lifetime: AbortController } {
+export function installGate(
+  ctx: GateCtx,
+  deps: GateDeps,
+): { completed: WeakMap<Execution, { kind: string; reason?: string }>; lifetime: AbortController } {
   if (!deps || typeof deps !== 'object') {
     throw new TypeError('guardrails: installGate requires a dependency object')
   }
@@ -198,7 +204,13 @@ export function installGate(ctx: GateCtx, deps: GateDeps): { completed: WeakMap<
       rendered = undefined
     }
     const body = typeof rendered === 'string' && rendered.length > 0 ? rendered : detail
-    const gapCodes = [...new Set(list.map((gap) => (gap as { code?: unknown } | null | undefined)?.code).filter((value) => typeof value === 'string' && value !== ''))]
+    const gapCodes = [
+      ...new Set(
+        list
+          .map((gap) => (gap as { code?: unknown } | null | undefined)?.code)
+          .filter((value) => typeof value === 'string' && value !== ''),
+      ),
+    ]
     return {
       kind: 'deny',
       ruleId: CHECK_FAILED_RULE,
@@ -262,7 +274,8 @@ export function installGate(ctx: GateCtx, deps: GateDeps): { completed: WeakMap<
     seen.add(value)
     try {
       if (Array.isArray(value)) return `[${value.map((entry) => stableKey(entry, seen)).join(',')}]`
-      const entries = Object.keys(value).sort()
+      const entries = Object.keys(value)
+        .sort()
         .map((key) => `${stableKey(key, seen)}:${stableKey((value as Record<string, unknown>)[key], seen)}`)
       return `{${entries.join(',')}}`
     } catch {
@@ -284,7 +297,17 @@ export function installGate(ctx: GateCtx, deps: GateDeps): { completed: WeakMap<
     return stableKey({
       status: typed.status,
       operations: operations.map((operation) => {
-        const op = operation as { action?: unknown; context?: unknown; target?: unknown; recursive?: unknown; preview?: unknown; condition?: unknown } | null | undefined
+        const op = operation as
+          | {
+              action?: unknown
+              context?: unknown
+              target?: unknown
+              recursive?: unknown
+              preview?: unknown
+              condition?: unknown
+            }
+          | null
+          | undefined
         return {
           action: op?.action,
           context: op?.context,
@@ -304,16 +327,24 @@ export function installGate(ctx: GateCtx, deps: GateDeps): { completed: WeakMap<
    * the decision scope compares only between two confirmations. A kind change
    * (confirm → allow) with no fingerprint to compare is not a scope change.
    */
-  function scopeChanged(beforeVerdict: Verdict, afterVerdict: Verdict, beforeEvidence: unknown, afterEvidence: unknown): boolean {
-    const fingerprintOf = (evidence: unknown): unknown => (evidence as { inventory?: { fingerprint?: unknown } } | null | undefined)?.inventory?.fingerprint
+  function scopeChanged(
+    beforeVerdict: Verdict,
+    afterVerdict: Verdict,
+    beforeEvidence: unknown,
+    afterEvidence: unknown,
+  ): boolean {
+    const fingerprintOf = (evidence: unknown): unknown =>
+      (evidence as { inventory?: { fingerprint?: unknown } } | null | undefined)?.inventory?.fingerprint
     const fingerprintBefore = fingerprintOf(beforeEvidence)
     const fingerprintAfter = fingerprintOf(afterEvidence)
     const versionedBefore = typeof fingerprintBefore === 'string' && fingerprintBefore.length > 0
     const versionedAfter = typeof fingerprintAfter === 'string' && fingerprintAfter.length > 0
-    if (versionedBefore !== versionedAfter ||
-      (versionedBefore && fingerprintBefore !== fingerprintAfter)) return true
-    if (beforeVerdict?.kind === 'confirm' && afterVerdict?.kind === 'confirm' &&
-      ruleSignature(beforeVerdict) === ruleSignature(afterVerdict)) {
+    if (versionedBefore !== versionedAfter || (versionedBefore && fingerprintBefore !== fingerprintAfter)) return true
+    if (
+      beforeVerdict?.kind === 'confirm' &&
+      afterVerdict?.kind === 'confirm' &&
+      ruleSignature(beforeVerdict) === ruleSignature(afterVerdict)
+    ) {
       return stableKey(beforeVerdict.scope) !== stableKey(afterVerdict.scope)
     }
     return false
@@ -337,17 +368,28 @@ export function installGate(ctx: GateCtx, deps: GateDeps): { completed: WeakMap<
    * outcome code stays in the reason text; it is not a catalog rule id. Every
    * text states plainly that nothing was executed. */
   const APPROVAL_DENIALS = {
-    timeoutTargets: 'APPROVAL_TIMEOUT: No confirmation arrived within the wait; nothing was executed. Re-issue the call with fewer, literal targets if the operation is still needed.',
-    timeoutCredentialRead: 'APPROVAL_TIMEOUT: No confirmation arrived within the wait; nothing was executed. Ask the user to open the file and paste a redacted excerpt, or use credential injection/environment variables instead.',
-    timeoutCredentialMutate: 'APPROVAL_TIMEOUT: No confirmation arrived within the wait; nothing was executed. Ask the user to make the change manually; agent tools must not modify credential files.',
-    timeoutOther: 'APPROVAL_TIMEOUT: No confirmation arrived within the wait; nothing was executed. Re-run it when the user can respond, or handle it manually.',
-    rejected: 'APPROVAL_REJECTED: The user rejected this confirmation; nothing was executed. Do not retry the same call; ask the user which alternative they prefer (a narrower scope, or a manual run).',
-    cancelled: 'APPROVAL_CANCELLED: The call was cancelled before any decision; nothing was executed. Re-issue it when it is still needed.',
-    unavailable: 'APPROVAL_UNAVAILABLE: No confirmation UI is available in this environment; nothing was executed. Retry from a desktop or Web session, or run the operation manually.',
-    failed: 'APPROVAL_FAILED: The confirmation could not be completed (internal error); nothing was executed. Retry once; if it repeats, run the operation manually or ask the user to confirm from another session.',
-    budget: 'APPROVAL_TIMEOUT: The first prompt used up the confirmation time limit, so the changed scope could not be re-confirmed; nothing was executed. Re-issue the call to start a fresh confirmation.',
-    policyNever: 'APPROVAL_POLICY_NEVER: Approval prompts are disabled for this session and the plugin setting alwaysAsk is off; nothing was executed. Ask the user to enable prompts or run the operation manually.',
-    delegated: 'APPROVAL_DELEGATED: This operation runs in a delegated subagent session, which cannot ask the user; nothing was executed. Re-run it from the parent session.',
+    timeoutTargets:
+      'APPROVAL_TIMEOUT: No confirmation arrived within the wait; nothing was executed. Re-issue the call with fewer, literal targets if the operation is still needed.',
+    timeoutCredentialRead:
+      'APPROVAL_TIMEOUT: No confirmation arrived within the wait; nothing was executed. Ask the user to open the file and paste a redacted excerpt, or use credential injection/environment variables instead.',
+    timeoutCredentialMutate:
+      'APPROVAL_TIMEOUT: No confirmation arrived within the wait; nothing was executed. Ask the user to make the change manually; agent tools must not modify credential files.',
+    timeoutOther:
+      'APPROVAL_TIMEOUT: No confirmation arrived within the wait; nothing was executed. Re-run it when the user can respond, or handle it manually.',
+    rejected:
+      'APPROVAL_REJECTED: The user rejected this confirmation; nothing was executed. Do not retry the same call; ask the user which alternative they prefer (a narrower scope, or a manual run).',
+    cancelled:
+      'APPROVAL_CANCELLED: The call was cancelled before any decision; nothing was executed. Re-issue it when it is still needed.',
+    unavailable:
+      'APPROVAL_UNAVAILABLE: No confirmation UI is available in this environment; nothing was executed. Retry from a desktop or Web session, or run the operation manually.',
+    failed:
+      'APPROVAL_FAILED: The confirmation could not be completed (internal error); nothing was executed. Retry once; if it repeats, run the operation manually or ask the user to confirm from another session.',
+    budget:
+      'APPROVAL_TIMEOUT: The first prompt used up the confirmation time limit, so the changed scope could not be re-confirmed; nothing was executed. Re-issue the call to start a fresh confirmation.',
+    policyNever:
+      'APPROVAL_POLICY_NEVER: Approval prompts are disabled for this session and the plugin setting alwaysAsk is off; nothing was executed. Ask the user to enable prompts or run the operation manually.',
+    delegated:
+      'APPROVAL_DELEGATED: This operation runs in a delegated subagent session, which cannot ask the user; nothing was executed. Re-run it from the parent session.',
   }
 
   /** Timeout copy depends on the confirmed target family (three-way, credentials split read/mutate). */
@@ -373,15 +415,20 @@ export function installGate(ctx: GateCtx, deps: GateDeps): { completed: WeakMap<
    * unreadable policy counts as `never`, so the gate can never silently grant.
    * Precedence matches the official seam: session override, then config default.
    */
-  function readApprovalState(execution: Execution): { approval: ApprovalLike | undefined; policyName: 'never' | 'ask' } {
+  function readApprovalState(execution: Execution): {
+    approval: ApprovalLike | undefined
+    policyName: 'never' | 'ask'
+  } {
     let approval: ApprovalLike | undefined
-    try { approval = ctx.get('approval') as ApprovalLike | undefined } catch { approval = undefined }
+    try {
+      approval = ctx.get('approval') as ApprovalLike | undefined
+    } catch {
+      approval = undefined
+    }
     let policyName: 'never' | 'ask' = 'never'
     try {
       const session = execution?.agent?.session
-      const override = approval && typeof approval.overrideOf === 'function'
-        ? approval.overrideOf(session)
-        : undefined
+      const override = approval && typeof approval.overrideOf === 'function' ? approval.overrideOf(session) : undefined
       const configured = approval?.config?.policy
       policyName = (override ?? configured ?? 'ask') === 'never' ? 'never' : 'ask'
     } catch {
@@ -394,7 +441,11 @@ export function installGate(ctx: GateCtx, deps: GateDeps): { completed: WeakMap<
 
   /** Fetch an optional service without letting a provider lookup throw. */
   function optionalService(key: string): unknown {
-    try { return ctx.get(key) } catch { return undefined }
+    try {
+      return ctx.get(key)
+    } catch {
+      return undefined
+    }
   }
 
   /** Selected labels for the guardrails question from one answer batch. Only an
@@ -423,15 +474,26 @@ export function installGate(ctx: GateCtx, deps: GateDeps): { completed: WeakMap<
    * chosen for the confirmed target family. Channel exceptions are rethrown to
    * the caller, which owns the code mapping.
    */
-  async function runBoundedAsk(run: (signal: AbortSignal) => Promise<Grant>, waitMs: number, baseSignals: (AbortSignal | undefined | null | false)[], timeoutReason?: string): Promise<Grant> {
+  async function runBoundedAsk(
+    run: (signal: AbortSignal) => Promise<Grant>,
+    waitMs: number,
+    baseSignals: (AbortSignal | undefined | null | false)[],
+    timeoutReason?: string,
+  ): Promise<Grant> {
     const timeoutText = timeoutReason ?? APPROVAL_DENIALS.timeoutOther
     const controller = new AbortController()
-    const signal = AbortSignal.any([controller.signal, ...baseSignals.filter((value): value is AbortSignal => Boolean(value))])
+    const signal = AbortSignal.any([
+      controller.signal,
+      ...baseSignals.filter((value): value is AbortSignal => Boolean(value)),
+    ])
     let timedOut = false
-    const timer = setTimeout(() => {
-      timedOut = true
-      controller.abort()
-    }, Math.max(1, waitMs))
+    const timer = setTimeout(
+      () => {
+        timedOut = true
+        controller.abort()
+      },
+      Math.max(1, waitMs),
+    )
     let stop!: () => void
     const cancelled = new Promise<typeof CANCELLED>((resolve) => {
       stop = () => resolve(CANCELLED)
@@ -453,7 +515,14 @@ export function installGate(ctx: GateCtx, deps: GateDeps): { completed: WeakMap<
   }
 
   /** Existing official approval.request path (mapping unchanged). */
-  async function askViaApproval(execution: Execution, reason: string, waitMs: number, baseSignals: (AbortSignal | undefined | null | false)[], approval: ApprovalLike, confirmInfo: ConfirmInfo): Promise<Grant> {
+  async function askViaApproval(
+    execution: Execution,
+    reason: string,
+    waitMs: number,
+    baseSignals: (AbortSignal | undefined | null | false)[],
+    approval: ApprovalLike,
+    confirmInfo: ConfirmInfo,
+  ): Promise<Grant> {
     if (typeof approval.request !== 'function' || !execution.agent) {
       return { granted: false, reason: APPROVAL_DENIALS.unavailable }
     }
@@ -462,22 +531,27 @@ export function installGate(ctx: GateCtx, deps: GateDeps): { completed: WeakMap<
     const displayReason = displayReasonOf(confirmInfo)
     const timeoutReason = timeoutReasonFor(confirmInfo?.ruleIds)
     try {
-      const result = await runBoundedAsk(async (signal) => {
-        const outcome = await approval.request!({
-          agent: execution.agent,
-          toolName: execution.name,
-          callId: execution.callId,
-          reason,
-          ...(displayReason ? { displayReason } : {}),
-          signal,
-        })
-        if (outcome === 'allowed-once') return { granted: true }
-        if (outcome === 'rejected') return { granted: false, reason: APPROVAL_DENIALS.rejected }
-        if (outcome === 'cancelled') return { granted: false, reason: APPROVAL_DENIALS.cancelled }
-        if (outcome === 'unavailable') return { granted: false, reason: APPROVAL_DENIALS.unavailable }
-        // Closed word list: an unknown outcome never reads as a grant.
-        return { granted: false, reason: APPROVAL_DENIALS.failed }
-      }, waitMs, baseSignals, timeoutReason)
+      const result = await runBoundedAsk(
+        async (signal) => {
+          const outcome = await approval.request!({
+            agent: execution.agent,
+            toolName: execution.name,
+            callId: execution.callId,
+            reason,
+            ...(displayReason ? { displayReason } : {}),
+            signal,
+          })
+          if (outcome === 'allowed-once') return { granted: true }
+          if (outcome === 'rejected') return { granted: false, reason: APPROVAL_DENIALS.rejected }
+          if (outcome === 'cancelled') return { granted: false, reason: APPROVAL_DENIALS.cancelled }
+          if (outcome === 'unavailable') return { granted: false, reason: APPROVAL_DENIALS.unavailable }
+          // Closed word list: an unknown outcome never reads as a grant.
+          return { granted: false, reason: APPROVAL_DENIALS.failed }
+        },
+        waitMs,
+        baseSignals,
+        timeoutReason,
+      )
       return result.granted ? { ...result, channel: 'approval', policy: 'ask' } : result
     } catch {
       return { granted: false, reason: APPROVAL_DENIALS.failed }
@@ -485,7 +559,15 @@ export function installGate(ctx: GateCtx, deps: GateDeps): { completed: WeakMap<
   }
 
   /** Independent interactive question channel: one approval-shaped question. */
-  async function askViaQuestions(execution: Execution, reason: string, waitMs: number, baseSignals: (AbortSignal | undefined | null | false)[], userQuestions: UserQuestionsLike, confirmInfo: ConfirmInfo, policyName: string): Promise<Grant> {
+  async function askViaQuestions(
+    execution: Execution,
+    reason: string,
+    waitMs: number,
+    baseSignals: (AbortSignal | undefined | null | false)[],
+    userQuestions: UserQuestionsLike,
+    confirmInfo: ConfirmInfo,
+    policyName: string,
+  ): Promise<Grant> {
     const approveLabel = 'Allow once'
     const rejectLabel = 'Reject'
     const id = 'guardrails-confirm'
@@ -496,33 +578,40 @@ export function installGate(ctx: GateCtx, deps: GateDeps): { completed: WeakMap<
     const summary = confirmSummary(scope, ruleIds)
     const timeoutReason = timeoutReasonFor(ruleIds)
     try {
-      const result = await runBoundedAsk(async (signal) => {
-        const answer = await userQuestions.ask!({
-          questions: [{
-            id,
-            question: 'Allow this operation once?',
-            // Top-level detail is the single-paragraph English fallback for
-            // clients that do not read intent.display.
-            detail: summary.en,
-            options: [{ label: approveLabel }, { label: rejectLabel }],
-            intent: {
-              kind: 'approval',
-              approve: approveLabel,
-              reject: rejectLabel,
-              display: {
-                question: { en: 'Allow this operation once?', zh: '是否允许本次操作？（仅本次）' },
-                detail: { en: summary.en, zh: summary.zh },
-                approve: { en: approveLabel, zh: '允许一次' },
+      const result = await runBoundedAsk(
+        async (signal) => {
+          const answer = await userQuestions.ask!({
+            questions: [
+              {
+                id,
+                question: 'Allow this operation once?',
+                // Top-level detail is the single-paragraph English fallback for
+                // clients that do not read intent.display.
+                detail: summary.en,
+                options: [{ label: approveLabel }, { label: rejectLabel }],
+                intent: {
+                  kind: 'approval',
+                  approve: approveLabel,
+                  reject: rejectLabel,
+                  display: {
+                    question: { en: 'Allow this operation once?', zh: '是否允许本次操作？（仅本次）' },
+                    detail: { en: summary.en, zh: summary.zh },
+                    approve: { en: approveLabel, zh: '允许一次' },
+                  },
+                },
               },
-            },
-          }],
-          agent: execution.agent,
-          signal,
-        })
-        if (selectedLabels(answer, id).includes(approveLabel)) return { granted: true }
-        // Reject, empty or malformed answers are all a real refusal, never a grant.
-        return { granted: false, reason: APPROVAL_DENIALS.rejected }
-      }, waitMs, baseSignals, timeoutReason)
+            ],
+            agent: execution.agent,
+            signal,
+          })
+          if (selectedLabels(answer, id).includes(approveLabel)) return { granted: true }
+          // Reject, empty or malformed answers are all a real refusal, never a grant.
+          return { granted: false, reason: APPROVAL_DENIALS.rejected }
+        },
+        waitMs,
+        baseSignals,
+        timeoutReason,
+      )
       return result.granted ? { ...result, channel: 'question', policy: policyName } : result
     } catch (error) {
       return { granted: false, reason: questionFailureReason(error) }
@@ -535,7 +624,14 @@ export function installGate(ctx: GateCtx, deps: GateDeps): { completed: WeakMap<
    * budget, closed "never grant on unknown" mapping and one-time semantics are
    * identical on both channels.
    */
-  async function askOnce(execution: Execution, reason: string, waitMs: number, baseSignals: (AbortSignal | undefined | null | false)[], policy: PolicyLike, confirmInfo: ConfirmInfo): Promise<Grant> {
+  async function askOnce(
+    execution: Execution,
+    reason: string,
+    waitMs: number,
+    baseSignals: (AbortSignal | undefined | null | false)[],
+    policy: PolicyLike,
+    confirmInfo: ConfirmInfo,
+  ): Promise<Grant> {
     const { approval, policyName } = readApprovalState(execution)
     // The official approval seam owns the decision whenever its policy allows asking.
     if (approval && policyName !== 'never') {
@@ -565,7 +661,10 @@ export function installGate(ctx: GateCtx, deps: GateDeps): { completed: WeakMap<
    * It reuses the DSR-016/034 bounded ask and never reads `policy.rules` or
    * `allowOnce`, so no preset or override can relax or bypass it.
    */
-  async function handleSelfProtect(execution: Execution, hit: SelfProtectHit): Promise<{ kind: 'allow' } | { kind: 'deny'; reason: string }> {
+  async function handleSelfProtect(
+    execution: Execution,
+    hit: SelfProtectHit,
+  ): Promise<{ kind: 'allow' } | { kind: 'deny'; reason: string }> {
     const policy = readPolicy()
     const confirmInfo: ConfirmInfo = { ruleIds: [hit.ruleId], scope: hit.scope }
     const verdict: Verdict = {
@@ -581,14 +680,26 @@ export function installGate(ctx: GateCtx, deps: GateDeps): { completed: WeakMap<
     const budget = askBudget(policy)
     let grant: Grant
     try {
-      grant = await askOnce(execution, askVerdict.reason as string, budget, [lifetime.signal, execution.signal], policy, confirmInfo)
+      grant = await askOnce(
+        execution,
+        askVerdict.reason as string,
+        budget,
+        [lifetime.signal, execution.signal],
+        policy,
+        confirmInfo,
+      )
     } catch {
       return { kind: 'deny', reason: APPROVAL_DENIALS.failed }
     }
     if (!grant.granted) return { kind: 'deny', reason: grant.reason ?? APPROVAL_DENIALS.failed }
     // Record the granted one-time confirmation so the post-execute notice reaches the model.
     if (grant.channel) {
-      confirmationRecords.set(execution, { ruleIds: [hit.ruleId], scope: hit.scope, channel: grant.channel, policy: grant.policy })
+      confirmationRecords.set(execution, {
+        ruleIds: [hit.ruleId],
+        scope: hit.scope,
+        channel: grant.channel,
+        policy: grant.policy,
+      })
     }
     if (lifetime.signal.aborted || execution.signal?.aborted) {
       return { kind: 'deny', reason: APPROVAL_DENIALS.cancelled }
@@ -620,10 +731,12 @@ export function installGate(ctx: GateCtx, deps: GateDeps): { completed: WeakMap<
   }
 
   /** Run one analysis stage for a plan against one signal and policy. */
-  async function analyzePlan(execution: Execution, plan: AnalyzedPlan, { signal, policy }: { signal: AbortSignal; policy: PolicyLike }): Promise<{ analysis: unknown; evidence: unknown }> {
-    const analysis = plan.kind === 'command'
-      ? await analyzer.analyze(plan.unit, { signal })
-      : plan.analysis
+  async function analyzePlan(
+    execution: Execution,
+    plan: AnalyzedPlan,
+    { signal, policy }: { signal: AbortSignal; policy: PolicyLike },
+  ): Promise<{ analysis: unknown; evidence: unknown }> {
+    const analysis = plan.kind === 'command' ? await analyzer.analyze(plan.unit, { signal }) : plan.analysis
     noteAnalysisGaps(analysis)
     const evidence = await collectEvidence(analysis, {
       policy,
@@ -640,14 +753,25 @@ export function installGate(ctx: GateCtx, deps: GateDeps): { completed: WeakMap<
    * decide, then the bounded approval and the mandatory full revisit. Never
    * throws; returns { kind:'allow' } or { kind:'deny', decision }.
    */
-  async function analyzeRequired(execution: Execution, firstPlan: AnalyzedPlan): Promise<{ kind: 'allow' } | { kind: 'deny'; decision: Verdict }> {
+  async function analyzeRequired(
+    execution: Execution,
+    firstPlan: AnalyzedPlan,
+  ): Promise<{ kind: 'allow' } | { kind: 'deny'; decision: Verdict }> {
     const policy = readPolicy()
-    const signal = AbortSignal.any([lifetime.signal, execution.signal].filter((value): value is AbortSignal => Boolean(value)))
+    const signal = AbortSignal.any(
+      [lifetime.signal, execution.signal].filter((value): value is AbortSignal => Boolean(value)),
+    )
     let first: { analysis: unknown; evidence: unknown }
     try {
       first = await analyzePlan(execution, firstPlan, { signal, policy })
     } catch {
-      return { kind: 'deny', decision: fault('ANALYSIS_UNAVAILABLE', 'official syntax or target analysis failed; invocation refused. Check parser availability and valid syntax.') }
+      return {
+        kind: 'deny',
+        decision: fault(
+          'ANALYSIS_UNAVAILABLE',
+          'official syntax or target analysis failed; invocation refused. Check parser availability and valid syntax.',
+        ),
+      }
     }
     const verdict = normalizeVerdict(decide(first.evidence, policy))
     if (verdict.kind === 'deny') return { kind: 'deny', decision: renderVerdict(verdict) }
@@ -666,9 +790,22 @@ export function installGate(ctx: GateCtx, deps: GateDeps): { completed: WeakMap<
       if (confirmedGrant) confirmationRecords.set(execution, confirmedGrant)
       return { kind: 'allow' }
     }
-    const grant = await askOnce(execution, askReason.reason as string, budget, [lifetime.signal, execution.signal], policy, firstConfirm)
-    if (!grant.granted) return { kind: 'deny', decision: renderVerdict({ ...verdict, kind: 'deny', reason: grant.reason }) }
-    confirmedGrant = { ruleIds: firstConfirm.ruleIds, scope: firstConfirm.scope, channel: grant.channel, policy: grant.policy }
+    const grant = await askOnce(
+      execution,
+      askReason.reason as string,
+      budget,
+      [lifetime.signal, execution.signal],
+      policy,
+      firstConfirm,
+    )
+    if (!grant.granted)
+      return { kind: 'deny', decision: renderVerdict({ ...verdict, kind: 'deny', reason: grant.reason }) }
+    confirmedGrant = {
+      ruleIds: firstConfirm.ruleIds,
+      scope: firstConfirm.scope,
+      channel: grant.channel,
+      policy: grant.policy,
+    }
     if (signal.aborted || lifetime.signal.aborted) {
       return { kind: 'deny', decision: fault('ANALYSIS_CANCELLED', 'invocation cancelled before dispatch.') }
     }
@@ -677,9 +814,18 @@ export function installGate(ctx: GateCtx, deps: GateDeps): { completed: WeakMap<
     // analysis (re-reads script sources the command may consume), a freshly
     // read live policy, fresh evidence, fresh verdict. Every stage failure is
     // a bounded refusal, never a silent continuation.
-    async function revisitOnce(): Promise<{ aborted?: true; changed?: true; faulted?: true; analysis?: unknown; evidence?: unknown; verdict?: Verdict }> {
+    async function revisitOnce(): Promise<{
+      aborted?: true
+      changed?: true
+      faulted?: true
+      analysis?: unknown
+      evidence?: unknown
+      verdict?: Verdict
+    }> {
       const revisitPolicy = readPolicy()
-      const revisitSignal = AbortSignal.any([lifetime.signal, execution.signal].filter((value): value is AbortSignal => Boolean(value)))
+      const revisitSignal = AbortSignal.any(
+        [lifetime.signal, execution.signal].filter((value): value is AbortSignal => Boolean(value)),
+      )
       if (revisitSignal.aborted) {
         return { aborted: true }
       }
@@ -694,25 +840,52 @@ export function installGate(ctx: GateCtx, deps: GateDeps): { completed: WeakMap<
       return { kind: 'deny', decision: fault('ANALYSIS_CANCELLED', 'invocation cancelled before dispatch.') }
     }
     function denyScopeChanged(): { kind: 'deny'; decision: Verdict } {
-      return { kind: 'deny', decision: fault('GUARD_SCOPE_CHANGED', 'the confirmed scope, analyzed operations, or target set changed between approval and dispatch (script contents or manifest may have changed); invocation refused. Re-issue a fresh invocation with the current, verified scope.') }
+      return {
+        kind: 'deny',
+        decision: fault(
+          'GUARD_SCOPE_CHANGED',
+          'the confirmed scope, analyzed operations, or target set changed between approval and dispatch (script contents or manifest may have changed); invocation refused. Re-issue a fresh invocation with the current, verified scope.',
+        ),
+      }
     }
 
-    let previous: { analysis: unknown; evidence: unknown; verdict: Verdict } = { analysis: first.analysis, evidence: first.evidence, verdict }
+    let previous: { analysis: unknown; evidence: unknown; verdict: Verdict } = {
+      analysis: first.analysis,
+      evidence: first.evidence,
+      verdict,
+    }
     for (let round = 1; round <= 2; round += 1) {
-      let revisit: { aborted?: true; changed?: true; faulted?: true; analysis?: unknown; evidence?: unknown; verdict?: Verdict }
+      let revisit: {
+        aborted?: true
+        changed?: true
+        faulted?: true
+        analysis?: unknown
+        evidence?: unknown
+        verdict?: Verdict
+      }
       try {
         revisit = await revisitOnce()
       } catch {
-        return { kind: 'deny', decision: fault('GUARD_RECHECK_FAILED', 'the post-approval re-check failed; invocation refused.') }
+        return {
+          kind: 'deny',
+          decision: fault('GUARD_RECHECK_FAILED', 'the post-approval re-check failed; invocation refused.'),
+        }
       }
       if (revisit.aborted) return denyCancel()
       if (revisit.changed) return denyScopeChanged()
       if (revisit.faulted) {
-        return { kind: 'deny', decision: fault('GUARD_RECHECK_FAILED', 'the re-check could not plan the invocation anymore; invocation refused.') }
+        return {
+          kind: 'deny',
+          decision: fault(
+            'GUARD_RECHECK_FAILED',
+            'the re-check could not plan the invocation anymore; invocation refused.',
+          ),
+        }
       }
       if (revisit.verdict!.kind === 'deny') return { kind: 'deny', decision: renderVerdict(revisit.verdict!) }
       if (analysisSemantics(previous.analysis) !== analysisSemantics(revisit.analysis)) return denyScopeChanged()
-      if (scopeChanged(previous.verdict, revisit.verdict!, previous.evidence, revisit.evidence)) return denyScopeChanged()
+      if (scopeChanged(previous.verdict, revisit.verdict!, previous.evidence, revisit.evidence))
+        return denyScopeChanged()
       if (revisit.verdict!.kind === 'allow') return finishAllow()
       // Still a confirmation: an already-granted identical scope proceeds; a
       // NEW requirement is re-asked strictly inside the remaining total wait,
@@ -721,75 +894,108 @@ export function installGate(ctx: GateCtx, deps: GateDeps): { completed: WeakMap<
         return finishAllow()
       }
       if (round === 2) {
-        return { kind: 'deny', decision: fault('GUARD_REAPPROVAL_UNRESOLVED', 'a further changed confirmation appeared after the bounded re-approval; invocation refused. Re-issue a fresh invocation to confirm the current scope.') }
+        return {
+          kind: 'deny',
+          decision: fault(
+            'GUARD_REAPPROVAL_UNRESOLVED',
+            'a further changed confirmation appeared after the bounded re-approval; invocation refused. Re-issue a fresh invocation to confirm the current scope.',
+          ),
+        }
       }
       const remaining = budget - (Date.now() - startedAt)
       if (remaining <= 0) {
-        return { kind: 'deny', decision: renderVerdict({ ...revisit.verdict!, kind: 'deny', reason: APPROVAL_DENIALS.budget }) }
+        return {
+          kind: 'deny',
+          decision: renderVerdict({ ...revisit.verdict!, kind: 'deny', reason: APPROVAL_DENIALS.budget }),
+        }
       }
       const reAsk = renderVerdict(revisit.verdict!)
       if (reAsk.kind === 'deny') return { kind: 'deny', decision: reAsk }
       const reConfirm: ConfirmInfo = { ruleIds: ruleIdsOf(revisit.verdict), scope: revisit.verdict!.scope }
-      const reGrant = await askOnce(execution, reAsk.reason as string, remaining, [lifetime.signal, execution.signal], policy, reConfirm)
-      if (!reGrant.granted) return { kind: 'deny', decision: renderVerdict({ ...revisit.verdict!, kind: 'deny', reason: reGrant.reason }) }
-      confirmedGrant = { ruleIds: reConfirm.ruleIds, scope: reConfirm.scope, channel: reGrant.channel, policy: reGrant.policy }
+      const reGrant = await askOnce(
+        execution,
+        reAsk.reason as string,
+        remaining,
+        [lifetime.signal, execution.signal],
+        policy,
+        reConfirm,
+      )
+      if (!reGrant.granted)
+        return { kind: 'deny', decision: renderVerdict({ ...revisit.verdict!, kind: 'deny', reason: reGrant.reason }) }
+      confirmedGrant = {
+        ruleIds: reConfirm.ruleIds,
+        scope: reConfirm.scope,
+        channel: reGrant.channel,
+        policy: reGrant.policy,
+      }
       if (lifetime.signal.aborted || execution.signal?.aborted) return denyCancel()
       previous = { analysis: revisit.analysis, evidence: revisit.evidence, verdict: revisit.verdict! }
     }
     return finishAllow()
   }
 
-  ctx.effect(() => ctx.on('tools/pre-execute', async (execution: Execution, next: () => Promise<unknown>): Promise<unknown> => {
-    // Issue #9 self-protection: a plugin_manager call that would weaken, disable,
-    // remove or replace dsh-guardrails itself is confirmed once through the human
-    // channel (fail-closed when none exists). This branch is independent of the
-    // analysis pipeline and of every configuration switch; every other call keeps
-    // the pre-existing behavior below unchanged.
-    if (execution && execution.name === 'plugin_manager') {
-      const weaken = classifyPluginManagerCall(execution.arguments)
-      if (weaken) {
-        const outcome = await handleSelfProtect(execution, weaken)
-        if (outcome.kind === 'deny') return { kind: 'deny', reason: outcome.reason }
-        return next()
+  ctx.effect(() =>
+    ctx.on('tools/pre-execute', async (execution: Execution, next: () => Promise<unknown>): Promise<unknown> => {
+      // Issue #9 self-protection: a plugin_manager call that would weaken, disable,
+      // remove or replace dsh-guardrails itself is confirmed once through the human
+      // channel (fail-closed when none exists). This branch is independent of the
+      // analysis pipeline and of every configuration switch; every other call keeps
+      // the pre-existing behavior below unchanged.
+      if (execution && execution.name === 'plugin_manager') {
+        const weaken = classifyPluginManagerCall(execution.arguments)
+        if (weaken) {
+          const outcome = await handleSelfProtect(execution, weaken)
+          if (outcome.kind === 'deny') return { kind: 'deny', reason: outcome.reason }
+          return next()
+        }
       }
-    }
-    let required: boolean
-    try {
-      required = requiresAnalysis(ctx, execution)
-    } catch {
-      required = true
-    }
-    if (!required) return next()
-    let decision: { kind: string; decision?: Verdict }
-    try {
-      const plan = await planExecution(ctx, execution, { parsePatch })
-      decision = plan.kind === 'skip'
-        ? { kind: 'allow' }
-        : plan.kind === 'fault'
-          ? { kind: 'deny', decision: fault(plan.code, plainFaultDetail(plan.code, plan.reason)) }
-          : await analyzeRequired(execution, plan)
-    } catch {
-      // Parser/evidence diagnostics may embed source text; report only the category.
-      decision = { kind: 'deny', decision: fault('ANALYSIS_UNAVAILABLE', 'official syntax or target analysis failed; invocation refused. Check parser availability and valid syntax.') }
-    }
-    if (decision.kind !== 'allow') {
-      const denial = renderFaultIfNeeded(decision.decision ?? fault('ANALYSIS_UNAVAILABLE', 'analysis failed; invocation refused.'))!
-      completed.set(execution, { kind: 'deny', reason: denial.reason })
-      return { kind: 'deny', reason: denial.reason }
-    }
-    if (lifetime.signal.aborted) {
-      const denial = renderFaultIfNeeded(fault('ANALYSIS_DISPOSED', 'guardrails was unloaded during analysis.'))!
-      completed.set(execution, { kind: 'deny', reason: denial.reason })
-      return { kind: 'deny', reason: denial.reason }
-    }
-    if (execution.signal?.aborted) {
-      const denial = renderFaultIfNeeded(fault('ANALYSIS_CANCELLED', 'invocation cancelled before dispatch.'))!
-      completed.set(execution, { kind: 'deny', reason: denial.reason })
-      return { kind: 'deny', reason: denial.reason }
-    }
-    completed.set(execution, { kind: 'allow' })
-    return next()
-  }))
+      let required: boolean
+      try {
+        required = requiresAnalysis(ctx, execution)
+      } catch {
+        required = true
+      }
+      if (!required) return next()
+      let decision: { kind: string; decision?: Verdict }
+      try {
+        const plan = await planExecution(ctx, execution, { parsePatch })
+        decision =
+          plan.kind === 'skip'
+            ? { kind: 'allow' }
+            : plan.kind === 'fault'
+              ? { kind: 'deny', decision: fault(plan.code, plainFaultDetail(plan.code, plan.reason)) }
+              : await analyzeRequired(execution, plan)
+      } catch {
+        // Parser/evidence diagnostics may embed source text; report only the category.
+        decision = {
+          kind: 'deny',
+          decision: fault(
+            'ANALYSIS_UNAVAILABLE',
+            'official syntax or target analysis failed; invocation refused. Check parser availability and valid syntax.',
+          ),
+        }
+      }
+      if (decision.kind !== 'allow') {
+        const denial = renderFaultIfNeeded(
+          decision.decision ?? fault('ANALYSIS_UNAVAILABLE', 'analysis failed; invocation refused.'),
+        )!
+        completed.set(execution, { kind: 'deny', reason: denial.reason })
+        return { kind: 'deny', reason: denial.reason }
+      }
+      if (lifetime.signal.aborted) {
+        const denial = renderFaultIfNeeded(fault('ANALYSIS_DISPOSED', 'guardrails was unloaded during analysis.'))!
+        completed.set(execution, { kind: 'deny', reason: denial.reason })
+        return { kind: 'deny', reason: denial.reason }
+      }
+      if (execution.signal?.aborted) {
+        const denial = renderFaultIfNeeded(fault('ANALYSIS_CANCELLED', 'invocation cancelled before dispatch.'))!
+        completed.set(execution, { kind: 'deny', reason: denial.reason })
+        return { kind: 'deny', reason: denial.reason }
+      }
+      completed.set(execution, { kind: 'allow' })
+      return next()
+    }),
+  )
 
   /**
    * Post-execute structured notice: one human confirmation of a guarded call is
@@ -798,48 +1004,75 @@ export function installGate(ctx: GateCtx, deps: GateDeps): { completed: WeakMap<
    * notice; an ordinary allow never does. A read removes the record so the same
    * execution cannot inject the notice twice.
    */
-  ctx.effect(() => ctx.on('tools/post-execute', async (execution: Execution, result: unknown, next: () => Promise<unknown>): Promise<unknown> => {
-    const downstream = await next()
-    const record = confirmationRecords.get(execution)
-    if (!record) return downstream
-    confirmationRecords.delete(execution)
-    // Only a real, accepted dispatch gets the notice: a downstream block or an
-    // error result (for example a later policy denial) must not claim "allowed ONCE".
-    const typedDownstream = downstream as { kind?: unknown; additionalContexts?: unknown } | null | undefined
-    if (!typedDownstream || typedDownstream.kind !== 'accept' || (result as { isError?: unknown } | null | undefined)?.isError === true) return downstream
-    const notice = confirmationNotice(record)
-    const contexts = Array.isArray(typedDownstream.additionalContexts) ? typedDownstream.additionalContexts : []
-    return { ...typedDownstream, additionalContexts: [notice, ...contexts] }
-  }))
+  ctx.effect(() =>
+    ctx.on(
+      'tools/post-execute',
+      async (execution: Execution, result: unknown, next: () => Promise<unknown>): Promise<unknown> => {
+        const downstream = await next()
+        const record = confirmationRecords.get(execution)
+        if (!record) return downstream
+        confirmationRecords.delete(execution)
+        // Only a real, accepted dispatch gets the notice: a downstream block or an
+        // error result (for example a later policy denial) must not claim "allowed ONCE".
+        const typedDownstream = downstream as { kind?: unknown; additionalContexts?: unknown } | null | undefined
+        if (
+          !typedDownstream ||
+          typedDownstream.kind !== 'accept' ||
+          (result as { isError?: unknown } | null | undefined)?.isError === true
+        )
+          return downstream
+        const notice = confirmationNotice(record)
+        const contexts = Array.isArray(typedDownstream.additionalContexts) ? typedDownstream.additionalContexts : []
+        return { ...typedDownstream, additionalContexts: [notice, ...contexts] }
+      },
+    ),
+  )
 
-  ctx.effect(() => ctx.tools.guard((execution: Execution): unknown => {
-    let required: boolean
-    try {
-      required = requiresAnalysis(ctx, execution)
-    } catch {
-      return { reason: renderFaultIfNeeded(fault('ANALYSIS_UNAVAILABLE', 'front-door classification failed at the final guard; invocation refused.'))!.reason }
-    }
-    // Design skips carry no analyzed capability and pass untouched; a required
-    // execution without a completed analysis is a bounded fault (an early skip
-    // of a required analysis can never grant dispatch).
-    if (!required) return undefined
-    if (lifetime.signal.aborted) {
-      return { reason: renderFaultIfNeeded(fault('ANALYSIS_DISPOSED', 'guardrails was unloaded during analysis.'))!.reason }
-    }
-    if (execution.signal?.aborted) {
-      return { reason: renderFaultIfNeeded(fault('ANALYSIS_CANCELLED', 'invocation cancelled.'))!.reason }
-    }
-    // A completed decision is consumed exactly once: reading removes the
-    // entry, so the same execution can never reuse an earlier verdict on a
-    // second dispatch attempt (a second attempt hits the bounded fault below).
-    const result = completed.get(execution)
-    completed.delete(execution)
-    if (!result) {
-      return { reason: renderFaultIfNeeded(fault('ANALYSIS_MISSING', 'guardrails has no completed analysis for this exact invocation; dispatch refused.'))!.reason }
-    }
-    if (result.kind === 'allow') return undefined
-    return { reason: result.reason ?? renderFaultIfNeeded(fault('APPROVAL_CANCELLED', 'no one-time authorization.'))!.reason }
-  }))
+  ctx.effect(() =>
+    ctx.tools.guard((execution: Execution): unknown => {
+      let required: boolean
+      try {
+        required = requiresAnalysis(ctx, execution)
+      } catch {
+        return {
+          reason: renderFaultIfNeeded(
+            fault('ANALYSIS_UNAVAILABLE', 'front-door classification failed at the final guard; invocation refused.'),
+          )!.reason,
+        }
+      }
+      // Design skips carry no analyzed capability and pass untouched; a required
+      // execution without a completed analysis is a bounded fault (an early skip
+      // of a required analysis can never grant dispatch).
+      if (!required) return undefined
+      if (lifetime.signal.aborted) {
+        return {
+          reason: renderFaultIfNeeded(fault('ANALYSIS_DISPOSED', 'guardrails was unloaded during analysis.'))!.reason,
+        }
+      }
+      if (execution.signal?.aborted) {
+        return { reason: renderFaultIfNeeded(fault('ANALYSIS_CANCELLED', 'invocation cancelled.'))!.reason }
+      }
+      // A completed decision is consumed exactly once: reading removes the
+      // entry, so the same execution can never reuse an earlier verdict on a
+      // second dispatch attempt (a second attempt hits the bounded fault below).
+      const result = completed.get(execution)
+      completed.delete(execution)
+      if (!result) {
+        return {
+          reason: renderFaultIfNeeded(
+            fault(
+              'ANALYSIS_MISSING',
+              'guardrails has no completed analysis for this exact invocation; dispatch refused.',
+            ),
+          )!.reason,
+        }
+      }
+      if (result.kind === 'allow') return undefined
+      return {
+        reason: result.reason ?? renderFaultIfNeeded(fault('APPROVAL_CANCELLED', 'no one-time authorization.'))!.reason,
+      }
+    }),
+  )
 
   return { completed, lifetime }
 }
@@ -869,8 +1102,14 @@ export function displayReasonOf(confirmInfo: unknown): { en: string; zh: string 
   if (scope !== undefined && (scope === null || typeof scope !== 'object' || Array.isArray(scope))) return undefined
   try {
     const summary = confirmSummary(scope, typed.ruleIds)
-    if (!summary || typeof summary.en !== 'string' || summary.en === '' ||
-      typeof summary.zh !== 'string' || summary.zh === '') return undefined
+    if (
+      !summary ||
+      typeof summary.en !== 'string' ||
+      summary.en === '' ||
+      typeof summary.zh !== 'string' ||
+      summary.zh === ''
+    )
+      return undefined
     return { en: summary.en, zh: summary.zh }
   } catch {
     return undefined
@@ -916,9 +1155,7 @@ function confirmationNotice(record: ConfirmedGrant | null | undefined): Record<s
   if (scope) lines.push(`scope=${scope}`)
   lines.push('this_call_only=yes')
   const text = lines.join('\n')
-  const summary = ruleIds.length > 0
-    ? `Guardrails confirmation (${ruleIds.join(',')})`
-    : 'Guardrails confirmation'
+  const summary = ruleIds.length > 0 ? `Guardrails confirmation (${ruleIds.join(',')})` : 'Guardrails confirmation'
   return {
     id: randomUUID(),
     role: 'user',

@@ -211,7 +211,12 @@ export interface MatchInput {
  *   - no-match          this pack has nothing for the program
  */
 export type MatchOutcome =
-  | { readonly status: 'hit'; readonly ruleId: string; readonly facts: readonly NativeFact[]; readonly findings: readonly NativeFinding[] }
+  | {
+      readonly status: 'hit'
+      readonly ruleId: string
+      readonly facts: readonly NativeFact[]
+      readonly findings: readonly NativeFinding[]
+    }
   | { readonly status: 'preview'; readonly ruleId: string }
   | { readonly status: 'recognized-no-risk'; readonly ruleId: string }
   | { readonly status: 'deferred'; readonly ruleId: string; readonly reason: string }
