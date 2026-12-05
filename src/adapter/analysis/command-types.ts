@@ -1,29 +1,26 @@
-// Shared structural types for the command-catalog dispatch layer.
+// 命令目录分发层的共享结构类型。
 //
-// These types describe the dynamic boundary between the analyzer (index.ts),
-// the shell/program providers and the two command catalogs (commands.ts,
-// commands-remote.ts). They add no runtime code and change no behavior; they
-// only name the argv/option/env shapes the catalogs already pass around.
+// 这些类型描述分析器（index.ts）、shell/program provider 与两份命令目录
+// （commands.ts、commands-remote.ts）之间的动态边界。它们不增加运行时代码、
+// 不改变任何行为，只为目录之间已经传递的 argv/option/env 形状命名。
 //
-// argv is `(string | null)[]`: a parsed word is a string, a dynamically
-// resolved word (variable, substitution, expansion) is null. The option bag
-// carries the parallel fact channels (`patterns`, `literalOperands`,
-// `heredocs`, `pipeline`) plus the execution context and origin; it is kept
-// open through an index signature because handlers add ad-hoc fields such as
-// `recursive`, `details` and `exactRecursive` when spreading.
+// argv 是 `(string | null)[]`：已解析的词是字符串，动态解析的词（变量、替换、
+// 展开）是 null。option 袋携带并行的各条事实通道（`patterns`、`literalOperands`、
+// `heredocs`、`pipeline`）以及执行上下文和 origin；它通过索引签名保持开放，
+// 因为处理函数在展开时会追加 `recursive`、`details`、`exactRecursive` 等临时字段。
 
-/** Normalized argument vector: a parsed word is a string, an unresolved word is null. */
+/** 规范化参数向量：已解析的词是字符串，未解析的词是 null。 */
 export type Argv = (string | null)[]
 
-/** One positional operand plus its 0-based slot in the argv, and an optional
- * archive base directory (tar keeps the `-C` directory alongside each member). */
+/** 一个位置操作数及其在 argv 中的 0 起始槽位，外加可选的归档基目录
+ * （tar 会把 `-C` 目录与每个成员一并保留）。 */
 export interface Operand {
   value: string | null
   index: number
   base?: string | null
 }
 
-/** Execution target context carried by every unit and fact (structural). */
+/** 每个单元与事实都携带的执行目标上下文（结构）。 */
 export interface CommandContext {
   [key: string]: unknown
   domain?: string
@@ -33,7 +30,7 @@ export interface CommandContext {
   user?: string
 }
 
-/** Options/fact payload threaded through the catalogs (structural). */
+/** 贯通两份目录的 options/事实载荷（结构）。 */
 export interface CommandOptions {
   [key: string]: unknown
   context: CommandContext
@@ -46,14 +43,14 @@ export interface CommandOptions {
   pipeline?: { index: number; source: string | null }
 }
 
-/** One unit as seen by the command resolver: the queued frame fields plus the
- * optional emit payload merged in by the caller (`{ ...unit, ...options }`). */
+/** 命令解析器视角下的一个单元：队列帧字段，加上由调用方合并进来的
+ * 可选发出载荷（`{ ...unit, ...options }`）。 */
 export interface ResolveUnit extends CommandOptions {
   language?: string
   cmdDialect?: boolean
 }
 
-/** Environment handed to the resolver (structural analyzer boundary). */
+/** 交给解析器的环境（结构化的分析器边界）。 */
 export interface CommandEnv {
   gap(kind: string, origin?: unknown): void
   operation(action: string, target: unknown, options?: Record<string, unknown>): void
@@ -61,6 +58,6 @@ export interface CommandEnv {
   child(input: unknown): void
 }
 
-/** A remote catalog handler: argv plus options and env, returns whether it
- * emitted (the caller maps `=== true` to its own control flow). */
+/** 远程目录处理函数：argv 加 options 与 env，返回它是否已发出事实
+ * （调用方把 `=== true` 映射到自己的控制流）。 */
 export type RemoteHandler = (args: Argv, options: CommandOptions, env: CommandEnv) => unknown

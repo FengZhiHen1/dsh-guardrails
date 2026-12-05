@@ -8,7 +8,7 @@ import { createProgramAnalyzer } from './program.js'
 import { inlineCredentialDecision } from '../../core/redaction.js'
 import { textMentionsCredential } from '../../core/rules.js'
 
-/** Bounded resource envelope for one analyzer instance. */
+/** 单个分析器实例的有界资源包络。 */
 interface Limits {
   [key: string]: number
   timeoutMs: number
@@ -25,7 +25,7 @@ interface Limits {
   maxQueue: number
 }
 
-/** Target context carried by every unit and fact (structural; all fields optional). */
+/** 每个单元与事实都携带的操作目标上下文（结构；所有字段可选）。 */
 interface UnitContext {
   [key: string]: unknown
   domain?: string
@@ -35,7 +35,7 @@ interface UnitContext {
   user?: string
 }
 
-/** One analysis source (argv, inline text, script file or package script). */
+/** 一个分析来源（argv、内联文本、脚本文件或包脚本）。 */
 interface InnerSource {
   [key: string]: unknown
   kind: string
@@ -46,7 +46,7 @@ interface InnerSource {
   script?: unknown
 }
 
-/** One unit submitted for analysis: a source plus routing context. */
+/** 一个提交分析的单元：来源加路由上下文。 */
 interface UnitInput {
   [key: string]: unknown
   source: InnerSource
@@ -57,7 +57,7 @@ interface UnitInput {
   ancestors?: string[]
 }
 
-/** One queued analysis unit (a resolved UnitInput plus pipeline bookkeeping). */
+/** 一个入队等待分析的单元（已解析的 UnitInput 加流水线记账）。 */
 interface Frame {
   [key: string]: unknown
   unitId: string
@@ -71,7 +71,7 @@ interface Frame {
   source: InnerSource
 }
 
-/** One emitted operation fact. */
+/** 一条已发出的操作事实。 */
 interface Operation {
   action: string
   target: unknown
@@ -105,7 +105,7 @@ interface AnalysisResult {
   credentialTextMention?: boolean
 }
 
-/** Options accepted by env.operation/env.command. */
+/** env.operation/env.command 接受的选项。 */
 interface FactOptions {
   [key: string]: unknown
   context?: UnitContext
@@ -116,7 +116,7 @@ interface FactOptions {
   details?: unknown
 }
 
-/** Per-unit environment handed to a provider (structural boundary). */
+/** 交给 provider 的单单元环境（结构边界）。 */
 interface AnalyzerEnv {
   [key: string]: unknown
   signal: AbortSignal
@@ -129,7 +129,7 @@ interface AnalyzerEnv {
   command(executable: unknown, args: unknown[], options?: FactOptions): void
 }
 
-/** Injected parser/provider contract (analyze plus optional dispose). */
+/** 注入的解析器/provider 契约（analyze 加可选的 dispose）。 */
 interface AnalyzerProvider {
   analyze(unit: unknown, env: unknown): unknown
   dispose?(): unknown
@@ -141,7 +141,7 @@ interface ExecutionAnalyzerOptions {
   program?: AnalyzerProvider
 }
 
-// Provisional limits keep analysis bounded while release measurements are pending.
+// 临时上限在发布测量尚未就绪期间让分析保持有界。
 const DEFAULT_LIMITS: Limits = Object.freeze({
   timeoutMs: 8_000,
   maxSourceBytes: 512 * 1024,
@@ -174,7 +174,7 @@ function compareOrder(left: number[], right: number[]): number {
 
 const hostPaths = (platform: string | undefined) => (platform === 'win32' ? path.win32 : path.posix)
 
-/** Content actions whose target can be an unresolved dynamic operand (R-04 scan gate). */
+/** 目标可能是未解析动态操作数的内容动作（R-04 扫描门禁）。 */
 const TEXT_SCAN_ACTIONS = new Set([
   'read-content',
   'copy-content',
@@ -184,12 +184,12 @@ const TEXT_SCAN_ACTIONS = new Set([
   'move-source',
 ])
 
-/** Interpreter script-file bodies are deliberately outside the analyzed surface (RR-5):
- * only inline `-c`/`-e`/PTC and Shell script files are read. */
+/** 解释器脚本文件正文被有意置于分析面之外（RR-5）：
+ * 只读取内联 `-c`/`-e`/PTC 与 Shell 脚本文件。 */
 const PROGRAM_FILE_LANGUAGES = new Set(['python', 'javascript', 'typescript'])
 
-/** Whether any content operation of this analysis carries an unresolved dynamic operand.
- * Metadata-only observations never qualify. */
+/** 本次分析是否有任何内容操作携带未解析的动态操作数。
+ * 纯元数据观测永不符合。 */
 function hasUnresolvedProtectedOperand(operations: Operation[]): boolean {
   return operations.some(
     (operation) =>
@@ -209,7 +209,7 @@ function decodeSource(bytes: Uint8Array): string | undefined {
   }
 }
 
-/** Result of one bounded source read: exactly one of `gap` or (`text`,`size`) is set. */
+/** 一次有界来源读取的结果：`gap` 或 (`text`,`size`) 二者恰有一个被设置。 */
 interface ReadSourceResult {
   gap?: string
   text?: string
@@ -275,7 +275,7 @@ function makePool(capacity: number, queueLimit: number): (signal: AbortSignal) =
   }
 }
 
-/** Analyzes source through a shared budget. Parser adapters report facts and child units. */
+/** 通过共享预算分析来源。解析器适配器上报事实与子单元。 */
 export function createExecutionAnalyzer({ limits: overrides = {}, shell, program }: ExecutionAnalyzerOptions = {}) {
   const limits = { ...DEFAULT_LIMITS, ...overrides } as Limits
   for (const key of Object.keys(DEFAULT_LIMITS)) {
@@ -289,8 +289,8 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
     ['bash', shellAnalyzer],
     ['posix', shellAnalyzer],
     ['powershell', shellAnalyzer],
-    // DSR-031 决定 2: a `cmd`-dialect child unit (e.g. `ssh host cmd /c …`) reuses the
-    // bounded cmd lexer. It depends only on `unit.source.text` and `unit.context`.
+    // DSR-031 决定 2：`cmd` 方言的子单元（如 `ssh host cmd /c …`）复用受限的
+    // cmd 词法器。它只依赖 `unit.source.text` 和 `unit.context`。
     [
       'cmd',
       {
@@ -314,8 +314,8 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
     const result: AnalysisResult = { status: 'complete', operations: [], candidates: [], gaps: [] }
     const frames: Frame[] = []
     const order = new WeakMap<Operation, number[]>()
-    // Source texts of the units actually analyzed this call (already budget-reserved
-    // references, no extra retention): the credential text scan reads only these.
+    // 本次调用实际分析的各单元源文本（已是预算预留过的引用，不额外保留）：
+    // 凭据文本扫描只读取这些。
     const scannedTexts: string[] = []
     let sequence = 0
     let expired = false
@@ -441,10 +441,9 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
             continue
           }
           const provider = providers.get(unit.language)
-          // Win32 embedded shell texts (os.system / child_process.exec / shell=True)
-          // are honestly `unknown` dialects; on a win32 host the bounded cmd lexer
-          // answers for them (coverage contract §4/§6). Anywhere else they stay a
-          // no-provider gap (D1).
+          // Win32 内嵌 shell 文本（os.system / child_process.exec / shell=True）诚实属于
+          // `unknown` 方言；在 win32 主机上由受限的 cmd 词法器代为回答
+          // （覆盖契约 §4/§6）。在其他任何地方它们保留为 no-provider 覆盖缺口（D1）。
           const cmdFallback =
             !provider &&
             source.kind === 'inline' &&
@@ -468,9 +467,8 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
           }
           if (source.kind !== 'file' && source.kind !== 'package-script')
             throw new TypeError('Unsupported analysis source')
-          // RR-5 boundary: interpreter script-file bodies are not read or analyzed. The outer
-          // wrapper remains visible; the missing body is a coverage gap, so a call with no other
-          // risk evidence stays allowed with a diagnostic (R-17).
+          // RR-5 边界：解释器脚本文件正文不读取也不分析。外层包装仍可见；
+          // 缺失的正文是一个覆盖缺口，因此没有其他风险证据的调用才带诊断放行（R-17）。
           if (source.kind === 'file' && PROGRAM_FILE_LANGUAGES.has(unit.language)) {
             gap('script-file-body-not-analyzed', unit.origin)
             continue
@@ -526,7 +524,7 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
               gap('package-script')
               continue
             }
-            // Lifecycle scripts and custom script shells can run outside the declared body.
+            // 生命周期脚本与自定义脚本 shell 可能在声明的正文之外运行。
             gap('package-script-environment')
             if (unit.context.platform === 'win32') {
               gap('package-script-shell')
@@ -545,10 +543,9 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
           gap(error.message)
         }
       }
-      // Credential text scan (规则模型「凭据防泄露」R-04): only when this call carries an
-      // unresolved dynamic operand on a content action, the actually analyzed source
-      // texts are scanned; a hit only raises a confirmation. No plaintext enters the
-      // result — the flag is a boolean.
+      // 凭据文本扫描（规则模型「凭据防泄露」R-04）：仅当本次调用在内容动作上携带
+      // 未解析的动态操作数时，才扫描实际分析的源文本；命中只会触发确认。
+      // 明文不会进入结果——该标记是布尔值。
       if (
         hasUnresolvedProtectedOperand(result.operations) &&
         scannedTexts.some((text) => textMentionsCredential(text))
@@ -563,8 +560,7 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
       gap(timeout.aborted || expired ? 'analysis-deadline' : 'analysis-failure')
       return result
     } finally {
-      // A nested script's operations belong at its invocation position even though
-      // they are analyzed after the parent syntax tree.
+      // 嵌套脚本的操作归属于其调用位置，尽管它是在父语法树之后才被分析的。
       result.operations.sort((left, right) => compareOrder(order.get(left) as number[], order.get(right) as number[]))
       release?.()
     }
