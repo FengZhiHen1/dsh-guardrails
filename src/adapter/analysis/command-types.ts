@@ -1,3 +1,5 @@
+import type { ExecutionContext } from '../context.js'
+
 // 命令目录分发层的共享结构类型。
 //
 // 这些类型描述分析器（index.ts）、shell/program provider 与两份命令目录
@@ -20,15 +22,8 @@ export interface Operand {
   base?: string | null
 }
 
-/** 每个单元与事实都携带的执行目标上下文（结构）。 */
-export interface CommandContext {
-  [key: string]: unknown
-  domain?: string
-  cwd?: string
-  platform?: string
-  distribution?: string
-  user?: string
-}
+/** 每个单元与事实都携带的执行上下文（结构）；唯一权威定义见 `../context.ts`。 */
+export type CommandContext = ExecutionContext
 
 /** 贯通两份目录的 options/事实载荷（结构）。 */
 export interface CommandOptions {

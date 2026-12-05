@@ -1,3 +1,5 @@
+import type { ExecutionContext } from '../context.js'
+
 // types — evidence 适配器共享的结构类型（evidence/index.ts +
 // evidence/inventory.ts）。
 //
@@ -5,8 +7,7 @@
 // 结构化：分析层构建普通对象，而这些类型只命名 evidence 层读取或修改的字段。
 // 动态/未经证明的值保持 `unknown`，由消费方代码（规则、守卫）收窄，绝不盲目断言。
 
-/** 分析层产出的一个操作目标。盘存会就地修改 `knownScope` 以命名观察到的范围；
- * `reason` 用于区分未知类别。 */
+/** 分析层产出的一个操作目标。`reason` 用于区分未知类别。 */
 export interface EvidenceTarget {
   [key: string]: unknown
   kind: string
@@ -18,13 +19,8 @@ export interface EvidenceTarget {
   knownScope?: unknown[]
 }
 
-/** 操作携带的目标上下文（结构化；所有字段可选）。 */
-export interface OperationContext {
-  [key: string]: unknown
-  domain?: string
-  cwd?: string
-  platform?: string
-}
+/** 操作携带的执行上下文（结构化；所有字段可选）；唯一权威定义见 `../context.ts`。 */
+export type OperationContext = ExecutionContext
 
 /** 一个已分析的操作（仅含 evidence 层消费的字段）。 */
 export interface EvidenceOperation {

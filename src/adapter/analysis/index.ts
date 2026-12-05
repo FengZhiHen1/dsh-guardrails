@@ -7,6 +7,7 @@ import { createShellAnalyzer } from './shell.js'
 import { createProgramAnalyzer } from './program.js'
 import { inlineCredentialDecision } from '../../core/redaction.js'
 import { textMentionsCredential } from '../../core/rules.js'
+import type { ExecutionContext } from '../context.js'
 
 /** 单个分析器实例的有界资源包络。 */
 interface Limits {
@@ -25,15 +26,8 @@ interface Limits {
   maxQueue: number
 }
 
-/** 每个单元与事实都携带的操作目标上下文（结构；所有字段可选）。 */
-interface UnitContext {
-  [key: string]: unknown
-  domain?: string
-  cwd?: string
-  platform?: string
-  distribution?: string
-  user?: string
-}
+/** 每个单元与事实都携带的执行上下文（结构；所有字段可选）；唯一权威定义见 `../context.js`。 */
+type UnitContext = ExecutionContext
 
 /** 一个分析来源（argv、内联文本、脚本文件或包脚本）。 */
 interface InnerSource {
