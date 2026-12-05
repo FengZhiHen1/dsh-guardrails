@@ -1,15 +1,13 @@
-// git-proof.js — bounded read-only Git probes for git-specific destructive operations.
+// git-proof.js — 针对 git 专有破坏性操作的有界只读 Git 探测。
 //
-// Boundary: every probe is a dry run (`clean -n -d`, `status --porcelain`, and the
-// reusable worktree decision module, which itself probes `worktree list`,
-// `rev-parse --show-toplevel`, `symbolic-ref -q HEAD` and `status`) or a metadata-only
-// existence check (`rev-parse --absolute-git-dir` plus lstat of in-progress marker
-// entries for `--abort`). No probe writes to a repository, runs hooks or filters, or
-// prints repository content.
+// 边界：每次探测都是试运行（`clean -n -d`、`status --porcelain`，以及可复用的 worktree
+// 决策模块——它本身会探测 `worktree list`、`rev-parse --show-toplevel`、
+// `symbolic-ref -q HEAD` 与 `status`），或仅元数据的存在性检查（`rev-parse --absolute-git-dir`
+// 加上对 `--abort` 的进行中标记条目做 lstat）。没有探测会写入仓库、运行钩子或过滤器，
+// 也不打印仓库内容。
 //
-// Honesty rules: output is bounded; ONE unparseable line makes the WHOLE probe unknown
-// (never a partial count); a probe that failed, timed out or was cancelled is unknown and
-// the caller must treat it as a stage issue, not as an empty affected set.
+// 诚实规则：输出有界；只要有一行无法解析，整个探测即判为 unknown（绝不产生部分计数）；
+// 失败、超时或被取消的探测都是 unknown，调用方必须将其视为阶段问题，而非空的影响集合。
 
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -19,12 +17,12 @@ import { gitWorktreeRemoveDecision, type WorktreeVerdict } from '../git-evidence
 
 const runFile = promisify(execFile)
 const GIT_TIMEOUT_MS = 10_000
-const GIT_MAX_BUFFER = 1 << 20 // 1 MiB of porcelain/clean output
+const GIT_MAX_BUFFER = 1 << 20 // 1 MiB 的 porcelain/clean 输出
 
-/** Injected git runner (tests); the default runner spawns git. */
+/** 注入的 git runner（测试用）；默认 runner 启动 git。 */
 type GitRun = (argv: string[], options: { timeout: number }) => Promise<{ stdout?: unknown }>
 
-/** One probe outcome: ok with stdout, or failure with optional numeric code / deadline flag. */
+/** 一次探测结果：ok 并带 stdout，或失败并带可选数字 code / deadline 标志。 */
 interface ProbeResult {
   ok: boolean
   stdout?: string
@@ -32,7 +30,7 @@ interface ProbeResult {
   deadline?: boolean
 }
 
-/** Parsed proof result for a bounded dry-run git probe. */
+/** 有界试运行 git 探测的解析后证明结果。 */
 interface ProofResult {
   state: 'known' | 'unknown'
   reason?: string
@@ -46,9 +44,9 @@ interface ProofResult {
 function gitEnvironment() {
   const env = { ...process.env }
   for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key]
-  // Sanitized: no inherited GIT_* override may redirect the repository we inspect; no
-  // prompt, no lazy fetch, no system attributes, no hook/filter execution, and literal
-  // pathspecs so a project subpath containing glob characters cannot broaden the query.
+  // 已净化：任何继承的 GIT_* 覆盖都不能改写我们要检查的仓库；无提示、无惰性拉取、
+  // 无系统属性、不执行钩子/过滤器，且使用字面 pathspec，使包含 glob 字符的项目子路径
+  // 无法扩大查询范围。
   env.GIT_OPTIONAL_LOCKS = '0'
   env.GIT_TERMINAL_PROMPT = '0'
   env.GIT_NO_LAZY_FETCH = '1'
@@ -64,8 +62,8 @@ function callTimeout(deadlineAt?: number): number {
 }
 
 /**
- * Run one git probe. `run` (tests) receives the argv and supplies stdout; the default
- * runner spawns `git` with a sanitized environment, bounded timeout and bounded buffer.
+ * 运行一次 git 探测。`run`（测试）接收 argv 并提供 stdout；默认 runner 以净化后的环境、
+ * 有界超时与有界缓冲区启动 `git`。
  */
 async function probe(
   argv: string[],
@@ -96,10 +94,9 @@ async function probe(
 }
 
 /**
- * Parse `git clean -n -d [-x]` output into exact affected entries. Only
- * "Would remove <path>" (a trailing "/" marks a directory) and the documented
- * "Would skip repository" lines are accepted. A `-z`-quoted path or any other line makes
- * the output unparseable => unknown (never a partial count).
+ * 将 `git clean -n -d [-x]` 输出解析为确切受影响的条目。只接受 "Would remove <path>"
+ * （末尾 "/" 标记目录）以及文档化的 "Would skip repository" 行。`-z` 引号路径或任何其他行
+ * 都会使输出无法解析 => unknown（绝不产生部分计数）。
  */
 export function parseCleanProof(stdout: unknown): ProofResult {
   const entries = []
@@ -116,7 +113,7 @@ export function parseCleanProof(stdout: unknown): ProofResult {
   return { state: 'known', entries }
 }
 
-/** Probe what a real `git clean -d [-x]` in `cwd` would remove (always a dry run). */
+/** 探测在 `cwd` 中真实 `git clean -d [-x]` 会移除什么（始终是试运行）。 */
 export async function proveClean({
   cwd,
   ignored = false,
@@ -138,9 +135,9 @@ export async function proveClean({
 }
 
 /**
- * Parse `git status --porcelain -uno -- <paths>` into affected paths. Porcelain v1:
- * "XY <path>", renames "R  old -> new" (both sides affected). C-quoted paths and
- * unrepresentable names are refused (unknown), never silently decoded.
+ * 将 `git status --porcelain -uno -- <paths>` 解析为受影响路径。Porcelain v1：
+ * "XY <path>"，重命名 "R  old -> new"（两侧都受影响）。C 引号路径与无法表示的名称
+ * 一律拒绝（unknown），绝不静默解码。
  */
 export function parseRestoreProof(stdout: unknown): ProofResult {
   const paths = []
@@ -158,11 +155,10 @@ export function parseRestoreProof(stdout: unknown): ProofResult {
 }
 
 /**
- * Probe what a real `git restore -- <paths>` / `git checkout -- <paths>` in `cwd` would
- * overwrite. `git restore` positional operands are pathspecs (a tree-ish is only supplied
- * through `--source`), so they need no `--` separator; `git checkout` operands may be a
- * branch, so only an explicit `--` makes them provable. The caller owns the ambiguity
- * decision: the provided `paths` are already the resolved pathspec set.
+ * 探测在 `cwd` 中真实 `git restore -- <paths>` / `git checkout -- <paths>` 会覆盖什么。
+ * `git restore` 的位置操作数是 pathspec（tree-ish 只能通过 `--source` 提供），因此不需要 `--`
+ * 分隔符；`git checkout` 的操作数可能是一个分支，因此只有显式的 `--` 才能使其可证明。
+ * 含糊性判定由调用方负责：提供的 `paths` 已是解析后的 pathspec 集合。
  */
 export async function proveRestore({
   cwd,
@@ -188,10 +184,9 @@ export async function proveRestore({
 }
 
 /**
- * Worktree removal verdict. Reuses the verified decision module (registered linked
- * worktree, not locked, non-detached HEAD, clean tree, bounded ignored count); its
- * `run` injection is forwarded so tests stay deterministic. Verdicts are
- * { kind: 'count' | 'deny' | 'unknown', ... } and every failure stays fail-closed.
+ * worktree 移除判定。复用已校验的决策模块（已注册的链接 worktree、未锁定、非 detached HEAD、
+ * 干净树、有界忽略计数）；其 `run` 注入被转发，使测试保持确定性。判定为
+ * { kind: 'count' | 'deny' | 'unknown', ... }，所有失败都保持失败关闭。
  */
 export async function proveWorktreeRemove({
   cwd,
@@ -199,16 +194,15 @@ export async function proveWorktreeRemove({
   deadlineAt,
   run,
 }: { cwd?: string; path?: string; deadlineAt?: number; run?: GitRun } = {}): Promise<WorktreeVerdict> {
-  // The decision module bounds every probe with deadlineAt and its own sanitized
-  // environment; a past deadline yields `unknown` without spawning git.
+  // 决策模块用 deadlineAt 与其自身的净化环境约束每次探测；已过期的截止时间在不再启动 git 的情况下
+  // 产生 `unknown`。
   return gitWorktreeRemoveDecision({ cwd, path: targetPath, deadlineAt, run })
 }
 
 /**
- * In-progress state markers for `git <subcommand> --abort` (DSR-031 决定 8): the Git
- * directory entries that PROVE an operation is in progress and whose abort discards
- * uncommitted working-tree changes. `rebase-merge`/`rebase-apply` are directories; the
- * three `*_HEAD` files are sequencer state files.
+ * `git <subcommand> --abort` 的进行中状态标记（DSR-031 决定 8）：证明某个操作正在进行、
+ * 且其 abort 会丢弃未提交工作区变更的 Git 目录条目。`rebase-merge`/`rebase-apply` 是目录；
+ * 三个 `*_HEAD` 文件是排序器状态文件。
  */
 const ABORT_STATE_MARKERS = Object.freeze([
   Object.freeze({ name: 'rebase-merge', kind: 'directory' }),
@@ -219,20 +213,18 @@ const ABORT_STATE_MARKERS = Object.freeze([
 ])
 
 /**
- * Prove whether an abortable Git operation is in progress in `cwd`.
+ * 证明 `cwd` 中是否有可中止的 Git 操作正在进行。
  *
- * Read-only: one `git -C <cwd> rev-parse --absolute-git-dir` and lstat-only existence
- * checks of the marker entries under that directory. Nothing is written, no repository
- * content is printed, and the probe never runs the analyzed command.
+ * 只读：一次 `git -C <cwd> rev-parse --absolute-git-dir`，以及仅用 lstat 对该目录下标记条目
+ * 做存在性检查。不写入任何内容，不打印仓库内容，探测绝不运行被分析的命令。
  *
- * Result shapes (the caller must map `state: 'unknown'` to a deliberate unknown, never
- * to a check failure — D1):
- * - `{ state: 'known', inProgress: true, markers, gitDir }`  proven in-progress state;
- * - `{ state: 'known', inProgress: false, gitDir }`          proven absent;
- * - `{ state: 'unknown', reason }`                           probe could not conclude.
+ * 结果形状（调用方必须把 `state: 'unknown'` 映射为有意为之的 unknown，绝不映射为检查故障 —— D1）：
+ * - `{ state: 'known', inProgress: true, markers, gitDir }`  证明进行中状态；
+ * - `{ state: 'known', inProgress: false, gitDir }`          证明不存在；
+ * - `{ state: 'unknown', reason }`                           探测无法得出结论。
  *
- * `consume` (shared evidence budget) is optional; each marker lstat consumes one unit.
- * The shared deadline bounds the git call AND the marker checks; cancellation rethrows.
+ * `consume`（共享证据预算）可选；每次标记 lstat 消耗一个单位。共享截止时间约束 git 调用与
+ * 标记检查；取消会重新抛出。
  */
 export async function proveAbortState({
   cwd,
@@ -255,8 +247,7 @@ export async function proveAbortState({
     .split(/\r?\n/)
     .map((line) => line.trim())
     .find((line) => line !== '')
-  // A NUL or replacement character cannot address a real directory reliably: stay unknown
-  // instead of probing a mangled path.
+  // NUL 或替换字符无法可靠指向真实目录：保持 unknown，而不是探测一个被破坏的路径。
   if (!gitDir || gitDir.includes('\u0000') || gitDir.includes('\uFFFD')) {
     return { state: 'unknown', reason: 'git-dir-unresolved' }
   }
@@ -271,7 +262,7 @@ export async function proveAbortState({
       info = await fs.lstat(path.join(gitDir, marker.name))
     } catch (error) {
       const err = error as { code?: unknown }
-      if (err.code === 'ENOENT' || err.code === 'ENOTDIR') continue // proven absent
+      if (err.code === 'ENOENT' || err.code === 'ENOTDIR') continue // 已证明不存在
       return { state: 'unknown', reason: 'abort-state-unreadable' }
     }
     if (marker.kind === 'directory' ? info.isDirectory() : info.isFile()) markers.push(marker.name)

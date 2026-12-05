@@ -1,10 +1,9 @@
-// Cordis post-decision composition and the independent PTC durable-log copy.
-// A projection is masked in place only when it can be masked safely; any other
-// value, meta, error text, or context that may carry a credential is withheld.
+// Cordis 决策后组合与独立的 PTC 持久日志拷贝。
+// 仅当投影可被安全遮罩时才就地遮罩；任何其他可能携带凭据的值、meta、错误文本或上下文都会被扣留。
 
 import { redactContent, redactText } from '../core/redaction.js'
 
-// Bounded traversal: hostile or unexpectedly large values cannot stall the hook.
+// 有界遍历：恶意或意外巨大的值无法卡住钩子。
 const MAX_DEPTH = 32
 const MAX_ARRAY_ITEMS = 65536
 const MAX_OBJECT_KEYS = 65536
@@ -18,36 +17,36 @@ const LOG_WITHHELD_TEXT = '[Guardrails] log content withheld'
 const LOG_BLOCK_TYPES = new Set(['text', 'reasoning', 'image', 'file', 'tool-call', 'tool-addition', 'tool-removal'])
 const REDACTED_INFO = { name: 'Guardrails', code: 'REDACTED' }
 
-/** One projected post-execute decision / result (structural; fields are dynamic). */
+/** 一个投影后的后执行决策/结果（结构化；字段为动态）。 */
 type Projection = Record<string, unknown>
-/** A tool's projection output contract subset the redactor inspects. */
+/** redactor 检查的工具投影输出契约子集。 */
 interface ToolOutput {
   schema?: unknown
   render?: (...args: unknown[]) => unknown
   presentationMeta?: (...args: unknown[]) => unknown
 }
-/** A resolved tool definition (structural boundary; only the fields read here). */
+/** 一个已解析的工具定义（结构化边界；仅包含此处读取的字段）。 */
 interface ToolLike {
   output?: ToolOutput
   projectContent?: unknown
   finalizeContent?: unknown
 }
-/** The execution object a post-execute hook receives (names + positional args). */
+/** 后执行钩子收到的执行对象（名称 + 位置参数）。 */
 interface ExecLike {
   name: unknown
   agent: unknown
   toolSet: unknown
   arguments: unknown[]
 }
-/** Result tri-state for the value scan. */
+/** 值扫描的三态结果。 */
 type ScanState = 'hit' | 'clean' | 'unknown'
-/** One log-node redaction result: the mapped value and whether anything changed. */
+/** 一条日志节点遮罩结果：映射后的值以及是否有任何改变。 */
 interface LogNodeResult {
   value: unknown
   changed: boolean
 }
 
-/** Cordis plugin context subset used by the redaction hooks (structural boundary). */
+/** 遮罩钩子使用的 Cordis 插件上下文子集（结构化边界）。 */
 interface RedactionCtx {
   effect(fn: () => () => void): unknown
   on(event: string, listener: (...args: never[]) => unknown, options?: { prepend?: boolean }): () => void
@@ -57,13 +56,13 @@ interface RedactionCtx {
 function plainStringSchema(schema: unknown): boolean {
   const typed = schema as { type?: unknown } | null | undefined
   if (typed?.type !== 'string') return false
-  // Only annotations may accompany type: no enum, const, composition, or constraints.
+  // 仅允许注解与 type 并存：不得有 enum、const、组合或约束。
   return Object.keys(schema as object).every((key) =>
     ['type', 'description', 'title', 'default', 'examples'].includes(key),
   )
 }
 
-/** Check one in-place string replacement, calling each projector exactly once. */
+/** 检查一次就地字符串替换，每个投影器仅调用一次。 */
 function safeStringReplacement(tool: ToolLike | undefined, exec: ExecLike, value: unknown): boolean {
   if (!tool || !plainStringSchema(tool.output?.schema)) return false
   if (tool.projectContent || tool.finalizeContent) return false
@@ -84,13 +83,13 @@ function safeStringReplacement(tool: ToolLike | undefined, exec: ExecLike, value
     }
     return true
   } catch {
-    // A replacement rejected by a tool projector is unsupported; retain its value.
-    // Never forward a projector error message, which may itself contain a secret.
+    // 被工具投影器拒绝的替换视为不受支持；保留其原值。
+    // 绝不转发投影器的错误消息，它本身可能包含机密。
     return false
   }
 }
 
-/** A candidate projection's meta must be clean under the same tri-state scan. */
+/** 在同样的三态扫描下，候选投影的 meta 必须为 clean。 */
 function candidateMetaSafe(tool: ToolLike | undefined, exec: ExecLike, value: unknown): boolean {
   if (typeof tool?.output?.presentationMeta !== 'function') return true
   try {
@@ -105,8 +104,8 @@ function plainObject(value: object): boolean {
   return prototype === Object.prototype || prototype === null
 }
 
-/** Tri-state bounded scan: 'hit' redacts, 'clean' is safe, 'unknown' is unsafe.
- * Depth, size, and non-JSON object kinds cannot be proven clean, so they withhold.
+/** 三态有界扫描：'hit' 需遮罩，'clean' 安全，'unknown' 不安全。
+ * 深度、大小以及非 JSON 对象种类无法被证明为 clean，因此一律扣留。
  */
 function containsMaskable(value: unknown, depth: number, seen: Set<object>): ScanState {
   if (typeof value === 'string') {
@@ -116,7 +115,7 @@ function containsMaskable(value: unknown, depth: number, seen: Set<object>): Sca
   if (value === undefined || value === null) return 'clean'
   if (typeof value === 'number' || typeof value === 'boolean') return 'clean'
   if (typeof value !== 'object') return 'unknown'
-  // A value already reached at a shallower depth was fully scanned there.
+  // 已在更浅深度到达的值已在彼处完整扫描。
   if (seen.has(value)) return 'clean'
   if (depth >= MAX_DEPTH) return 'unknown'
   seen.add(value)
@@ -150,12 +149,12 @@ function unsafe(value: unknown): boolean {
   return scan(value) !== 'clean'
 }
 
-/** Replace the whole result with a fixed explanation; the raw value is never echoed. */
+/** 用固定说明替换整个结果；原始值绝不回显。 */
 function withheldDecision(text: string): Projection {
   return { kind: 'block', feedback: [{ type: 'text', text }] }
 }
 
-/** Mask a content projection, or report it unprovable so the caller can withhold. */
+/** 遮罩一个内容投影，或在无法证明时报告，使调用方可以扣留。 */
 function maskContent(content: unknown): unknown {
   let masked: unknown
   try {
@@ -166,8 +165,8 @@ function maskContent(content: unknown): unknown {
   return unsafe(masked) ? undefined : masked
 }
 
-/** Result contexts are merged by the runtime and cannot be replaced, so any
- * non-clean message (including source/summary or non-text blocks) withholds.
+/** 结果上下文由运行时合并且无法被替换，因此任何非 clean 的消息
+ * （包括 source/summary 或非文本区块）都会触发扣留。
  */
 function resultContextsSafe(result: Projection): boolean {
   const contexts = result.additionalContexts
@@ -176,7 +175,7 @@ function resultContextsSafe(result: Projection): boolean {
   return scan(contexts) === 'clean'
 }
 
-/** Keep clean context messages; drop any message that cannot be proven clean. */
+/** 保留 clean 的上下文消息；丢弃任何无法被证明为 clean 的消息。 */
 function safeContexts(decision: Projection): Projection {
   if (!Object.hasOwn(decision, 'additionalContexts')) return decision
   const contexts = decision.additionalContexts
@@ -197,8 +196,8 @@ function logWithheldBlock(): unknown {
   return { type: 'text', text: LOG_WITHHELD_TEXT }
 }
 
-/** Redact every string in one log node. Any non-JSON value, cycle, or bound
- * makes the whole block unprovable; `undefined` means "replace with placeholder".
+/** 遮罩一个日志节点中的每个字符串。任何非 JSON 值、环或超出边界
+ * 都会使整个区块无法证明；`undefined` 表示“替换为占位符”。
  */
 function redactLogNode(value: unknown, depth: number, seen: Set<object>): LogNodeResult | undefined {
   if (typeof value === 'string') {
@@ -241,7 +240,7 @@ function redactLogNode(value: unknown, depth: number, seen: Set<object>): LogNod
   return { value: changed ? clone : value, changed }
 }
 
-/** Mask one log block; unknown block kinds and unprovable shapes become a placeholder. */
+/** 遮罩一个日志区块；未知区块种类与无法证明的形状变为占位符。 */
 function redactLogBlock(block: unknown): unknown {
   try {
     if (!block || typeof block !== 'object' || Array.isArray(block)) return logWithheldBlock()
@@ -254,7 +253,7 @@ function redactLogBlock(block: unknown): unknown {
   }
 }
 
-/** Deep-mask a durable PTC log projection; the contract requires a ContentBlock[]. */
+/** 深度遮罩一个持久 PTC 日志投影；契约要求返回 ContentBlock[]。 */
 function redactLogContent(content: unknown): unknown[] {
   if (!Array.isArray(content)) return [logWithheldBlock()]
   try {
@@ -264,8 +263,8 @@ function redactLogContent(content: unknown): unknown[] {
   }
 }
 
-/** Mask a value in place only under a schema the mask still satisfies; else withhold it.
- * The tool resolver is lazy: unchanged values never touch the registry.
+/** 仅在遮罩后仍满足 schema 时才就地遮罩某个值；否则扣留它。
+ * 工具解析器是惰性的：未改变的值绝不接触注册表。
  */
 function resolveValue(
   decision: Projection,
@@ -283,7 +282,7 @@ function resolveValue(
   return scan(value) === 'clean' ? decision : withheldDecision(WITHHELD)
 }
 
-/** Install effect-owned post-result and PTC log masking; return the exact disposer. */
+/** 安装由 effect 拥有的结果后遮罩与 PTC 日志遮罩；返回确切的 disposer。 */
 export function installRedaction(ctx: RedactionCtx): unknown {
   return ctx.effect(() => {
     const post = ctx.on(
@@ -293,8 +292,8 @@ export function installRedaction(ctx: RedactionCtx): unknown {
         const executable = (): ToolLike | undefined =>
           ctx.tools.executable(exec.name, exec.agent, exec.toolSet) as ToolLike | undefined
 
-        // Another hook's block decision becomes the error result: only its own
-        // feedback, info, and contexts can leak.
+        // 另一个钩子的 block 决策会成为错误结果：只有它自身的
+        // feedback、info 与 contexts 可能泄漏。
         if (decision.kind === 'block') {
           let resolved = decision
           const feedback = maskContent(decision.feedback)
@@ -304,24 +303,23 @@ export function installRedaction(ctx: RedactionCtx): unknown {
           return safeContexts(resolved)
         }
 
-        // Tool-supplied contexts are merged into the final result and cannot be
-        // replaced through a post-execute decision, so anything unprovable withholds.
+        // 工具提供的上下文会合并进最终结果，且无法通过后执行决策替换，
+        // 因此任何无法证明的内容都会触发扣留。
         if (!resultContextsSafe(result)) return withheldDecision(WITHHELD_CONTEXT)
 
-        // A failed result keeps its error text durably (PTC and UI), so unsafe error
-        // text or info withholds the whole result instead of rewriting the error.
+        // 失败结果会持久保留其错误文本（PTC 与 UI），因此不安全的错误文本或 info
+        // 会扣留整个结果，而不是改写错误。
         if (result.isError) {
           const error = result.error as { message?: unknown; info?: unknown } | null | undefined
           if (unsafe(error?.message) || unsafe(error?.info) || unsafe(result.meta)) {
             return withheldDecision(WITHHELD_ERROR)
           }
-          // Defense in depth: a failed result must never carry a credential-bearing
-          // value. The current runtime rejects such a replacement, but an upstream
-          // hook or a future runtime must not be able to leak it.
+          // 纵深防御：失败结果绝不能携带含凭据的值。当前运行时会拒绝这样的替换，
+          // 但上游钩子或未来的运行时绝不能泄漏它。
           if (Object.hasOwn(result, 'value') && unsafe(result.value)) return withheldDecision(WITHHELD_ERROR)
           if (Object.hasOwn(decision, 'value') && unsafe(decision.value)) return withheldDecision(WITHHELD_ERROR)
           if (Object.hasOwn(decision, 'value')) {
-            // A clean replacement is left to the runtime, which currently rejects it.
+            // clean 的替换交由运行时处理，当前运行时会拒绝它。
             return decision
           }
           const source = Object.hasOwn(decision, 'content') ? decision.content : result.content
@@ -333,13 +331,13 @@ export function installRedaction(ctx: RedactionCtx): unknown {
         if (Object.hasOwn(decision, 'value')) {
           const resolved = resolveValue(decision, decision.value, exec, executable)
           if (resolved !== decision) return resolved
-          // The runtime re-derives the projection from this value, so its candidate
-          // meta must also be provably clean before the value is accepted as-is.
+          // 运行时会从此值重新推导投影，因此在其候选 meta 也被证明为 clean 之前，
+          // 该值不会被原样接受。
           if (!candidateMetaSafe(executable(), exec, decision.value)) return withheldDecision(WITHHELD)
           return safeContexts(decision)
         }
 
-        // A content-only replacement still exposes result.value to PTC programs.
+        // 仅内容替换仍会把 result.value 暴露给 PTC 程序。
         if (Object.hasOwn(decision, 'content')) {
           if (unsafe(decision.value) || unsafe(result.value) || unsafe(result.meta)) {
             return withheldDecision(WITHHELD)
@@ -365,7 +363,7 @@ export function installRedaction(ctx: RedactionCtx): unknown {
         try {
           content = await next()
         } catch {
-          // The runtime otherwise falls back to logging the original content.
+          // 否则运行时会退回到记录原始内容。
           return [logWithheldBlock()]
         }
         return redactLogContent(content)

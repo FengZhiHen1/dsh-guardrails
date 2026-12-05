@@ -1,4 +1,4 @@
-// This consumes mvdan's typed AST only; uncertain expansion remains dynamic.
+// 仅消费 mvdan 的类型化 AST；不确定的展开保持为动态。
 const structuralTypes = new Set([
   'File',
   'CallExpr',
@@ -47,7 +47,7 @@ function literalParts(parts, quoted = false) {
       if (nested === null) return null
       value += nested
     } else if (part.Type === 'Lit') {
-      // Backslashes, tilde, braces and glob syntax need expansion; never guess.
+      // 反斜杠、波浪号、花括号与 glob 语法需要展开；绝不猜测。
       if (typeof part.Value !== 'string' || /\\/.test(part.Value) || (!quoted && /[*?\[\]~{}]/.test(part.Value)))
         return null
       value += part.Value
@@ -57,9 +57,9 @@ function literalParts(parts, quoted = false) {
 }
 
 /**
- * Convert official typed JSON to command IR without evaluating shell expansion.
- * @throws {TypeError} If AST structure or operators are unsupported.
- * @throws {RangeError} If the AST exceeds the traversal budget.
+ * 将官方类型化 JSON 转换为命令 IR，且不执行 shell 展开求值。
+ * @throws {TypeError} AST 结构或操作符不受支持时抛出。
+ * @throws {RangeError} AST 超出遍历预算时抛出。
  */
 export function bashCommands(ast) {
   if (ast?.Type !== 'File' || (ast.Stmts !== undefined && !Array.isArray(ast.Stmts)))
@@ -67,7 +67,7 @@ export function bashCommands(ast) {
   const commands = []
   const unknown = new Set()
   const functions = new Set()
-  // Iterative traversal bounds JS stack use even for deeply nested valid ASTs.
+  // 迭代遍历限制 JS 栈使用，即使面对深度嵌套的合法 AST。
   const pending = [{ node: ast, scope: 'script', redirects: [] }]
   let nodes = 0
   while (pending.length) {
@@ -82,9 +82,9 @@ export function bashCommands(ast) {
       functions.add(node.Name?.Value)
       continue
     }
-    // A CallExpr carrying `Assigns` performs shell/state assignments (e.g. `x=/srv`,
-    // `export X=..`). They change state, so any fixed target set from the command list is
-    // not trustworthy; flag explicitly.
+    // 携带 `Assigns` 的 CallExpr 会执行 shell/状态赋值（例如 `x=/srv`、
+    // `export X=..`）。它们会改变状态，因此命令列表中任何固定的目标集合
+    // 都不可信；显式标记。
     if (node.Assigns?.length) unknown.add('Bash assignment changes state')
     if (node.Type && !structuralTypes.has(node.Type)) throw new TypeError(`Unsupported Bash AST ${node.Type}`)
     if (
@@ -94,8 +94,8 @@ export function bashCommands(ast) {
       node.Type === 'ArithmExp'
     )
       unknown.add(`Bash ${node.Type} evaluation`)
-    // Loops and conditional/switch bodies gate or repeat execution: a fixed target set taken
-    // from the literal command list is not trustworthy. Flag explicitly even for literal bodies.
+    // 循环与条件/分支体控制或重复执行：从字面命令列表取得的固定目标集合不可信。
+    // 即使对字面量体也显式标记。
     if (node.Type === 'ForClause' || node.Type === 'WordIter' || node.Type === 'CStyleLoop')
       unknown.add('Bash for loop repeats execution')
     if (node.Type === 'WhileClause') unknown.add('Bash loop repeats execution')

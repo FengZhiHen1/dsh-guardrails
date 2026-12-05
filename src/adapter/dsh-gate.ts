@@ -1,39 +1,28 @@
-// dsh-gate — the execution-local guard: async pre-execute analysis pipeline,
-// bounded plugin-owned approval, and the final monotonic WeakMap guard.
+// dsh-gate — 执行本地门禁：异步预执行分析流水线、有界的插件自有审批，以及最终的单调 WeakMap 守卫。
 //
-// Wiring contract (official, verified against DSH 0.2.2-rc.2):
-//   - `tools/pre-execute` waterfall computes the full evidence chain and decision
-//     for one ToolExecution and binds the result to it; `ctx.tools.guard` (sync,
-//     monotonic) only consumes the completed result and never runs analysis.
-//   - PreToolDecision: allow | deny{reason} | cancel | ask{reason?, displayReason?}.
-//     We resolve our own asks plugin-side (DSR-016/023): only an on-time
-//     `allowed-once` outcome grants; rejected/cancelled/unavailable/timeout and
-//     any unknown outcome deny (closed union, never read unknown as grant).
-//   - Analysis signals link the plugin lifetime with the caller's cancellation
-//     via AbortSignal.any; approval waits add a self-owned timer controller.
-//   - Every context effect registers a disposer (ctx.effect(() => () => teardown))
-//     so plugin unload removes hooks, aborts in-flight analysis, and disposes
-//     the analyzer exactly once.
+// 接线契约（官方，已对照 DSH 0.2.2-rc.2 验证）：
+//   - `tools/pre-execute` 瀑布流为一个 ToolExecution 计算完整证据链与决策并把结果绑定到它；
+//     `ctx.tools.guard`（同步、单调）只消费已完成的结果，绝不运行分析。
+//   - PreToolDecision: allow | deny{reason} | cancel | ask{reason?, displayReason?}。
+//     我们在插件侧解析自己的 ask（DSR-016/023）：只有按时的 `allowed-once` 结果才授予；
+//     被拒绝/被取消/不可用/超时以及任何未知结果都拒绝（封闭联合，绝不把未知读作授予）。
+//   - 分析 signal 通过 AbortSignal.any 把插件生命周期与调用方的取消关联起来；审批等待会
+//     增加一个自有定时器控制器。
+//   - 每个 context effect 都注册一个 disposer（ctx.effect(() => () => teardown)），
+//     使插件卸载时移除钩子、中止进行中的分析，并且只释放一次分析器。
 //
-// Failure stance:
-//   - A required execution (command face / structured target / HTTP face)
-//     without a completed analysis is a bounded fault at the final guard → deny.
-//   - A design skip (everything DSR-022 leaves alone) passes without analysis.
-//   - Every gate fault renders one stable, sanitized diagnostic; raw command
-//     text and arguments never enter reasons.
+// 失败立场：
+//   - 一次必需执行（命令面 / 结构化目标 / HTTP 面）若没有已完成的分析，就是最终守卫处的
+//     有界故障 → 拒绝。
+//   - 设计性跳过（DSR-022 全部不管的情形）不经分析直接放行。
+//   - 每个门禁故障都渲染一条稳定、净化后的诊断；原始命令文本与参数绝不进入 reason。
 //
-// Post-approval revisit (需求 R-09): a grant only releases the CURRENT call.
-// The wait is unbounded from the target's point of view — command text may read
-// script files whose contents change, and a patch manifest's targets sit on a
-// filesystem that can change while the user decides. After `allowed-once` the
-// gate therefore reruns the FULL pipeline against the live state: fresh
-// planning (re-reads any manifest), fresh analysis (re-reads script sources),
-// a freshly read live policy (volatile values), fresh evidence, and a fresh
-// verdict. Operation/target semantics, evidence versions
-// (inventory.fingerprint, else the decision scope), and the decision itself
-// must still agree; a deny, a changed scope, or a degraded analysis refuses
-// dispatch, and a NEW confirmation is re-asked only within the budget that
-// remains of the total configured wait.
+// 审批后复查（需求 R-09）：授予只释放当前这一次调用。从目标的视角看等待是无界的——命令文本
+// 可能读取内容会变的脚本文件，而补丁 manifest 的目标位于用户决策期间可能变化的文件系统上。
+// 因此在 `allowed-once` 之后，门禁会针对实时状态重新运行完整流水线：重新规划（重读任何
+// manifest）、重新分析（重读脚本源码）、重新读取实时策略（易变值）、重新取证，并给出新的裁决。
+// 操作/目标语义、证据版本（inventory.fingerprint，否则用决策 scope），以及决策本身必须仍然一致；
+// 一次拒绝、scope 变化或分析降级都会拒绝分发，而新的确认只在总配置等待的剩余预算内重新询问。
 
 import { DEFAULT_ASK_TIMEOUT_MS, ASK_TIMEOUT_MAX } from '../core/rules.js'
 import { CHECK_FAILED_RULE } from '../core/decision.js'
@@ -42,7 +31,7 @@ import { classifyPluginManagerCall, type SelfProtectHit } from './selfprotect.js
 import { randomUUID } from 'node:crypto'
 import { planExecution, requiresAnalysis, workspaceRootOf, type DshCtx, type Execution } from './dsh-input.js'
 
-/** One injected policy verdict (structural; fields vary by kind). */
+/** 一个注入的策略裁决（结构化；字段随 kind 而变）。 */
 interface Verdict {
   kind: 'allow' | 'confirm' | 'deny'
   ruleId?: string
@@ -55,13 +44,13 @@ interface Verdict {
   [key: string]: unknown
 }
 
-/** The live normalized policy snapshot subset read by the gate. */
+/** 门禁读取的实时归一化策略快照子集。 */
 interface PolicyLike {
   askTimeoutMs?: unknown
   alwaysAsk?: unknown
 }
 
-/** A plugin-owned grant result from one bounded ask. */
+/** 一次有界询问得到的插件自有授予结果。 */
 interface Grant {
   granted: boolean
   reason?: string
@@ -69,25 +58,25 @@ interface Grant {
   policy?: string
 }
 
-/** Structured confirmation info derived from a confirm verdict. */
+/** 由 confirm 裁决派生的结构化确认信息。 */
 interface ConfirmInfo {
   ruleIds: string[]
   scope?: unknown
 }
 
-/** The approval seam shape read by the gate (structural boundary). */
+/** 门禁读取的审批缝隙形状（结构化边界）。 */
 interface ApprovalLike {
   overrideOf?: (session: unknown) => unknown
   config?: { policy?: unknown }
   request?: (options: Record<string, unknown>) => Promise<unknown>
 }
 
-/** The independent question-channel seam (structural boundary). */
+/** 独立的问题通道缝隙（结构化边界）。 */
 interface UserQuestionsLike {
   ask?: (options: Record<string, unknown>) => Promise<unknown>
 }
 
-/** A recorded confirmed-grant for the post-execute notice. */
+/** 为后执行通知记录的已确认授予。 */
 interface ConfirmedGrant {
   ruleIds: string[]
   scope?: unknown
@@ -95,13 +84,13 @@ interface ConfirmedGrant {
   policy?: unknown
 }
 
-/** The analyzer member contract (subset used by the gate). */
+/** 分析器成员的契约（门禁使用的子集）。 */
 interface GateAnalyzer {
   analyze(unit: unknown, options: { signal?: AbortSignal }): Promise<unknown>
   dispose(): unknown
 }
 
-/** injected pipeline members (lead-owned contracts). */
+/** 注入的流水线成员（lead 所有的契约）。 */
 interface GateDeps {
   analyzer: GateAnalyzer
   collectEvidence(analysis: unknown, options: Record<string, unknown>): Promise<unknown>
@@ -113,13 +102,13 @@ interface GateDeps {
   diagnose?: (gaps: unknown[]) => unknown
 }
 
-/** The plan forms that carry an analyzable stage. */
+/** 携带可分析阶段的计划形态。 */
 type AnalyzedPlan =
   ReturnType<typeof planExecution> extends Promise<infer P>
     ? Extract<P, { kind: 'command' } | { kind: 'structured' }>
     : never
 
-/** Cordis plugin context subset used by the gate (structural boundary). */
+/** 门禁使用的 Cordis 插件上下文子集（结构化边界）。 */
 interface GateCtx extends DshCtx {
   effect(fn: () => unknown): unknown
   on(event: string, listener: (...args: never[]) => unknown, options?: { prepend?: boolean }): () => void
@@ -128,20 +117,20 @@ interface GateCtx extends DshCtx {
 }
 
 /**
- * Install the gate on one plugin context.
+ * 在一个插件 context 上安装门禁。
  *
- * @param ctx - Cordis plugin context (owns `tools`, events, effects).
- * @param deps - injected pipeline members (lead-owned contracts):
- *   - analyzer: object with analyze(unit, {signal}) → analysis and dispose()
+ * @param ctx - Cordis 插件 context（拥有 `tools`、事件、effects）。
+ * @param deps - 注入的流水线成员（lead 所有的契约）：
+ *   - analyzer：带 analyze(unit, {signal}) → analysis 与 dispose() 的对象
  *   - collectEvidence(analysis, {policy, signal, workspaceRoot, fsProvider, isProtectedPath}) → evidence
  *   - decide(evidence, policy) → { kind:'allow'|'confirm'|'deny', ruleId?, ruleIds?, reason?, scope?, gaps? }
- *   - renderDecision(verdict) → string (sanitized fixed-block text)
- *   - readPolicy() → live normalized policy snapshot (synchronous read, no mutation)
+ *   - renderDecision(verdict) → string（净化后的固定区块文本）
+ *   - readPolicy() → 实时归一化策略快照（同步读取，无修改）
  *   - isProtectedPath(path) → boolean
- *   - parsePatch? (patch: string) → operations[] | Promise<operations[]> — official-style
- *     parser injection; failures degrade to explicit fault analyses
- *   - diagnose? (gaps: array) → string|undefined — sanitized diagnostic renderer for
- *     gap lists; when absent (or empty-handed) the built-in stable text is used
+ *   - parsePatch? (patch: string) → operations[] | Promise<operations[]> —— 官方风格
+ *     解析器注入；失败降级为显式故障分析
+ *   - diagnose? (gaps: array) → string|undefined —— 用于 gap 列表的净化诊断渲染器；
+ *     缺失（或未提供结果）时使用内置的稳定文本
  */
 export function installGate(
   ctx: GateCtx,
@@ -155,7 +144,7 @@ export function installGate(
       throw new TypeError(`guardrails: installGate dependency "${key}" must be a function`)
     }
   }
-  // The analyzer is an object with two separate members; validate them apart.
+  // 分析器是一个带两个独立成员的对象；分别校验它们。
   if (!deps.analyzer || typeof deps.analyzer !== 'object' || Array.isArray(deps.analyzer)) {
     throw new TypeError('guardrails: installGate dependency "analyzer" must be an object')
   }
@@ -169,12 +158,11 @@ export function installGate(
   const parsePatch = typeof deps.parsePatch === 'function' ? deps.parsePatch : undefined
   const diagnose = typeof deps.diagnose === 'function' ? deps.diagnose : undefined
 
-  /** Completed decisions for exactly this invocation; the final guard's only source. */
+  /** 恰好属于本次调用的已完成决策；最终守卫的唯一来源。 */
   const completed = new WeakMap<Execution, { kind: string; reason?: string }>()
   /**
-   * Confirmed-grant records for the post-execute notice, keyed by the same
-   * execution object. `completed` cannot hold this because the final guard
-   * consumes and removes its entry before dispatch.
+   * 供后执行通知使用的已确认授予记录，以同一个 execution 对象为键。`completed` 无法保存它，
+   * 因为最终守卫会在分发前消费并移除其条目。
    */
   const confirmationRecords = new WeakMap<Execution, ConfirmedGrant>()
   const lifetime = new AbortController()
@@ -188,12 +176,9 @@ export function installGate(
   })
 
   /**
-   * Stable fault verdict under the single closed-failure rule id
-   * `execution.check-failed` (规则模型 rule catalog): gate faults are never
-   * catalog rule ids themselves. The concrete fault code and stage stay in the
-   * reason text so the denial remains diagnosable; raw command text and
-   * arguments never enter reasons. The optional diagnose member receives the
-   * gap list and may refine the reason.
+   * 在单一闭失败规则 id `execution.check-failed`（规则模型 rule catalog）之下生成稳定故障裁决：
+   * 门禁故障本身绝不是目录中的规则 id。具体故障码与阶段保留在 reason 文本中，使拒绝仍可诊断；
+   * 原始命令文本与参数绝不进入 reason。可选的 diagnose 成员接收 gap 列表并可细化 reason。
    */
   function fault(code: string, detail: unknown, gaps: unknown[] = [{ code }]): Verdict {
     const list = Array.isArray(gaps) ? gaps : [{ code }]
@@ -220,7 +205,7 @@ export function installGate(
     }
   }
 
-  /** Closed-union normalization of an injected verdict. */
+  /** 对注入裁决做封闭联合归一化。 */
   function normalizeVerdict(candidate: unknown): Verdict {
     if (!candidate || typeof candidate !== 'object') {
       return fault('GUARD_DECISION_INVALID', 'the policy decision was not a verdict object; invocation refused.')
@@ -228,8 +213,7 @@ export function installGate(
     const verdict = candidate as Verdict
     if (verdict.kind === 'allow') return verdict
     if (verdict.kind === 'confirm') {
-      // A confirmation without any scope is unqualified (需求 R-09): refuse rather
-      // than ask the user to approve an unlisted range.
+      // 没有任何 scope 的确认是不合格的（需求 R-09）：予以拒绝，而不是请用户批准一个未列出的范围。
       if (verdict.scope === undefined) {
         return fault('GUARD_CONFIRM_UNSCOPED', 'a confirmation arrived without a concrete scope; invocation refused.')
       }
@@ -239,7 +223,7 @@ export function installGate(
     return fault('GUARD_DECISION_INVALID', 'the policy decision used an unknown kind; invocation refused.')
   }
 
-  /** Render one verdict once into sanitized text; failure is a bounded fault. */
+  /** 把一条裁决一次性渲染为净化文本；失败即为有界故障。 */
   function renderVerdict(verdict: Verdict): Verdict {
     let reason: unknown
     try {
@@ -250,17 +234,17 @@ export function installGate(
     if (typeof reason !== 'string' || reason.length === 0) {
       return fault('GUARD_RENDER_FAILED', 'the decision renderer failed; invocation refused.')
     }
-    // `fault: false` marks a decision that is already a rendered fixed block.
+    // `fault: false` 标记一个已经是渲染后固定区块的决策。
     return { ...verdict, reason, fault: false }
   }
 
-  /** Render a raw gate fault once so Trigger/Effect/Next (including STAGE_META)
-   * reach the caller; already-rendered decisions pass through unchanged. */
+  /** 一次性渲染原始门禁故障，使 Trigger/Effect/Next（含 STAGE_META）到达调用方；
+   * 已渲染的决策原样透传。 */
   function renderFaultIfNeeded(denial: Verdict | undefined): Verdict | undefined {
     return denial?.fault === true ? renderVerdict(denial) : denial
   }
 
-  /** Deterministic key for comparisons; unserializable values compare unequal. */
+  /** 用于比较的确定性键；无法序列化的值比较为不相等。 */
   function stableKey(value: unknown, seen: WeakSet<object> = new WeakSet()): string {
     if (value === undefined) return 'undefined'
     if (value === null || typeof value !== 'object') {
@@ -286,9 +270,8 @@ export function installGate(
   }
 
   /**
-   * Semantic identity of one analysis: its status plus every operation and
-   * target. Two analyses agree when actions, target paths, context (domain and
-   * cwd), recursion, preview and condition all match.
+   * 一次分析的语义身份：其状态加上每个操作与目标。当动作、目标路径、上下文（域与
+   * cwd）、递归、preview 与 condition 全部匹配时，两次分析一致。
    */
   function analysisSemantics(analysis: unknown): string {
     if (!analysis || typeof analysis !== 'object') return 'missing'
@@ -321,11 +304,9 @@ export function installGate(
   }
 
   /**
-   * Comparable scope/target versions. A non-empty inventory fingerprint is the
-   * authoritative version on each side; an empty or missing fingerprint never
-   * counts as a stable version (no false authorize for protected paths), so
-   * the decision scope compares only between two confirmations. A kind change
-   * (confirm → allow) with no fingerprint to compare is not a scope change.
+   * 可比较的 scope/目标版本。非空的 inventory fingerprint 是两侧的权威版本；空或缺失的
+   * fingerprint 绝不算作稳定版本（不会对受保护路径产生错误授权），因此决策 scope 只在两个
+   * 确认之间比较。没有 fingerprint 可比较的 kind 变化（confirm → allow）不算 scope 变化。
    */
   function scopeChanged(
     beforeVerdict: Verdict,
@@ -355,7 +336,7 @@ export function installGate(
     return `${typeof verdict?.ruleId === 'string' ? verdict.ruleId : ''}|${ids.join(',')}`
   }
 
-  /** Bounded ask budget: finite, capped; legacy 0 selects the bounded default. */
+  /** 有界询问预算：有限、有上限；旧式 0 选择有界默认值。 */
   function askBudget(policy: PolicyLike | null | undefined): number {
     const value = policy?.askTimeoutMs
     if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
@@ -364,9 +345,8 @@ export function installGate(
     return DEFAULT_ASK_TIMEOUT_MS
   }
 
-  /** Stable, sanitized denial texts for the closed approval-outcome union. The
-   * outcome code stays in the reason text; it is not a catalog rule id. Every
-   * text states plainly that nothing was executed. */
+  /** 为封闭审批结果联合提供的稳定、净化拒绝文本。结果码保留在 reason 文本中；
+   * 它不是目录规则 id。每段文本都明确说明未执行任何操作。 */
   const APPROVAL_DENIALS = {
     timeoutTargets:
       'APPROVAL_TIMEOUT: No confirmation arrived within the wait; nothing was executed. Re-issue the call with fewer, literal targets if the operation is still needed.',
@@ -392,7 +372,7 @@ export function installGate(
       'APPROVAL_DELEGATED: This operation runs in a delegated subagent session, which cannot ask the user; nothing was executed. Re-run it from the parent session.',
   }
 
-  /** Timeout copy depends on the confirmed target family (three-way, credentials split read/mutate). */
+  /** 超时文案取决于已确认的目标族（三路，凭据拆分为读取/修改）。 */
   function timeoutReasonFor(ruleIds: unknown): string {
     const ids = Array.isArray(ruleIds) ? ruleIds.map(String) : []
     if (ids.some((id) => id.startsWith('data.delete.') || id.startsWith('data.move.'))) {
@@ -407,13 +387,12 @@ export function installGate(
     return APPROVAL_DENIALS.timeoutOther
   }
 
-  /** Sentinel distinguishing "the wait was cancelled" from a channel result. */
+  /** 用于区分“等待被取消”与通道结果的哨兵。 */
   const CANCELLED = Symbol('guardrails-ask-cancelled')
 
   /**
-   * Effective host approval policy for one invocation, read fail-closed: an
-   * unreadable policy counts as `never`, so the gate can never silently grant.
-   * Precedence matches the official seam: session override, then config default.
+   * 单次调用的有效宿主审批策略，失败关闭地读取：不可读的策略按 `never` 计，使门禁绝不会
+   * 静默授予。优先级与官方缝隙一致：会话覆盖，然后配置默认值。
    */
   function readApprovalState(execution: Execution): {
     approval: ApprovalLike | undefined
@@ -434,12 +413,12 @@ export function installGate(
     } catch {
       policyName = 'never'
     }
-    // A missing seam has no approval channel at all; record it as "never".
+    // 缺失的缝隙根本没有审批通道；将其记为 "never"。
     if (!approval) policyName = 'never'
     return { approval, policyName }
   }
 
-  /** Fetch an optional service without letting a provider lookup throw. */
+  /** 获取可选服务，且不让 provider 查找抛出。 */
   function optionalService(key: string): unknown {
     try {
       return ctx.get(key)
@@ -448,8 +427,8 @@ export function installGate(
     }
   }
 
-  /** Selected labels for the guardrails question from one answer batch. Only an
-   * entry whose id matches exactly counts; anything else is treated as no answer. */
+  /** 从一个回答批次中取出 guardrails 问题被选中的标签。只有 id 完全匹配的条目才作数；
+   * 其他一律视为未回答。 */
   function selectedLabels(answer: unknown, id: string): string[] {
     const answers = (answer as { answers?: unknown } | null | undefined)?.answers
     if (!Array.isArray(answers)) return []
@@ -458,7 +437,7 @@ export function installGate(
     return Array.isArray(selected) ? selected.filter((label): label is string => typeof label === 'string') : []
   }
 
-  /** Map one question-channel exception onto the closed denial codes. */
+  /** 把一个问题通道异常映射到封闭的拒绝码上。 */
   function questionFailureReason(error: unknown): string {
     const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined
     if (code === 'DELEGATED_CALLER') return APPROVAL_DENIALS.delegated
@@ -468,11 +447,9 @@ export function installGate(
   }
 
   /**
-   * Shared bounded wait: links `baseSignals`, a self-owned timer and a cancel
-   * sentinel; `run(signal)` performs the channel call. The timer wins over a
-   * concurrent abort so a budget expiry is reported as a timeout, with the copy
-   * chosen for the confirmed target family. Channel exceptions are rethrown to
-   * the caller, which owns the code mapping.
+   * 共享的有界等待：串联 `baseSignals`、一个自有定时器与一个取消哨兵；`run(signal)` 执行
+   * 通道调用。定时器优先于并发的中止，使预算到期被报告为超时，并按已确认目标族选择文案。
+   * 通道异常会重新抛给调用方，由调用方负责码映射。
    */
   async function runBoundedAsk(
     run: (signal: AbortSignal) => Promise<Grant>,
@@ -514,7 +491,7 @@ export function installGate(
     }
   }
 
-  /** Existing official approval.request path (mapping unchanged). */
+  /** 既有的官方 approval.request 路径（映射不变）。 */
   async function askViaApproval(
     execution: Execution,
     reason: string,
@@ -526,8 +503,7 @@ export function installGate(
     if (typeof approval.request !== 'function' || !execution.agent) {
       return { granted: false, reason: APPROVAL_DENIALS.unavailable }
     }
-    // The host card gets the same human single-paragraph copy as the question
-    // channel; `reason` stays the audit/model-facing fixed block.
+    // 宿主卡片得到与问题通道相同的人类单段文案；`reason` 仍是面向审计/模型的固定区块。
     const displayReason = displayReasonOf(confirmInfo)
     const timeoutReason = timeoutReasonFor(confirmInfo?.ruleIds)
     try {
@@ -545,7 +521,7 @@ export function installGate(
           if (outcome === 'rejected') return { granted: false, reason: APPROVAL_DENIALS.rejected }
           if (outcome === 'cancelled') return { granted: false, reason: APPROVAL_DENIALS.cancelled }
           if (outcome === 'unavailable') return { granted: false, reason: APPROVAL_DENIALS.unavailable }
-          // Closed word list: an unknown outcome never reads as a grant.
+          // 封闭词表：未知结果绝不读作授予。
           return { granted: false, reason: APPROVAL_DENIALS.failed }
         },
         waitMs,
@@ -558,7 +534,7 @@ export function installGate(
     }
   }
 
-  /** Independent interactive question channel: one approval-shaped question. */
+  /** 独立交互问题通道：一个审批形态的问题。 */
   async function askViaQuestions(
     execution: Execution,
     reason: string,
@@ -572,8 +548,7 @@ export function installGate(
     const rejectLabel = 'Reject'
     const id = 'guardrails-confirm'
     const ruleIds = Array.isArray(confirmInfo?.ruleIds) ? confirmInfo.ruleIds : []
-    // Structured Scope straight from the Decision: the card is rendered from it,
-    // never re-parsed from the (display-only, possibly truncated) fixed block.
+    // 结构化 Scope 直接来自 Decision：卡片由它渲染，绝不从（仅显示、可能被截断的）固定区块重新解析。
     const scope = confirmInfo?.scope
     const summary = confirmSummary(scope, ruleIds)
     const timeoutReason = timeoutReasonFor(ruleIds)
@@ -585,8 +560,7 @@ export function installGate(
               {
                 id,
                 question: 'Allow this operation once?',
-                // Top-level detail is the single-paragraph English fallback for
-                // clients that do not read intent.display.
+                // 顶层 detail 是给不读取 intent.display 的客户端所用的单段英文回退。
                 detail: summary.en,
                 options: [{ label: approveLabel }, { label: rejectLabel }],
                 intent: {
@@ -605,7 +579,7 @@ export function installGate(
             signal,
           })
           if (selectedLabels(answer, id).includes(approveLabel)) return { granted: true }
-          // Reject, empty or malformed answers are all a real refusal, never a grant.
+          // 拒绝、空或格式不良的回答都是真实拒绝，绝不是授予。
           return { granted: false, reason: APPROVAL_DENIALS.rejected }
         },
         waitMs,
@@ -619,10 +593,9 @@ export function installGate(
   }
 
   /**
-   * One plugin-owned bounded ask (DSR-016): choose the channel, then wait at most
-   * `waitMs` with the approval budget, caller signal and lifetime linked. The
-   * budget, closed "never grant on unknown" mapping and one-time semantics are
-   * identical on both channels.
+   * 一次插件自有的有界询问（DSR-016）：选择通道，然后在审批预算、调用方 signal 与生命周期
+   * 串联的情况下最多等待 `waitMs`。预算、封闭的“未知绝不授予”映射与一次性语义在两个通道上
+   * 完全一致。
    */
   async function askOnce(
     execution: Execution,
@@ -633,33 +606,29 @@ export function installGate(
     confirmInfo: ConfirmInfo,
   ): Promise<Grant> {
     const { approval, policyName } = readApprovalState(execution)
-    // The official approval seam owns the decision whenever its policy allows asking.
+    // 只要其策略允许询问，官方审批缝隙就拥有决策权。
     if (approval && policyName !== 'never') {
       return askViaApproval(execution, reason, waitMs, baseSignals, approval, confirmInfo)
     }
-    // Policy "never" (or a missing approval seam): ask through the independent
-    // interactive question channel when enabled. The refusal code distinguishes
-    // an explicit setting from a missing answerer/agent.
+    // 策略 "never"（或缺失审批缝隙）：在启用时通过独立交互问题通道询问。拒绝码区分
+    // 显式设置与缺少应答应/agent 两种情况。
     const userQuestions = optionalService('userQuestions') as UserQuestionsLike | null | undefined
     if (policy?.alwaysAsk === true && userQuestions && typeof userQuestions.ask === 'function' && execution.agent) {
       return askViaQuestions(execution, reason, waitMs, baseSignals, userQuestions, confirmInfo, policyName)
     }
-    // An explicit/default-off setting is a configuration refusal; a missing answerer
-    // while asking is enabled is an environment limitation (no confirmation UI).
+    // 显式/默认关闭的设置属于配置拒绝；在询问已启用时缺少应答应属于环境限制（无确认 UI）。
     if (policy?.alwaysAsk !== true) return { granted: false, reason: APPROVAL_DENIALS.policyNever }
     return { granted: false, reason: APPROVAL_DENIALS.unavailable }
   }
 
   /**
-   * Issue #9 minimal self-protection. A `plugin_manager` call that would weaken,
-   * disable, remove or replace dsh-guardrails itself is resolved here, before the
-   * analysis pipeline and independently of every configuration switch:
-   *   - a human channel exists → one bounded, one-time confirmation; only
-   *     `allowed-once` releases this single call;
-   *   - no human channel (headless / delegated / approval `never` with alwaysAsk
-   *     off) → refuse fail-closed with the existing APPROVAL_* attribution.
-   * It reuses the DSR-016/034 bounded ask and never reads `policy.rules` or
-   * `allowOnce`, so no preset or override can relax or bypass it.
+   * Issue #9 最小自保护。会削弱、禁用、移除或替换 dsh-guardrails 自身的 `plugin_manager` 调用
+   * 在此解析，位于分析流水线之前，且独立于所有配置开关：
+   *   - 存在人类通道 → 一次有界的一次性确认；只有 `allowed-once` 才释放这一次调用；
+   *   - 无人类通道（无头 / 委派 / approval 为 `never` 且 alwaysAsk 关闭）→ 以既有 APPROVAL_*
+   *     归因失败关闭地拒绝。
+   * 它复用 DSR-016/034 的有界询问，绝不读取 `policy.rules` 或 `allowOnce`，因此任何 preset 或
+   * 覆盖都无法放松或绕过它。
    */
   async function handleSelfProtect(
     execution: Execution,
@@ -692,7 +661,7 @@ export function installGate(
       return { kind: 'deny', reason: APPROVAL_DENIALS.failed }
     }
     if (!grant.granted) return { kind: 'deny', reason: grant.reason ?? APPROVAL_DENIALS.failed }
-    // Record the granted one-time confirmation so the post-execute notice reaches the model.
+    // 记录已授予的一次性确认，使后执行通知能到达模型。
     if (grant.channel) {
       confirmationRecords.set(execution, {
         ruleIds: [hit.ruleId],
@@ -708,13 +677,12 @@ export function installGate(
   }
 
   /**
-   * The evidence member receives the actual mounted FsProvider (ctx.get('fs'))
-   * and calls its official methods directly: resolve(raw, { cwd, signal }),
-   * stat(target, signal), displayPath/targetKey. The gate passes it through
-   * unchanged; no wrapper sits between the evidence member and the provider.
+   * evidence 成员接收实际挂载的 FsProvider（ctx.get('fs')）并直接调用其官方方法：
+   * resolve(raw, { cwd, signal })、stat(target, signal)、displayPath/targetKey。
+   * 门禁将其原样透传；evidence 成员与 provider 之间没有任何包装层。
    */
 
-  /** Surface gap diagnostics of partial/fault analyses through the lead decoder. */
+  /** 通过 lead 解码器暴露 partial/fault 分析的 gap 诊断。 */
   function noteAnalysisGaps(analysis: unknown): void {
     if (!analysis || typeof analysis !== 'object') return
     const typed = analysis as { status?: unknown; gaps?: unknown }
@@ -726,11 +694,11 @@ export function installGate(
         ctx.logger?.warn?.(`guardrails: ${text}`)
       }
     } catch {
-      // Diagnostics never influence the verdict's direction.
+      // 诊断绝不影响裁决的方向。
     }
   }
 
-  /** Run one analysis stage for a plan against one signal and policy. */
+  /** 针对一个 signal 与策略，为一个计划运行一次分析阶段。 */
   async function analyzePlan(
     execution: Execution,
     plan: AnalyzedPlan,
@@ -749,9 +717,8 @@ export function installGate(
   }
 
   /**
-   * Run one full pipeline for a required execution: analyze → evidence →
-   * decide, then the bounded approval and the mandatory full revisit. Never
-   * throws; returns { kind:'allow' } or { kind:'deny', decision }.
+   * 为一次必需执行运行完整流水线：分析 → 证据 → 决策，然后是有界审批与强制的完整复查。
+   * 绝不抛出；返回 { kind:'allow' } 或 { kind:'deny', decision }。
    */
   async function analyzeRequired(
     execution: Execution,
@@ -777,14 +744,13 @@ export function installGate(
     if (verdict.kind === 'deny') return { kind: 'deny', decision: renderVerdict(verdict) }
     if (verdict.kind === 'allow') return { kind: 'allow' }
 
-    // Confirmation: plugin-owned bounded ask, then the mandatory full revisit.
+    // 确认：插件自有的有界询问，然后是强制的完整复查。
     const askReason = renderVerdict(verdict)
     if (askReason.kind === 'deny') return { kind: 'deny', decision: askReason }
     const firstConfirm: ConfirmInfo = { ruleIds: ruleIdsOf(verdict), scope: verdict.scope }
     const budget = askBudget(policy)
     const startedAt = Date.now()
-    // Set when a grant is granted; only a final allow turns it into a post-execute
-    // confirmation record (a later deny must never leave a stale record behind).
+    // 授予成功时设置；只有最终放行才把它变成后执行确认记录（后续的拒绝绝不能留下过期记录）。
     let confirmedGrant: ConfirmedGrant | null = null
     const finishAllow = (): { kind: 'allow' } => {
       if (confirmedGrant) confirmationRecords.set(execution, confirmedGrant)
@@ -810,10 +776,8 @@ export function installGate(
       return { kind: 'deny', decision: fault('ANALYSIS_CANCELLED', 'invocation cancelled before dispatch.') }
     }
 
-    // Post-approval full revisit: fresh planning (re-reads manifests), fresh
-    // analysis (re-reads script sources the command may consume), a freshly
-    // read live policy, fresh evidence, fresh verdict. Every stage failure is
-    // a bounded refusal, never a silent continuation.
+    // 审批后完整复查：重新规划（重读 manifest）、重新分析（重读命令可能消费的脚本源码）、
+    // 重新读取实时策略、重新取证、重新裁决。每个阶段失败都是有界拒绝，绝不是静默继续。
     async function revisitOnce(): Promise<{
       aborted?: true
       changed?: true
@@ -887,9 +851,8 @@ export function installGate(
       if (scopeChanged(previous.verdict, revisit.verdict!, previous.evidence, revisit.evidence))
         return denyScopeChanged()
       if (revisit.verdict!.kind === 'allow') return finishAllow()
-      // Still a confirmation: an already-granted identical scope proceeds; a
-      // NEW requirement is re-asked strictly inside the remaining total wait,
-      // and after that second grant the check runs once more above (round 2).
+      // 仍是确认：已授予且 scope 相同则继续；新的要求严格在剩余总等待时间内重新询问，
+      // 并且在第二次授予后，上面的检查会再运行一次（round 2）。
       if (ruleSignature(previous.verdict) === ruleSignature(revisit.verdict)) {
         return finishAllow()
       }
@@ -936,11 +899,9 @@ export function installGate(
 
   ctx.effect(() =>
     ctx.on('tools/pre-execute', async (execution: Execution, next: () => Promise<unknown>): Promise<unknown> => {
-      // Issue #9 self-protection: a plugin_manager call that would weaken, disable,
-      // remove or replace dsh-guardrails itself is confirmed once through the human
-      // channel (fail-closed when none exists). This branch is independent of the
-      // analysis pipeline and of every configuration switch; every other call keeps
-      // the pre-existing behavior below unchanged.
+      // Issue #9 自保护：会削弱、禁用、移除或替换 dsh-guardrails 自身的 plugin_manager 调用，
+      // 经人类通道确认一次（无通道时失败关闭）。此分支独立于分析流水线与所有配置开关；
+      // 其他所有调用保留下方既有行为不变。
       if (execution && execution.name === 'plugin_manager') {
         const weaken = classifyPluginManagerCall(execution.arguments)
         if (weaken) {
@@ -966,7 +927,7 @@ export function installGate(
               ? { kind: 'deny', decision: fault(plan.code, plainFaultDetail(plan.code, plan.reason)) }
               : await analyzeRequired(execution, plan)
       } catch {
-        // Parser/evidence diagnostics may embed source text; report only the category.
+        // 解析器/证据诊断可能内嵌源码文本；只报告类别。
         decision = {
           kind: 'deny',
           decision: fault(
@@ -998,11 +959,9 @@ export function installGate(
   )
 
   /**
-   * Post-execute structured notice: one human confirmation of a guarded call is
-   * surfaced to the model as an additional user message. Only an accepted result
-   * for an execution that actually carried a recorded confirmation gets the
-   * notice; an ordinary allow never does. A read removes the record so the same
-   * execution cannot inject the notice twice.
+   * 后执行结构化通知：一次受门禁保护调用的人工确认会作为附加用户消息呈现给模型。
+   * 只有确实携带已记录确认的执行且结果为接受时才得到通知；普通放行绝不获得。读取会移除记录，
+   * 使同一执行无法重复注入该通知。
    */
   ctx.effect(() =>
     ctx.on(
@@ -1012,8 +971,8 @@ export function installGate(
         const record = confirmationRecords.get(execution)
         if (!record) return downstream
         confirmationRecords.delete(execution)
-        // Only a real, accepted dispatch gets the notice: a downstream block or an
-        // error result (for example a later policy denial) must not claim "allowed ONCE".
+        // 只有真实且被接受的分发才得到通知：下游 block 或错误结果（例如后续策略拒绝）
+        // 不得声称 "allowed ONCE"。
         const typedDownstream = downstream as { kind?: unknown; additionalContexts?: unknown } | null | undefined
         if (
           !typedDownstream ||
@@ -1040,9 +999,8 @@ export function installGate(
           )!.reason,
         }
       }
-      // Design skips carry no analyzed capability and pass untouched; a required
-      // execution without a completed analysis is a bounded fault (an early skip
-      // of a required analysis can never grant dispatch).
+      // 设计性跳过不携带可分析能力，原样通过；必需执行若没有已完成分析即为有界故障
+      // （对必需分析的提前跳过绝不能授予分发）。
       if (!required) return undefined
       if (lifetime.signal.aborted) {
         return {
@@ -1052,9 +1010,8 @@ export function installGate(
       if (execution.signal?.aborted) {
         return { reason: renderFaultIfNeeded(fault('ANALYSIS_CANCELLED', 'invocation cancelled.'))!.reason }
       }
-      // A completed decision is consumed exactly once: reading removes the
-      // entry, so the same execution can never reuse an earlier verdict on a
-      // second dispatch attempt (a second attempt hits the bounded fault below).
+      // 已完成决策恰好被消费一次：读取会移除条目，使同一执行在第二次分发尝试时无法复用早先的
+      // 裁决（第二次尝试会命中下方的有界故障）。
       const result = completed.get(execution)
       completed.delete(execution)
       if (!result) {
@@ -1077,23 +1034,21 @@ export function installGate(
   return { completed, lifetime }
 }
 
-/** Strip a synthesized fault's code prefix so the stable text stays single-sourced. */
+/** 去除合成故障的 code 前缀，使稳定文本保持单一来源。 */
 function plainFaultDetail(code: string, reason: unknown): unknown {
   const prefix = `${code}: `
   return typeof reason === 'string' && reason.startsWith(prefix) ? reason.slice(prefix.length) : reason
 }
 
-/** Confirmed rule ids of one verdict, primary first, de-duplicated. */
+/** 一条裁决的已确认规则 id，主规则在前，已去重。 */
 function ruleIdsOf(verdict: Verdict | null | undefined): string[] {
   const ids = Array.isArray(verdict?.ruleIds) ? verdict!.ruleIds!.map(String) : []
   if (ids.length === 0 && typeof verdict?.ruleId === 'string' && verdict.ruleId) ids.push(verdict.ruleId)
   return [...new Set(ids)]
 }
 
-/** Localized `displayReason` for the approval card. Consumes the structured Scope of
- * the confirmation; returns undefined (and never throws) when the confirmation info is
- * missing or the summary would be empty, so the caller omits the field and the raw
- * `reason` (the audit fixed block) remains authoritative. */
+/** 审批卡片的本地化 `displayReason`。消费确认的结构化 Scope；当确认信息缺失或摘要为空时
+ * 返回 undefined（且绝不抛出），使调用方省略该字段，而原始 `reason`（审计固定区块）保持权威。 */
 export function displayReasonOf(confirmInfo: unknown): { en: string; zh: string } | undefined {
   if (!confirmInfo || typeof confirmInfo !== 'object' || Array.isArray(confirmInfo)) return undefined
   const typed = confirmInfo as { ruleIds?: unknown; scope?: unknown }
@@ -1118,16 +1073,15 @@ export function displayReasonOf(confirmInfo: unknown): { en: string; zh: string 
 
 const NOTICE_SCOPE_MAX = 240
 
-/** `approval`/`question` → the card that showed the prompt; anything else verbatim. */
+/** `approval`/`question` → 显示提示的卡片；其他一律原样。 */
 function noticeChannelLabel(channel: unknown): string {
   if (channel === 'approval') return 'approval-card'
   if (channel === 'question') return 'question-card'
   return typeof channel === 'string' && channel !== '' ? channel : 'unknown'
 }
 
-/** Human single-paragraph scope for the notice; omitted when the recorded structured
- * scope is empty or uncaptured. Rendered from the Scope object the confirmation
- * authorized — never parsed back from display text. */
+/** 通知用的人类单段 scope；当记录的结构化 scope 为空或未捕获时省略。由确认所授权的 Scope
+ * 对象渲染——绝不从显示文本反解析。 */
 function noticeScopeText(record: ConfirmedGrant | null | undefined, ruleIds: string[]): string {
   const scope = record?.scope
   if (!scope || typeof scope !== 'object' || Array.isArray(scope) || Object.keys(scope).length === 0) return ''
@@ -1142,7 +1096,7 @@ function noticeScopeText(record: ConfirmedGrant | null | undefined, ruleIds: str
   return text.length > NOTICE_SCOPE_MAX ? `${text.slice(0, NOTICE_SCOPE_MAX)}…` : text
 }
 
-/** The structured user message that carries the confirmation notice to the model. */
+/** 把确认通知带给模型的结构化用户消息。 */
 function confirmationNotice(record: ConfirmedGrant | null | undefined): Record<string, unknown> {
   const ruleIds = Array.isArray(record?.ruleIds) ? record!.ruleIds : []
   const lines = [
@@ -1164,7 +1118,7 @@ function confirmationNotice(record: ConfirmedGrant | null | undefined): Record<s
   }
 }
 
-/** Bounded, non-throwing message extraction for teardown logging. */
+/** 用于拆除日志的有界、不抛出的消息提取。 */
 function safeMessage(error: unknown): string {
   try {
     return error instanceof Error ? error.message : String(error)

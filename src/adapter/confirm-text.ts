@@ -1,35 +1,29 @@
-// confirm-text — human, single-paragraph confirmation copy for the shared card.
+// confirm-text — 共享卡片使用的人类单段确认文案。
 //
-// Input contract: a structured `Scope` object (the same object a `Decision`
-// carries) plus its rule ids. This module renders the user-facing sentence and
-// NEVER parses display text back into structure — the scope is consumed directly.
-// Internal field names (`non-exempt entries`, `entries`, `directories`, `roots`,
-// `unobserved`, flags…) never leak into the card; they are mapped to plain
-// language (en + zh).
+// 输入契约：一个结构化 `Scope` 对象（与 `Decision` 携带的同一对象）及其规则 id。
+// 本模块渲染面向用户的句子，绝不把显示文本反解析回结构——scope 被直接消费。
+// 内部字段名（`non-exempt entries`、`entries`、`directories`、`roots`、`unobserved`、标志……）
+// 绝不泄漏进卡片；它们被映射为平实语言（en + zh）。
 //
-// Field mapping mirrors `core/decision.js` `scopeText` (the agent-block renderer)
-// so both audiences derive from the same structure: `files` → targets, `unknown`
-// → unenumerable remainder, `count` → the R-07 "at least N" phrase (via the shared
-// `scopeCountText`), `notes` → translated notes.
+// 字段映射与 `core/decision.js` 的 `scopeText`（agent 区块渲染器）保持一致，使两个受众都
+// 从同一结构派生：`files` → 目标，`unknown` → 无法枚举的剩余部分，`count` → R-07 的
+// “至少 N”短语（经由共享的 `scopeCountText`），`notes` → 已翻译的说明。
 //
-// Safety: every string taken from the scope is passed through the shared
-// credential redactor before it is displayed, exactly as the old path inherited
-// from `renderDecision`'s redacted Scope line. Long lists are truncated for
-// display only; the count still comes from the real structured count, so the
-// truncation never changes what the machine authorized. Purely presentational —
-// it never changes a decision.
+// 安全：从 scope 取得的每个字符串在显示前都经由共享凭据 redactor 处理，正如旧路径从
+// `renderDecision` 的已遮罩 Scope 行继承的行为。长列表仅为显示而截断；计数仍来自真实的结构
+// 化计数，因此截断绝不改变机器授权的范围。纯展示性——绝不改变决策。
 
 import { redactText } from '../core/redaction.js'
 import { scopeCountText, type Scope } from '../core/decision.js'
 
-/** One display segment derived from a structured Scope. */
+/** 从结构化 Scope 派生的一个显示片段。 */
 interface Segment {
   key: string
   label: string
   value: string
   items?: string[]
 }
-/** Shrinking list caps for one render pass. */
+/** 一次渲染过程中逐步收缩的列表上限。 */
 interface Limits {
   targets: number
   dirs: number
@@ -110,8 +104,8 @@ const ACTION_EN: Record<string, string> = {
   'git-worktree-remove': 'remove worktree',
 }
 
-/** Known scope notes translated for the card; unknown notes keep their raw text
- * but are labelled as original wording so a user can still tell what they are. */
+/** 为卡片翻译的已知 scope 说明；未知说明保留原文，但标注为“原文”，
+ * 使用户仍能分辨它们是什么。 */
 const ZH_NOTE: Record<string, string> = {
   'unresolved dynamic operand; credential name referenced in text': '动态操作数无法解析；文本中出现凭据名',
   'recursion unproven for an otherwise known target': '已知目标未能证明递归范围',
@@ -121,7 +115,7 @@ const ZH_NOTE: Record<string, string> = {
   'merge state / uncommitted changes': '合并状态 / 未提交改动',
 }
 
-/** Redact one scope-derived string before display (shared credential redactor). */
+/** 显示前遮罩一个从 scope 派生的字符串（共享凭据 redactor）。 */
 function redactValue(value: unknown): string {
   const text = typeof value === 'string' ? value : String(value ?? '')
   if (text === '') return ''
@@ -134,17 +128,15 @@ function redactValue(value: unknown): string {
   }
 }
 
-/** Redact every element of a scope list; non-strings are stringified then redacted. */
+/** 遮罩 scope 列表的每个元素；非字符串先转为字符串再遮罩。 */
 function redactList(value: unknown): string[] {
   if (!Array.isArray(value)) return []
   return value.map((entry) => redactValue(typeof entry === 'string' ? entry : String(entry ?? '')))
 }
 
 /**
- * Build the internal keyed view of a structured Scope. This replaces the old
- * parse-back of the rendered technical scope string: the fields are read directly
- * from the domain object, so no separator/drive-letter/truncation ambiguity can
- * drop or misclassify a target.
+ * 构建结构化 Scope 的内部键控视图。这取代了对渲染后技术 scope 字符串的旧式反解析：
+ * 字段直接从领域对象读取，因此分隔符/盘符/截断的含糊性都不会丢弃或错误分类目标。
  * @returns {{key:string,label:string,value:string}[]}
  */
 function scopeSegmentsFromStructure(scope: unknown): Segment[] {
@@ -154,9 +146,8 @@ function scopeSegmentsFromStructure(scope: unknown): Segment[] {
   const pushList = (key: string, label: string, values: unknown): void => {
     if (Array.isArray(values) && values.length > 0) {
       const items = redactList(values)
-      // `items` keeps the exact structured members (a path may itself contain
-      // `; `), so no separator can split or drop a target. `value` is the display
-      // join used by the non-delete summaries.
+      // `items` 保留精确的结构化成员（路径本身可能包含 `; `），因此没有分隔符能拆分或丢弃
+      // 目标。`value` 是非删除摘要所用的显示拼接。
       segments.push({ key, label, value: items.join('; '), items })
     }
   }
@@ -204,8 +195,8 @@ const splitList = (value: unknown): string[] =>
     .map((entry) => entry.trim())
     .filter((entry) => entry && entry !== '…' && entry !== '...')
 
-/** Structured list members for one segment. Prefers the exact array captured from the
- * domain object; falls back to splitting a joined string only for any legacy shape. */
+/** 一个片段的结构化列表成员。优先使用从领域对象捕获的精确数组；
+ * 仅对任何遗留形状回退到拆分拼接字符串。 */
 function segmentItems(segment: Segment): string[] {
   return Array.isArray(segment.items) ? segment.items : splitList(segment.value)
 }
@@ -216,7 +207,7 @@ function unique(items: string[]): string[] {
   return out
 }
 
-/** The numeric total from a count value (`21` or `at least 21`), else undefined. */
+/** 从计数值（`21` 或 `at least 21`）取得的数字总数，否则 undefined。 */
 function numericCount(countRaw: unknown): number | undefined {
   const text = String(countRaw ?? '').trim()
   if (!text) return undefined
@@ -226,8 +217,8 @@ function numericCount(countRaw: unknown): number | undefined {
   return leading ? Number(leading[0]) : undefined
 }
 
-/** Render a list. `totalOverride` (a real count) wins over the shown length so a
- * truncated `renderList` (`a; b; …`) still reports the true total, never the ellipsis. */
+/** 渲染一个列表。`totalOverride`（真实计数）优先于显示长度，使被截断的 `renderList`
+ * （`a; b; …`）仍报告真实总数，绝不使用省略号。 */
 function formatZhList(items: string[], max: number, totalOverride?: number): string {
   const list = unique(items)
   const total = Number.isFinite(totalOverride) && (totalOverride as number) > list.length ? totalOverride : list.length
@@ -254,7 +245,7 @@ function countEn(value: unknown): string {
   return leading ? leading[0] : text || 'some'
 }
 
-/** English singular/plural for the entry noun based on the leading count. */
+/** 依据前导计数给出条目名词的英文单/复数。 */
 function entryWordEn(value: unknown): string {
   const text = String(value ?? '').trim()
   const atLeast = /at least\s+(\d+)/i.exec(text)
@@ -263,7 +254,7 @@ function entryWordEn(value: unknown): string {
   return number === '1' ? 'entry' : 'entries'
 }
 
-/** Entry-count phrase for the dedicated move/worktree cards (empty when absent). */
+/** 专用移动/worktree 卡片的条目计数短语（缺失时为空）。 */
 function countPhraseZh(countRaw: unknown): string {
   const text = String(countRaw ?? '').trim()
   if (!text) return ''
@@ -282,7 +273,7 @@ function countPhraseEn(countRaw: unknown): string {
   return leading ? `${leading[0]} ${entryWordEn(text)}` : ''
 }
 
-/** Chinese delete head without stray spaces: 若干 / 至少 N / N. */
+/** 无多余空格的中文删除开头：若干 / 至少 N / N。 */
 function deleteHeadZh(countRaw: unknown): string {
   const text = String(countRaw ?? '').trim()
   if (!text) return '将删除若干条目'
@@ -292,7 +283,7 @@ function deleteHeadZh(countRaw: unknown): string {
   return leading ? `将删除 ${leading[0]} 个条目` : '将删除若干条目'
 }
 
-/** Extract the `.git` path from an unobserved "would also be destroyed" note. */
+/** 从未观察到的 "would also be destroyed" 说明中提取 `.git` 路径。 */
 function gitDestroyPath(value: unknown): string {
   if (typeof value !== 'string' || !/\.git|git metadata/i.test(value)) return ''
   const cleaned = value.replace(/\s*would also be destroyed.*$/i, '').trim()
@@ -302,7 +293,7 @@ function gitDestroyPath(value: unknown): string {
   return parenthesized ? parenthesized[1] : ''
 }
 
-/** Drop the English boilerplate but keep meaning for a non-git unobserved note. */
+/** 去掉英文套话，但保留非 git 未观察说明的含义。 */
 function unobservedZh(value: unknown): string {
   return String(value)
     .replace(/\s*would also be destroyed\s*/i, ' ')
@@ -323,13 +314,13 @@ function translateActionsEn(value: unknown): string {
   )
 }
 
-/** One note translated for Chinese display (known map first). */
+/** 为中文显示翻译的一条说明（优先用已知映射）。 */
 function noteZhValue(note: string): string | undefined {
   return ZH_NOTE[note] ?? ZH_NOTE[note.trim()] ?? undefined
 }
 
-/** Split a notes value into known notes using greedy longest matching, so a
- * compound known note (`a; b`) is never broken into two unknown fragments. */
+/** 用贪心最长匹配把 notes 值拆分为已知说明，使复合已知说明（`a; b`）
+ * 绝不会被拆成两个未知片段。 */
 function splitNotes(value: unknown): string[] {
   const whole = String(value ?? '').trim()
   if (!whole) return []
@@ -419,8 +410,8 @@ function humanScopeEn(segments: Segment[]): string {
   return parts.join('; ')
 }
 
-/** Shared extraction for delete-family scopes. Unknown flags/keys stay out of the
- * card (they remain in the audit reason); `notes` are carried for the card. */
+/** 删除族 scope 的共享提取。未知标志/键不进入卡片（它们保留在审计 reason 中）；
+ * `notes` 会被携带给卡片。 */
 function deleteClauses(segments: Segment[]): {
   countRaw: string
   gitPath: string
@@ -454,13 +445,13 @@ function deleteClauses(segments: Segment[]): {
         break
       case 'directories':
       case 'roots':
-        // roots and directories that repeat each other are de-duplicated in display.
+        // 彼此重复的 roots 与 directories 在显示时去重。
         dirs.push(...segmentItems(segment))
         break
       case 'unobserved':
       case 'unknown':
         for (const item of segmentItems(segment)) {
-          // The git flag is folded into "also destroys Git metadata", never listed here.
+          // git 标志被折叠进“另将销毁 Git 元数据”，绝不在此列出。
           if (item === 'git-metadata-inside-tree') {
             rawFlags.push(item)
             continue
@@ -477,13 +468,13 @@ function deleteClauses(segments: Segment[]): {
         notes.push(...(Array.isArray(segment.items) ? segment.items : splitNotes(segment.value)))
         break
       default:
-        // Unknown keyed segment: keep only its value; the card marks token-like
-        // values as "original wording" rather than leaking the internal key label.
+        // 未知的键控片段：只保留其值；卡片把类似 token 的值标注为“原文”，
+        // 而不是泄漏内部键标签。
         unenumerable.push(segment.value)
     }
   }
-  // Known flag: `git-metadata-inside-tree` is redundant when the .git destruction
-  // note already covers it; otherwise it becomes a human "includes Git metadata".
+  // 已知标志：当 .git 销毁说明已经涵盖它时，`git-metadata-inside-tree` 是冗余的；
+  // 否则它变成人类可读的“范围内含 Git 元数据”。
   let includesGitMetadata = false
   for (const flag of rawFlags) {
     if (flag === 'git-metadata-inside-tree') {
@@ -494,7 +485,7 @@ function deleteClauses(segments: Segment[]): {
   return { countRaw, gitPath, includesGitMetadata, targets, dirs, unenumerable, notes }
 }
 
-/** One non-enumerable part for Chinese: token-like values get an "原文" marker. */
+/** 中文的一个不可枚举部分：类似 token 的值加上“原文”标记。 */
 function unenumerableEntryZh(item: unknown): string {
   const text = String(item ?? '').trim()
   if (!text) return ''
@@ -601,7 +592,7 @@ function renderMoveEn(segments: Segment[], ruleIds: string[], limits: Limits): s
 const LIMIT_START: Limits = { targets: 6, dirs: 3 }
 const MAX_LENGTH = 600
 
-/** Build with shrinking list caps until it fits, then hard-cap as a last resort. */
+/** 以逐步收缩的列表上限构建直到适配，最后作为兜底硬截断。 */
 function renderLimited(
   render: (segments: Segment[], ruleIds: string[], limits: Limits) => string,
   segments: Segment[],
@@ -622,17 +613,17 @@ function renderLimited(
 const DELETE_PREFIXES = ['data.delete.', 'data.git.', 'data.move.']
 
 /**
- * Human single-paragraph confirmation copy for one structured verdict scope.
- * Display only: consumes the `Scope` object directly (never parses text).
- * @param {object|null|undefined} scope structured Scope from a Decision
+ * 为一个结构化裁决 scope 生成人类单段确认文案。
+ * 仅展示：直接消费 `Scope` 对象（绝不解析文本）。
+ * @param {object|null|undefined} scope 来自 Decision 的结构化 Scope
  * @param {string[]} ruleIds
- * @returns {{ en: string, zh: string }} never throws, never empty.
+ * @returns {{ en: string, zh: string }} 绝不抛出，绝不为空。
  */
 export function confirmSummary(scope: unknown, ruleIds: unknown): { en: string; zh: string } {
   const ids = Array.isArray(ruleIds) ? ruleIds.map(String).filter(Boolean) : []
   const segments = scopeSegmentsFromStructure(scope)
   if (segments.length === 0) {
-    // Unknown/empty scope: keep a safe one-paragraph fallback, never undefined.
+    // 未知/空 scope：保留安全的单段回退，绝不为 undefined。
     return {
       zh: `需要你确认（仅本次）：该操作（规则 ${ids.join(',')}）。批准只对本次调用有效。`,
       en: `Confirmation needed (this call only): this operation (rule ${ids.join(',')}). The approval applies to this call only.`,
