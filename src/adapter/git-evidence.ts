@@ -18,13 +18,9 @@
 // 解析出 `{ stdout }`（或拒绝），因此超时与无法解析输出的路径无需依赖挂起的进程即可测试。
 // 默认 runner 以净化后的环境、有界超时与有界输出缓冲区启动 `git`。
 
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
-import { createGitEnvironment, gitTimeoutRemaining } from './evidence/git-runner.js'
+import { createGitEnvironment, gitTimeoutRemaining, runGitCli } from './evidence/git-runner.js'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-
-const runFile = promisify(execFile)
 
 /** 注入的 git runner（测试用）；默认 runner 启动 git。 */
 type GitRun = (argv: string[], options: { timeout: number }) => Promise<{ stdout?: unknown }>
@@ -127,13 +123,7 @@ async function probe(run: GitRun | undefined, argv: string[], deadlineAt?: numbe
     if (typeof run === 'function') {
       stdout = (await run(argv, { timeout })).stdout
     } else {
-      ;({ stdout } = await runFile('git', argv, {
-        shell: false,
-        windowsHide: true,
-        timeout,
-        maxBuffer: GIT_MAX_BUFFER,
-        env: gitEnv(),
-      }))
+      stdout = await runGitCli(argv, { timeout, maxBuffer: GIT_MAX_BUFFER, env: gitEnv() })
     }
     return { ok: true, stdout: typeof stdout === 'string' ? stdout : String(stdout ?? '') }
   } catch (error) {
