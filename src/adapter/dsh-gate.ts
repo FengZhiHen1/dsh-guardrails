@@ -92,7 +92,7 @@ type AuthOutcome =
   { kind: 'allow'; record: ConfirmedGrant | null } | { kind: 'deny'; reason: string; decision: Verdict }
 
 /**
- * 授权生命周期内部阶段（判别联合）。驱动循环在 `asking`/`recheck` 间显式迁移，收敛到
+ * 授权生命周期内部状态（判别联合）。驱动循环在 `asking`/`recheck` 间显式迁移，收敛到
  * `released` 或 `refused`。状态只活在单次调用内，不持久化、不复用、不引入状态机框架。
  */
 type AuthStage =
@@ -1024,7 +1024,7 @@ export function installGate(
     }
 
     // 批准后完整复查：重新规划（重读 manifest）、重新分析（重读脚本源码）、重新读取最新有效配置、
-    // 重新取证、重新裁决。任何阶段失败都交由驱动收敛为有界拒绝，绝不静默继续。
+    // 重新取证、重新裁决。任何一步失败都交由驱动收敛为有界拒绝，绝不静默继续。
     const recheck = async (): Promise<RecheckOutcome> => {
       const { policy: revisitPolicy, domainPacks: revisitDomainPacks } = readEffective()
       const revisitSignal = AbortSignal.any(
