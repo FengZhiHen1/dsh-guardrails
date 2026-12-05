@@ -47,10 +47,13 @@ import {
 import type {
   DisposableAdapter,
   EvidenceContext,
+  EvidenceGitRisk,
   EvidenceGitRun,
+  EvidenceIdentity,
   EvidenceIssue,
   EvidenceLimits,
   EvidenceOperation,
+  EvidenceProtectedHit,
   EvidenceSnapshot,
   FsProvider,
   InventoryState,
@@ -103,27 +106,11 @@ interface CollectArgs extends CollectOptions {
   signal: AbortSignal
 }
 
-/** 一个灾难身份（ruleId + 观察到的路径 + 动作）。 */
-interface Identity {
-  ruleId: string
-  path: string
-  action: string
-}
-/** 一个受保护路径命中。 */
-interface ProtectedHit {
-  path: string
-  action: string
-}
 /** 用于重叠检查的一个已知范围描述。 */
 interface ScopeLike {
   unknown: boolean
   paths: string[]
   roots: string[]
-}
-/** 一条 git 风险累积记录。 */
-interface GitRiskState {
-  paths: string[]
-  reason: string
 }
 
 function errorField(error: unknown, key: 'code' | 'message'): unknown {
@@ -232,13 +219,13 @@ async function collect({
   deadlineAt,
 }: CollectArgs): Promise<EvidenceSnapshot> {
   const windows = platform === 'win32'
-  const identities: Identity[] = []
+  const identities: EvidenceIdentity[] = []
   const issues: EvidenceIssue[] = []
-  const protectedHits: ProtectedHit[] = []
+  const protectedHits: EvidenceProtectedHit[] = []
   const protectedSeen = new Set<string>()
   const protectedPaths = new Set<string>()
   const state = createInventoryState()
-  let gitRisk: GitRiskState | null = null
+  let gitRisk: EvidenceGitRisk | null = null
   let matcherMissingNoted = false
   let scanned = 0
   let systemTreesPromise: Promise<string[]> | null = null
@@ -524,7 +511,7 @@ async function collectIdentities(
   operation: EvidenceOperation,
   state: InventoryState,
   ctx: EvidenceContext,
-  identities: Identity[],
+  identities: EvidenceIdentity[],
 ): Promise<void> {
   const { action } = operation
   const target = (operation.target ?? { kind: 'unknown' }) as Record<string, unknown>
