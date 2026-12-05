@@ -429,6 +429,11 @@ async function collect({
   // 目录级可重建证据在遍历之后于同一个共享状态上运行：合格目录只报告一次，并涵盖其逐文件记录。
   grantDirectoryExemptions(state, ctx)
 
+  // #10：把每个操作的证据层展示范围补充作为独立观测交付（与分析事实索引对齐），不改写分析事实。
+  const operationScopes = analysis.operations.map((operation) => [
+    ...(state.operationScopes.get(operation as object) ?? []),
+  ])
+
   const result: Record<string, unknown> = {
     analysisStatus: analysis.status,
     operations: analysis.operations,
@@ -439,6 +444,7 @@ async function collect({
     protectedHits,
     exemptions: state.exemptions,
     issues,
+    operationScopes,
   }
   // 宿主机收集原样转发分析凭据标志（凭据面）。
   if (analysis.inlineCredential !== undefined) result.inlineCredential = analysis.inlineCredential
