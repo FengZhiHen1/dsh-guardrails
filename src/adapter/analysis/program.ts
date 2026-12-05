@@ -1,44 +1,40 @@
-// program — best-effort static analysis of inline program sources (execution face).
+// program — 对内存中程序源做尽力静态分析（执行面）。
 //
-// Entry point `createProgramAnalyzer(options)` implements the shared provider
-// contract: `analyze(unit, env)` reports facts through the env callbacks and
-// returns nothing; `dispose()` releases cached runtime probes.
+// 入口 `createProgramAnalyzer(options)` 实现共享 provider 契约：
+// `analyze(unit, env)` 通过 env 回调上报事实且无返回值；`dispose()` 释放缓存的
+// 运行时探测资源。
 //
-// Design sources: docs/decisions/DSR-026-执行面尽力分析.md and
-// docs/technical-details/跨语言删除分析.md. The analysis only READS the source
-// (AST walk plus pure literal path arithmetic); it never executes, imports,
-// compiles or evaluates the unit under review, and never touches the file
-// system itself. Facts are delegated, never judged: the pipeline's single
-// decision point owns dispositions.
+// 设计依据：docs/decisions/DSR-026-执行面尽力分析.md 与
+// docs/technical-details/跨语言删除分析.md。分析只读取源（AST 遍历加纯字面量
+// 路径运算）；它从不执行、导入、编译或求值受检单元，也从不直接触碰文件系统。
+// 事实被委托而非判定：流水线中唯一的决策点拥有处置权。
 //
-// env contract (fixed by the pipeline):
-// - env.signal (AbortSignal), env.limits { timeoutMs, maxInputBytes, maxOutputBytes, maxSteps }
+// env 契约（由流水线固定）：
+// - env.signal (AbortSignal)、env.limits { timeoutMs, maxInputBytes, maxOutputBytes, maxSteps }
 // - env.command(executable, args, { origin, context, condition })
-//     static-argv process spawns of NON-runtime executables (command facts)
+//     对 NON-runtime 可执行文件的静态 argv 进程派生（命令事实）
 // - env.operation(action, target, { origin, context, condition, recursive, preview, details })
-//     action 'delete' | 'move-source'; target AbstractPath (exact/subtree/pattern/unknown)
+//     action 'delete' | 'move-source'；target 为 AbstractPath（exact/subtree/pattern/unknown）
 // - env.child(input)
 //     { source: { kind: 'argv', executable, args }, language: 'unknown', context, origin }
-//       -> language-runtime spawns; the entry recognizer owns them
+//       -> 语言运行时派生；由入口识别器负责
 //     { source: { kind: 'inline', text }, language: <dialect>, context, origin }
-//       -> embedded shell texts (os.system / child_process.exec …)
-// - env.gap(kind, origin), env.candidate(kind, reason, knownScope?, origin?), env.step(count)
+//       -> 内嵌 shell 文本（os.system / child_process.exec …）
+// - env.gap(kind, origin)、env.candidate(kind, reason, knownScope?, origin?)、env.step(count)
 //
-// Step debit: env.limits.maxSteps is the REMAINING shared walker budget for the
-// whole analysis tree (child units included). Providers cap their AST walk at
-// that budget and return `stepsUsed`; program.js debits it exactly once via
-// env.step(stepsUsed) after the provider returns — per-fact stepping would
-// double-charge shared work.
+// 步数记账：env.limits.maxSteps 是整棵分析树（含子单元）剩余的共享 walker 预算。
+// provider 把自己的 AST 遍历限制在该预算内并返回 `stepsUsed`；program.js 在 provider
+// 返回后通过 env.step(stepsUsed) 恰好扣减一次——按事实步进会重复计费共享工作。
 //
-// Failure semantics (distinguished per lead contract):
-// - executable absent (no probed Python runtime / typescript not installed)
-//     -> gap 'no-python-runtime' / 'no-typescript-runtime', no throw
-// - parse subprocess failure, timeout, protocol damage -> THROWS (pipeline
-//     treats analyzer faults through the parse-failure branch, never as checked)
-// - budget exhaustion -> partial facts already emitted plus gap 'budget-exhausted'
-// - source syntax error (Python) -> gap fact 'parse-failed'; JS/TS parse
-//     diagnostics -> gap 'parse-diagnostics' with partial facts
-// - internal provider error -> thrown as ProgramAnalysisError
+// 失败语义（按 lead 契约区分）：
+// - 可执行文件缺失（无探测到的 Python 运行时 / 未安装 typescript）
+//     -> gap 'no-python-runtime' / 'no-typescript-runtime'，不抛异常
+// - 解析子进程失败、超时、协议损坏 -> 抛出（流水线把分析器故障走解析失败分支，
+//     绝不当作已检查）
+// - 预算耗尽 -> 已发出部分事实，外加 gap 'budget-exhausted'
+// - 源码语法错误（Python）-> gap 事实 'parse-failed'；JS/TS 解析
+//     诊断 -> gap 'parse-diagnostics' 并带部分事实
+// - provider 内部错误 -> 作为 ProgramAnalysisError 抛出
 
 import { createPythonProvider, RuntimeAbsent, RuntimeFailed } from './program/python.js'
 import { createJsProvider } from './program/js.js'
@@ -51,7 +47,7 @@ import {
   type ProgramLimits,
 } from './program/common.js'
 
-/** Provider environment (structural boundary; the pipeline supplies these callbacks). */
+/** Provider 环境（结构边界；由流水线提供这些回调）。 */
 export interface ProgramEnv {
   signal?: AbortSignal
   limits?: Partial<ProgramLimits>
@@ -63,7 +59,7 @@ export interface ProgramEnv {
   step?(count?: number): void
 }
 
-/** One inline program unit (validated at analyze entry). */
+/** 一个内联程序单元（在 analyze 入口处校验）。 */
 export interface ProgramUnit {
   unitId: string
   source: { kind: string; text: string }
@@ -82,8 +78,8 @@ export class ProgramAnalysisError extends Error {
 }
 
 const PROGRAM_LANGUAGES = new Set(['python', 'javascript', 'typescript'])
-// Shell dialects belong to the shell provider; if one reaches the program
-// analyzer it is reported, never guessed as a program language.
+// Shell 方言属于 shell provider；若某个到达 program 分析器，则上报而非
+// 臆断为某种程序语言。
 const SHELL_LANGUAGES = new Set(['bash', 'posix', 'powershell'])
 
 function validateUnit(unit: unknown): void {
@@ -139,8 +135,8 @@ function emitFacts(unit: ProgramUnit, env: ProgramEnv, facts: unknown[]): void {
         env.candidate(fact.kind, fact.reason, fact.knownScope, origin)
         break
       case 'gap': {
-        // env.gap(kind, origin) carries detail/line/function inside the origin
-        // object when the unit origin is object-shaped.
+        // 当单元 origin 是对象形状时，env.gap(kind, origin) 把 detail/line/function
+        // 放在 origin 对象内部携带。
         let gapOrigin: unknown = origin
         if (
           origin &&
@@ -170,9 +166,9 @@ export function createProgramAnalyzer(options: { pythonExecutable?: unknown; typ
 
   return {
     /**
-     * Analyze one inline program unit. Reports facts via env; no return value.
-     * @throws {TypeError} on malformed unit (caller contract violation)
-     * @throws {ProgramAnalysisError} on provider parse faults (timeout/protocol)
+     * 分析一个内联程序单元。通过 env 上报事实；无返回值。
+     * @throws {TypeError} 单元畸形时（调用方违反契约）
+     * @throws {ProgramAnalysisError} provider 解析故障时（超时/协议）
      */
     async analyze(unit: unknown, env: ProgramEnv) {
       if (disposed) throw new ProgramAnalysisError('DISPOSED', 'program analyzer disposed')
@@ -252,7 +248,7 @@ export function createProgramAnalyzer(options: { pythonExecutable?: unknown; typ
       if (outcome.stepsUsed > 0) env.step?.(outcome.stepsUsed)
     },
 
-    /** Release cached runtime probes; safe to call once. */
+    /** 释放缓存的运行时探测资源；调用一次是安全的。 */
     dispose() {
       if (disposed) return
       disposed = true
