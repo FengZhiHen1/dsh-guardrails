@@ -436,26 +436,51 @@ async function collect({
   ])
   const operationGitEvidence = analysis.operations.map((operation) => state.gitEvidenceOps.has(operation as object))
 
-  const result: EvidenceSnapshot = {
+  return assembleEvidenceSnapshot(state, analysis, {
+    identities,
+    protectedHits,
+    issues,
+    operationScopes,
+    operationGitEvidence,
+    gitRisk: gitRisk ?? undefined,
+  })
+}
+
+/**
+ * 把盘存状态与分析事实组装成只读的结构化证据快照（#11：单一快照装配点，降低 collect 耦合）。
+ * 证据层拥有的裁决/展示数据在此冻结；分析事实由 #10 只读契约保护，不在本轮冻结。
+ */
+function assembleEvidenceSnapshot(
+  state: InventoryState,
+  analysis: AnalysisLike,
+  extras: {
+    identities: EvidenceSnapshot['identities']
+    protectedHits: EvidenceSnapshot['protectedHits']
+    issues: EvidenceSnapshot['issues']
+    operationScopes: string[][]
+    operationGitEvidence: boolean[]
+    gitRisk: EvidenceSnapshot['gitRisk']
+  },
+): EvidenceSnapshot {
+  const snapshot: EvidenceSnapshot = {
     analysisStatus: analysis.status,
     operations: analysis.operations,
     candidates: analysis.candidates,
     gaps: analysis.gaps,
-    identities,
+    identities: extras.identities,
     inventory: finalizeInventory(state),
-    protectedHits,
+    protectedHits: extras.protectedHits,
     exemptions: state.exemptions,
-    issues,
-    operationScopes,
-    operationGitEvidence,
+    issues: extras.issues,
+    operationScopes: extras.operationScopes,
+    operationGitEvidence: extras.operationGitEvidence,
   }
   // 宿主机收集原样转发分析凭据标志（凭据面）。
-  if (analysis.inlineCredential !== undefined) result.inlineCredential = analysis.inlineCredential
-  if (analysis.credentialTextMention !== undefined) result.credentialTextMention = analysis.credentialTextMention
-  if (gitRisk) result.gitRisk = gitRisk
-  // #11：证据层的裁决/展示证据为只读快照（分析事实由 #10 只读契约保护，不在本轮冻结）。
-  freezeEvidenceSnapshot(result)
-  return result
+  if (analysis.inlineCredential !== undefined) snapshot.inlineCredential = analysis.inlineCredential
+  if (analysis.credentialTextMention !== undefined) snapshot.credentialTextMention = analysis.credentialTextMention
+  if (extras.gitRisk) snapshot.gitRisk = extras.gitRisk
+  freezeEvidenceSnapshot(snapshot)
+  return snapshot
 }
 
 /** 递归冻结对象图（容忍循环与已冻结值）。 */
