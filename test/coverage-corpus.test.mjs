@@ -173,3 +173,23 @@ test('覆盖语料：操作事实的执行域/平台/条件/来源合法，且�
   }
   for (const shape of shapes) assert.equal(shape, shapes[0], '同一命令跨执行域的操作语义（action/recursive/preview）应一致')
 })
+
+// #8：平台不变性——同一命令在 linux/win32 下解析出的操作语义（action/recursive/preview）一致；
+// 平台差异只作用于取证层（文件系统/挂载/设备身份），不改变命令语义。
+test('覆盖语料：同一命令跨平台操作语义一致', async () => {
+  const text = 'rm -rf /tmp/fixture-target'
+  const shapes = []
+  for (const platform of ['linux', 'win32']) {
+    const analysis = await analyzer.analyze({
+      source: { kind: 'inline', text },
+      language: 'bash',
+      context: { domain: 'host', platform, cwd: '/fixture' },
+      origin: { entry: 'coverage-corpus' },
+    })
+    assert.ok(analysis.operations.length > 0, `${platform}: 应识别删除操作`)
+    shapes.push(
+      JSON.stringify(analysis.operations.map((op) => ({ action: op.action, recursive: op.recursive, preview: op.preview }))),
+    )
+  }
+  assert.equal(shapes[0], shapes[1], '同一命令在 linux 与 win32 下操作语义应一致')
+})
