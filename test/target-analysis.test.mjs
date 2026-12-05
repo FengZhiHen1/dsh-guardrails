@@ -515,21 +515,25 @@ test('常规用法保持放行，零候选且零有效操作', async (t) => {
 
 // --- helper 冷启动与 8s 分析截止解耦（确定性回归，不依赖真实偶然超时）-------------
 
-/** 假 PowerShell helper：可控启动延迟（输出就绪行）、是否就绪、是否应答请求。 */
+/** 假 PowerShell helper：startupDelay 到点前既不发送就绪行、也不读取或应答请求；
+ *  到点后先发 `{"ready":true}` 就绪行，再应答（含启动前缓冲的）请求。 */
 function fakeShell() {
   return ({ startupDelayMs = 0, ready = true } = {}) => () => {
     const child = new EventEmitter()
     child.stdout = new PassThrough()
     child.stderr = new PassThrough()
+    let live = false // 仅 startupDelay 到点、发出就绪行之后才应答请求
+    const pending = []
+    const answer = (request) =>
+      child.stdout.write(
+        JSON.stringify({ reqId: request.reqId, commands: [{ name: 'Write-Output', args: ['ok'] }], unknown: [] }) + '\n',
+      )
     child.stdin = new Writable({
       write(chunk, _encoding, callback) {
         const request = JSON.parse(chunk.toString())
-        setImmediate(() =>
-          child.stdout.write(
-            JSON.stringify({ reqId: request.reqId, commands: [{ name: 'Write-Output', args: ['ok'] }], unknown: [] }) +
-              '\n',
-          ),
-        )
+        // 就绪前只暂存、不应答；就绪后立即应答。
+        if (live) answer(request)
+        else pending.push(request)
         callback()
       },
     })
@@ -537,13 +541,20 @@ function fakeShell() {
       queueMicrotask(() => child.emit('close', 0))
       return true
     }
-    if (ready) setTimeout(() => child.stdout.write('{"ready":true}\n'), startupDelayMs)
+    if (ready) {
+      setTimeout(() => {
+        child.stdout.write('{"ready":true}\n') // 先就绪行
+        live = true
+        for (const request of pending.splice(0)) answer(request) // 再应答启动前收到的请求
+      }, startupDelayMs)
+    }
     return child
   }
 }
 
 test('冷启动超出分析预算不再触发 fault', async (t) => {
-  // 分析预算 60ms，但 helper 冷启动 150ms：修复前 8s（此处 60ms）截止会在冷启动期间触发 fault。
+  // 分析预算 60ms，helper 冷启动 150ms；冷启动不计入分析截止，慢于预算的冷启动不应产生
+  // analysis-deadline 缺口（也不应变成 fault）。
   const shell = createShellAnalyzer({
     limits: { spawnProcess: fakeShell()({ startupDelayMs: 150 }), timeoutMs: 2000 },
   })
