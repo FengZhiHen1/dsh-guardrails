@@ -70,7 +70,18 @@ export function createInventoryState(): InventoryState {
     hostVersions: [], // 宿主机文件系统中受保护内容目标的版本
     stoppedAtThreshold: false,
     failed: false, // 观察到扫描/权限/挂载/含糊失败
+    operationScopes: new WeakMap(), // 每个操作对象的展示范围补充（不改写分析事实）
   }
+}
+
+/** 把证据层的展示范围补充记录到独立观测通道，而非改写分析事实的操作目标（#10：事实只读、观测分离）。 */
+function recordOperationScope(state: InventoryState, operation: EvidenceOperation, text: string): void {
+  let list = state.operationScopes.get(operation as object)
+  if (!list) {
+    list = []
+    state.operationScopes.set(operation as object, list)
+  }
+  if (!list.includes(text)) list.push(text)
 }
 
 /** 去重、有序的盘存视图；`kind` 诚实地反映已证明的内容。
@@ -326,8 +337,7 @@ function noteGitRepositoryTarget(state: InventoryState, operation: EvidenceOpera
   const text = `complete Git repository metadata (.git) at ${absolute} would be destroyed`
   const target = operation?.target
   if (target && typeof target === 'object' && target.kind === 'unknown') {
-    const list = Array.isArray(target.knownScope) ? target.knownScope : (target.knownScope = [])
-    if (!list.includes(text)) list.push(text)
+    recordOperationScope(state, operation, text)
   } else {
     noteUnknown(state, text)
   }
@@ -963,28 +973,26 @@ function abortCommandOf(operation: EvidenceOperation): string | null {
   return typeof command === 'string' && command.endsWith('-abort') ? command : null
 }
 
-/** 把可显示范围追加到操作目标既有的 `knownScope` 通道。事实契约已提供逐子命令的
- * `knownScope`（没有它的 unknown 目标会被判为无范围并拒绝）；这里只加入探测自身的发现
- * （进行中标记集 / 未校验原因），使确认区块命名只读探测实际看到的内容。 */
-function noteAbortScope(operation: EvidenceOperation, text: string): void {
+/** 把可显示范围记录到该操作的独立观测通道。分析事实契约已提供逐子命令的 `knownScope`
+ * （没有它的 unknown 目标会被判为无范围并拒绝）；这里只把探测自身的发现（进行中标记集 /
+ * 未校验原因）作为独立观测附加，决策层再与分析事实合并，绝不改写分析事实（#10）。 */
+function noteAbortScope(state: InventoryState, operation: EvidenceOperation, text: string): void {
   const target = operation.target
   if (!target || typeof target !== 'object' || target.kind !== 'unknown') return
-  const list = Array.isArray(target.knownScope) ? target.knownScope : (target.knownScope = [])
-  if (!list.includes(text)) list.push(text)
+  recordOperationScope(state, operation, text)
 }
 
 /**
  * DSR-032 决定 2：通过既有显示通道命名树内 Git 元数据，使确认显示 `.git` 将与周围树一起被
- * 销毁。`unknown` 目标通过 `knownScope` 报告其范围；`subtree` 目标通过盘存自身的 `unknown`
- * 列表报告（两个通道都逐字复制进决策范围）。不引入任何新状态字段。
+ * 销毁。`unknown` 目标的补充范围记为独立观测（决策层合并进范围）；`subtree` 目标通过盘存自身的
+ * `unknown` 列表报告。均不改写分析事实（#10）。
  */
 function noteGitMetadataScope(state: InventoryState, operation: EvidenceOperation, absolute: string): void {
   const target = operation?.target
   if (!target || typeof target !== 'object') return
   const text = `git metadata (.git) at ${absolute} would also be destroyed`
   if (target.kind === 'unknown') {
-    const list = Array.isArray(target.knownScope) ? target.knownScope : (target.knownScope = [])
-    if (!list.includes(text)) list.push(text)
+    recordOperationScope(state, operation, text)
     return
   }
   if (target.kind === 'subtree' || operation.recursive === true) noteUnknown(state, text)
@@ -1117,6 +1125,7 @@ async function observeGitOperation(
       // 阶段问题或检查失败。
       noteUnknown(state, 'git-abort-unprobed')
       noteAbortScope(
+        state,
         operation,
         `${abortCommand} --abort: working tree of the analyzed call (working directory unresolved; abort state unverified)`,
       )
@@ -1229,6 +1238,7 @@ async function observeAbortProbe(
   if (proof.state !== 'known') {
     noteUnknown(state, 'git-abort-unprobed')
     noteAbortScope(
+      state,
       operation,
       `${abortCommand} --abort: working tree at ${cwd} (abort state unverified: ${proof.reason})`,
     )
@@ -1237,6 +1247,7 @@ async function observeAbortProbe(
   if (proof.inProgress !== true) return
   noteUnknown(state, 'git-abort-in-progress')
   noteAbortScope(
+    state,
     operation,
     `${abortCommand} --abort: working tree at ${cwd} (in-progress state: ${proof.markers!.join(', ')}; uncommitted changes would be discarded)`,
   )

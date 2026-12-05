@@ -831,16 +831,33 @@ export function isProtectedPath(rawPath: unknown, rawPolicy: unknown, platform: 
 // 证据读取器 — 逐字段宽松，逐字段安全侧失败
 // ---------------------------------------------------------------------------
 
-function readOperations(value: unknown): Operation[] {
+/** 证据层对每个操作的展示范围独立观测（与分析事实分离）；非数组项退化为空。
+ * #10：分析事实只读，证据层的展示范围补充通过此通道传入，再由 readOperations 合并。 */
+function readOperationScopes(value: unknown): string[][] {
+  if (!Array.isArray(value)) return []
+  return value.map((entry) => copyStrings(entry)[0])
+}
+
+function readOperations(value: unknown, operationScopes: string[][] = []): Operation[] {
   if (!Array.isArray(value)) return []
   const ops: Operation[] = []
-  for (const raw of value.slice(0, ARRAY_CAP)) {
+  const limit = Math.min(value.length, ARRAY_CAP)
+  for (let index = 0; index < limit; index++) {
+    const raw = value[index]
     if (!isPlainObject(raw)) continue
     const action = asString(raw.action)
     if (!action) continue
+    const target = readTarget(raw.target)
+    // #10：把分析事实自带的范围与证据层的独立观测合并（顺序与去重同旧的追加语义），
+    // 不改写原始事实。
+    if (target.kind === 'unknown') {
+      for (const known of operationScopes[index] ?? []) {
+        if (!target.knownScope.includes(known)) target.knownScope.push(known)
+      }
+    }
     ops.push({
       action,
-      target: readTarget(raw.target),
+      target,
       recursive: raw.recursive === true ? true : raw.recursive === false ? false : 'unknown',
       preview: raw.preview === true,
     })
@@ -1395,7 +1412,7 @@ export function decide(evidence: unknown, effectivePolicy: unknown): Decision {
       evidence.analysisStatus === 'complete' || evidence.analysisStatus === 'partial'
         ? evidence.analysisStatus
         : 'fault'
-    const operations = readOperations(evidence.operations)
+    const operations = readOperations(evidence.operations, readOperationScopes(evidence.operationScopes))
     const candidates = readCandidates(evidence.candidates)
     const identities = readIdentities(evidence.identities)
     const inventory = readInventory(evidence.inventory)
