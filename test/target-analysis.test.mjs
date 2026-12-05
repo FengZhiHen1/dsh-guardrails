@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { EventEmitter } from 'node:events'
+import { PassThrough, Writable } from 'node:stream'
 import { createExecutionAnalyzer } from '../dist/src/adapter/analysis/index.js'
+import { createShellAnalyzer } from '../dist/src/adapter/analysis/shell.js'
 import { collectEvidence } from '../dist/src/adapter/evidence/index.js'
 import { decide } from '../dist/src/core/decision.js'
 
@@ -508,4 +511,67 @@ test('常规用法保持放行，零候选且零有效操作', async (t) => {
     assert.deepEqual(result.operations.filter((operation) => operation.preview !== true), [], text)
     assert.deepEqual(result.candidates, [], text)
   }
+})
+
+// --- helper 冷启动与 8s 分析截止解耦（确定性回归，不依赖真实偶然超时）-------------
+
+/** 假 PowerShell helper：可控启动延迟（输出就绪行）、是否就绪、是否应答请求。 */
+function fakeShell() {
+  return ({ startupDelayMs = 0, ready = true } = {}) => () => {
+    const child = new EventEmitter()
+    child.stdout = new PassThrough()
+    child.stderr = new PassThrough()
+    child.stdin = new Writable({
+      write(chunk, _encoding, callback) {
+        const request = JSON.parse(chunk.toString())
+        setImmediate(() =>
+          child.stdout.write(
+            JSON.stringify({ reqId: request.reqId, commands: [{ name: 'Write-Output', args: ['ok'] }], unknown: [] }) +
+              '\n',
+          ),
+        )
+        callback()
+      },
+    })
+    child.kill = () => {
+      queueMicrotask(() => child.emit('close', 0))
+      return true
+    }
+    if (ready) setTimeout(() => child.stdout.write('{"ready":true}\n'), startupDelayMs)
+    return child
+  }
+}
+
+test('冷启动超出分析预算不再触发 fault', async (t) => {
+  // 分析预算 60ms，但 helper 冷启动 150ms：修复前 8s（此处 60ms）截止会在冷启动期间触发 fault。
+  const shell = createShellAnalyzer({
+    limits: { spawnProcess: fakeShell()({ startupDelayMs: 150 }), timeoutMs: 2000 },
+  })
+  const analyzer = createExecutionAnalyzer({ limits: { timeoutMs: 60 }, shell })
+  t.after(() => analyzer.dispose())
+  const result = await analyzer.analyze({
+    source: { kind: 'inline', text: 'Write-Output ok' },
+    language: 'powershell',
+    context,
+  })
+  // 未建模命令会带来 unmodeled 缺口（partial），但不能因为冷启动被计入截止而变成 fault。
+  assert.notEqual(result.status, 'fault')
+  assert.ok(!result.gaps.some((entry) => entry.kind === 'analysis-deadline' || entry.kind === 'analysis-startup'))
+})
+
+test('helper 永不就绪时分析在 startupTimeout 内 fail-closed', async (t) => {
+  const shell = createShellAnalyzer({
+    limits: { spawnProcess: fakeShell()({ ready: false }), startupTimeoutMs: 80 },
+  })
+  const analyzer = createExecutionAnalyzer({ limits: { timeoutMs: 5000 }, shell })
+  t.after(() => analyzer.dispose())
+  const started = performance.now()
+  const result = await analyzer.analyze({
+    source: { kind: 'inline', text: 'Write-Output ok' },
+    language: 'powershell',
+    context,
+  })
+  assert.equal(result.status, 'fault')
+  assert.ok(result.gaps.some((entry) => entry.kind === 'analysis-startup'))
+  assert.ok(performance.now() - started < 3000, '必须有界 fail-closed，不挂死')
 })

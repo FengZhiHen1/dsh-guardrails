@@ -111,6 +111,12 @@ function Format-PipelineSource($Element) {
     return $text
 }
 
+# 初始化完成、即将进入请求循环时输出一条就绪行并立即刷新。适配器据此把一次性
+# 冷启动（进程启动 + 本脚本加载）与每次请求的紧预算分开：冷启动由独立的
+# startupTimeoutMs 约束，就绪后的每次往返才使用 timeoutMs。
+[Console]::WriteLine('{"ready":true}')
+[Console]::Out.Flush()
+
 while ($null -ne ($line = [Console]::ReadLine())) {
     try {
         $request = ConvertFrom-Json -InputObject $line

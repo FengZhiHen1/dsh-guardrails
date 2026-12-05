@@ -135,6 +135,8 @@ test('PowerShell 存储的 scriptblock 保持惰性，而被调用的块与字�
 test('协议请求 ID 拒绝不匹配，陈旧子输出不能授权新请求', async t => {
   const children = [];
   const requests = [];
+  // 真实 helper 就绪后才发请求，因此假 helper 需先输出就绪行；flush 让就绪与发请求完成。
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
   const parser = createShellParsers({ spawnProcess: () => {
     const child = new EventEmitter();
     child.stdout = new PassThrough();
@@ -143,16 +145,21 @@ test('协议请求 ID 拒绝不匹配，陈旧子输出不能授权新请求', a
       requests.push(JSON.parse(chunk.toString())); callback();
     } });
     child.kill = () => { queueMicrotask(() => child.emit('close', 0)); return true; };
-    children.push(child); return child;
+    children.push(child);
+    setImmediate(() => child.stdout.write('{"ready":true}\n'));
+    return child;
   } });
   t.after(() => parser.dispose());
   const first = parser.parse('pwsh', 'echo one');
+  await flush();
+  assert.equal(requests.length, 1, '就绪后应发出首个请求');
   children[0].stdout.write(JSON.stringify({ reqId: requests[0].reqId + 1, commands: [], unknown: [] }) + '\n');
   await assert.rejects(first, { code: 'PROTOCOL' });
   const second = parser.parse('pwsh', 'echo two');
-  await Promise.resolve();
-  children[0].stdout.write(JSON.stringify({ reqId: requests[0].reqId, commands: [{ name: 'wrong', args: [] }], unknown: [] }) + '\n');
+  await flush();
   const latest = requests.at(-1);
+  // 旧（已终止的）子进程输出不得授权新请求。
+  children[0].stdout.write(JSON.stringify({ reqId: latest.reqId, commands: [{ name: 'wrong', args: [] }], unknown: [] }) + '\n');
   children.at(-1).stdout.write(JSON.stringify({ reqId: latest.reqId, commands: [{ name: 'echo', args: ['two'] }], unknown: [] }) + '\n');
   assert.equal((await second).commands[0].args[0], 'two');
 });
@@ -169,4 +176,48 @@ test('有界输出与进行中中止会关闭 helper', async () => {
   await assert.rejects(pending, { code: 'CANCELLED' });
   assert.equal((await parser.parse('powershell', 'echo recovered')).commands[0].args[0], 'recovered');
   parser.dispose();
+});
+
+// --- 冷启动与单次解析预算解耦（确定性回归，不依赖真实偶然超时）----------------
+
+/** 假 PowerShell helper：可控启动延迟（输出就绪行）、是否就绪、是否应答请求。 */
+function fakeHelper({ startupDelayMs = 0, ready = true, respond = true } = {}) {
+  return () => {
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.stdin = new Writable({ write(chunk, _encoding, callback) {
+      const request = JSON.parse(chunk.toString());
+      if (respond) {
+        setImmediate(() => child.stdout.write(JSON.stringify({ reqId: request.reqId, commands: [{ name: 'Write-Output', args: ['ok'] }], unknown: [] }) + '\n'));
+      }
+      callback();
+    } });
+    child.kill = () => { queueMicrotask(() => child.emit('close', 0)); return true; };
+    if (ready) setTimeout(() => child.stdout.write('{"ready":true}\n'), startupDelayMs);
+    return child;
+  };
+}
+
+test('冷启动慢于单次解析预算但低于 startupTimeout 时仍成功', async (t) => {
+  const parser = createShellParsers({
+    timeoutMs: 40, // 单次往返预算（紧）
+    startupTimeoutMs: 2000, // 冷启动预算（有界、宽松）
+    spawnProcess: fakeHelper({ startupDelayMs: 150 }), // 冷启动 150ms 远超 40ms 往返预算
+  });
+  t.after(() => parser.dispose());
+  const result = await parser.parse('powershell', 'Write-Output ok');
+  assert.equal(result.commands[0].args[0], 'ok');
+});
+
+test('helper 永不就绪时在 startupTimeout 内 fail-closed 而不挂死', async (t) => {
+  const parser = createShellParsers({
+    timeoutMs: 40,
+    startupTimeoutMs: 80,
+    spawnProcess: fakeHelper({ ready: false }),
+  });
+  t.after(() => parser.dispose());
+  const started = performance.now();
+  await assert.rejects(parser.parse('powershell', 'Write-Output ok'), { code: 'STARTUP_TIMEOUT' });
+  assert.ok(performance.now() - started < 2000, '必须在有界 startupTimeout 内失败，不挂死');
 });
