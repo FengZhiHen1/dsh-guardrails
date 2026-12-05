@@ -1,46 +1,39 @@
-// dsh-input — front-door classification: map one official ToolExecution to an
-// analysis unit (inline source) or a structured target analysis, per the
-// architecture contract (架构重构设计「前门分类」, DSR-022, DSR-026).
+// dsh-input — 前门分类：按架构契约（架构重构设计「前门分类」, DSR-022, DSR-026），把一个官方
+// ToolExecution 映射为分析单元（内联源码）或结构化目标分析。
 //
-// Verified official facts this file relies on (DSH 0.2.2-rc.2, Inspect + source):
+// 本文件依赖的已验证官方事实（DSH 0.2.2-rc.2，Inspect + 源码）：
 //   ToolExecution { callId, rootCallId, name, schema?, arguments, agent?, toolSet?, parent?, signal }
-//     — `agent` is the scope; `parent` marks a PTC sub-dispatch; arguments are deep-frozen.
-//   Definition selection: ctx.tools.executable(name, execution.agent, execution.toolSet) —
-//     scoped registrations shadow globals and the step admission applies, so the
-//     executable definition decides existence, never the name alone.
-//   pwsh / bash args: { command, description, workdir?, ... } (fresh process; the official
-//     default directory is the session workspace).
-//   terminal_send args: { sessionId, text, ... }; terminals.list(owner) snapshots carry the
-//     authoritative backend `type` of the target session. No contract states the
-//     terminal's shell dialect or directory: the unit carries NO cwd/platform
-//     assumption, and only the snapshot type when found (optional metadata).
-//   run_code args: { code, description, ... }; the program starts in the Session's
-//     current directory; its language is ctx.ptcRuntime.language.
-//   fs tools: read/read_image(file_path), write(file_path), edit(file_path),
-//     apply_patch(input) — patch paths are relative to the Session working directory and
-//     parse via the official Codex-style parser (@deepseek-ai/dsh-fs-patch parsePatch).
-//   search tools (@deepseek-ai/dsh-tool-fs-search): grep { pattern, path? file or
-//     directory, include? single glob }, glob { pattern, path? directory }. Only an
-//     explicit string path names a real file; a missing path means a directory-level
-//     search, which never triggers protection (DSR-015: exact-path equality only).
-//   web_fetch args: { url } — standalone HTTP face; only real official params are scanned.
+//     — `agent` 是作用域；`parent` 标记 PTC 子分发；arguments 被深度冻结。
+//   Definition 选择：ctx.tools.executable(name, execution.agent, execution.toolSet) ——
+//     带作用域的注册会遮蔽全局注册，并应用步骤准入，因此由可执行定义决定是否存在，绝不单凭名称。
+//   pwsh / bash args：{ command, description, workdir?, ... }（新进程；官方默认目录是会话工作区）。
+//   terminal_send args：{ sessionId, text, ... }；terminals.list(owner) 快照携带目标会话的权威
+//     后端 `type`。没有契约声明终端的 shell 方言或目录：该单元不携带任何 cwd/platform
+//     假设，仅在找到时携带快照 type（可选元数据）。
+//   run_code args：{ code, description, ... }；程序从 Session 的当前目录启动；其语言是
+//     ctx.ptcRuntime.language。
+//   fs 工具：read/read_image(file_path)、write(file_path)、edit(file_path)、
+//     apply_patch(input) —— 补丁路径相对于 Session 工作目录，并通过官方 Codex 风格解析器
+//     （@deepseek-ai/dsh-fs-patch parsePatch）解析。
+//   搜索工具（@deepseek-ai/dsh-tool-fs-search）：grep { pattern, path? 文件或目录,
+//     include? 单个 glob }，glob { pattern, path? 目录 }。只有显式的字符串 path 才命名真实文件；
+//     缺失 path 意味着目录级搜索，绝不触发保护（DSR-015：仅精确路径相等）。
+//   web_fetch args：{ url } —— 独立 HTTP 面；只扫描真实的官方参数。
 //
-// Structured file tools never go through the shell/program analyzer (架构「前门分类」).
-// This module synthesizes the same analysis shape the analyzer members return:
+// 结构化文件工具绝不经过 shell/程序分析器（架构「前门分类」）。本模块合成与分析器成员返回的
+// 相同分析形状：
 //   { status: 'complete'|'partial'|'fault', operations, candidates, gaps, inlineCredential? }
-// Operations carry raw targets only:
+// 操作只携带原始目标：
 //   { action, context:{domain:'fs',cwd?}, target:{kind:'exact',paths:[fsTarget]},
 //     recursive, preview, condition, origin }
-// The evidence adapter resolves each path via ctx.fs.resolve against the SAME
-// context.cwd recorded here, and observes it with ctx.fs.stat (evidence peer).
+// evidence 适配器通过 ctx.fs.resolve 针对此处记录的同一个 context.cwd 解析每个路径，并用
+// ctx.fs.stat 观察它（evidence 对等方）。
 //
-// Statuses are honest, not comforting: 'complete' when every target is
-// enumerated with an authoritative base directory; 'partial' when a real
-// assumption is missing (unknown target base) — never fabricated; 'fault' when
-// analysis could not enumerate at all (patch parse unavailable/failed), which
-// routes through the unified failure semantics in the decision point.
+// 状态诚实而非安慰：当每个目标都以权威基准目录枚举时是 'complete'；当缺少一个真实假设
+// （目标基准未知）时是 'partial'——绝不编造；当分析根本无法枚举时（补丁解析不可用/失败）是
+// 'fault'，它经由决策点中的统一失败语义处理。
 
-/** Official tool definition subset this module reads (structural boundary). */
+/** 本模块读取的官方工具定义子集（结构化边界）。 */
 export interface ToolDefinition {
   [key: string]: unknown
   name?: unknown
@@ -48,7 +41,7 @@ export interface ToolDefinition {
   parameters?: unknown
 }
 
-/** One official ToolExecution subset (structural; unknown fields tolerated). */
+/** 一个官方 ToolExecution 子集（结构化；容忍未知字段）。 */
 export interface Execution {
   [key: string]: unknown
   name?: unknown
@@ -59,21 +52,21 @@ export interface Execution {
   agent?: { session?: { header?: { cwd?: unknown } } } & Record<string, unknown>
 }
 
-/** Cordis plugin context subset used at the front door (structural boundary). */
+/** 前门使用的 Cordis 插件上下文子集（结构化边界）。 */
 export interface DshCtx {
   tools: { executable(name: unknown, agent?: unknown, toolSet?: unknown): ToolDefinition | undefined }
   get(key: string): unknown
 }
 
-/** Injected parser/side services handed to planExecution. */
+/** 交给 planExecution 的注入解析器/侧服务。 */
 interface PlanDeps {
   parsePatch?: (patch: string) => unknown
 }
 
-/** The synthetic analysis shape shared with the analyzer members (structured faces). */
+/** 与分析器成员共享的合成分析形状（结构化面）。 */
 type StructuredAnalysis = Record<string, unknown>
 
-/** One inline-source analysis unit for the shell/program analyzer. */
+/** 供 shell/程序分析器使用的一个内联源码分析单元。 */
 interface InlineUnit {
   [key: string]: unknown
   source: { kind: 'inline'; text: string }
@@ -82,26 +75,26 @@ interface InlineUnit {
   language?: string
 }
 
-/** Final classification the gate runs. */
+/** 门禁所运行的最终分类。 */
 type Plan =
   | { kind: 'skip' }
   | { kind: 'command'; unit: InlineUnit }
   | { kind: 'structured'; analysis: StructuredAnalysis }
   | { kind: 'fault'; code: string; reason: string }
 
-/** Official one-shot shell tools: tool name → command dialect/language. */
+/** 官方一次性 shell 工具：工具名 → 命令方言/语言。 */
 const SHELL_TOOLS = new Map<string, string>([
   ['pwsh', 'powershell'],
   ['bash', 'bash'],
 ])
 
-/** Structured file tools whose explicit target arguments this module models. */
+/** 本模块建模其显式目标参数的结构化文件工具。 */
 const STRUCTURED_TARGET_TOOLS = new Set(['read', 'read_image', 'write', 'edit', 'apply_patch'])
 
-/** Official search tools (content scan vs metadata query), planned per DSR-015. */
+/** 官方搜索工具（内容扫描 vs 元数据查询），按 DSR-015 规划。 */
 const SEARCH_TOOLS = new Set(['grep', 'glob'])
 
-/** The one argument each classified official tool must declare as required. */
+/** 每个被分类的官方工具必须声明为必需的那个参数。 */
 const EXPECTED_PARAM = new Map<string, string>([
   ['pwsh', 'command'],
   ['bash', 'command'],
@@ -116,22 +109,21 @@ const EXPECTED_PARAM = new Map<string, string>([
   ['web_fetch', 'url'],
 ])
 
-/** The reserved model-facing program transport (dsh-tools RUN_CODE_NAME). */
+/** 面向模型的保留程序传输（dsh-tools RUN_CODE_NAME）。 */
 const RUN_CODE = 'run_code'
 
 /**
- * Resolve the executable tool definition the dispatcher will actually use for
- * this execution, including scoped shadows and the step's admission set.
- * NOTE: `run_code` is a reserved transport, never a registration —
- * ctx.tools.executable returns undefined for it, so callers special-case it.
- * @returns the definition, or undefined when the name is not executable here
- *   (the dispatcher then fails as UNKNOWN_TOOL).
+ * 解析分发器实际会用于本次执行的可执行工具定义，包括带作用域的遮蔽与步骤的准入集。
+ * 注意：`run_code` 是保留传输，绝不是注册——ctx.tools.executable 对它返回 undefined，
+ * 因此调用方对它特判。
+ * @returns 该定义；当名称在此处不可执行时返回 undefined
+ *   （分发器随后以 UNKNOWN_TOOL 失败）。
  */
 export function resolveDefinition(ctx: DshCtx, execution: Execution): ToolDefinition | undefined {
   return ctx.tools.executable(execution.name, execution.agent, execution.toolSet)
 }
 
-/** Whether a PTC runtime is actually mounted for this context (run_code's carrier). */
+/** 该 context 是否实际挂载了 PTC 运行时（run_code 的载体）。 */
 function ptcRuntimeActive(ctx: DshCtx): boolean {
   const runtime = ctx.get('ptcRuntime') as { language?: unknown } | null | undefined
   return Boolean(
@@ -139,7 +131,7 @@ function ptcRuntimeActive(ctx: DshCtx): boolean {
   )
 }
 
-/** The declared parameter map of a ToolSchema/ToolDefinition, when inspectable. */
+/** 可检查时，ToolSchema/ToolDefinition 声明的参数映射。 */
 function declaredParams(source: unknown): Record<string, unknown> | undefined {
   const params = (source as { parameters?: unknown } | null | undefined)?.parameters
   return params && typeof params === 'object' && !Array.isArray(params)
@@ -148,11 +140,8 @@ function declaredParams(source: unknown): Record<string, unknown> | undefined {
 }
 
 /**
- * Whether the source declares the expected argument. When the declaration is
- * not inspectable the answer is "cannot confirm" (true) and the argument
- * validation in planExecution stays authoritative; when it IS inspectable and
- * the expected key is missing, the registration does not have the official
- * shape and must not be classified by name alone.
+ * 源是否声明了期望的参数。当声明不可检查时，答案为“无法确认”（true），planExecution 中的
+ * 参数校验保持权威；当声明可检查且期望的键缺失时，该注册不具备官方形状，不得仅凭名称分类。
  */
 function declaresParam(source: unknown, key: string): boolean {
   const params = declaredParams(source)
@@ -163,17 +152,15 @@ function declaresParam(source: unknown, key: string): boolean {
 }
 
 /**
- * The classified definition for one execution, applying every check the
- * official contract allows: existence (or the reserved PTC transport), a real
- * `execute` body, and the declared required parameter on the definition and on
- * the binding-time schema. A name match on an arbitrary scoped registration
- * with a different shape does NOT classify.
+ * 为一次执行给出被分类的定义，应用官方契约允许的每项检查：存在性（或保留的 PTC 传输）、
+ * 真实的 `execute` 主体，以及定义上和绑定期 schema 上声明为必需的参数。对形状不同的任意
+ * 带作用域注册，仅名称匹配并不构成分类。
  */
 function definitionFor(ctx: DshCtx, execution: Execution): ToolDefinition | undefined {
   if (!execution || typeof execution.name !== 'string') return undefined
   const name = execution.name
   if (name === RUN_CODE) {
-    // Reserved transport: no registration exists; require the active runtime.
+    // 保留传输：不存在注册；要求活跃运行时。
     return ptcRuntimeActive(ctx) ? { name: RUN_CODE, reserved: true } : undefined
   }
   const definition = resolveDefinition(ctx, execution)
@@ -187,7 +174,7 @@ function definitionFor(ctx: DshCtx, execution: Execution): ToolDefinition | unde
   return definition
 }
 
-/** The faces this gate analyzes end to end; membership is the first filter. */
+/** 本门禁端到端分析的面；成员资格是第一道过滤。 */
 const ANALYZED_FACES = new Set<string>([
   ...SHELL_TOOLS.keys(),
   'terminal_send',
@@ -198,11 +185,10 @@ const ANALYZED_FACES = new Set<string>([
 ])
 
 /**
- * Sync front-door predicate used by both hooks. True only for faces this gate
- * analyzes end to end (command execution face + structured file tools + official
- * search tools + the standalone HTTP credential face) whose definition passes every
- * check the official contract allows. Never performs IO or parsing.
- * @throws when the registry lookup itself fails (bounded fault upstream).
+ * 两个钩子共用的同步前门谓词。仅当面对本门禁端到端分析（命令执行面 + 结构化文件工具 +
+ * 官方搜索工具 + 独立 HTTP 凭据面）且其定义通过官方契约允许的每项检查时为 true。绝不执行
+ * IO 或解析。
+ * @throws 当注册表查找本身失败时抛出（上游的有界故障）。
  */
 export function requiresAnalysis(ctx: DshCtx, execution: Execution): boolean {
   if (!execution || typeof execution.name !== 'string') return false
@@ -211,10 +197,8 @@ export function requiresAnalysis(ctx: DshCtx, execution: Execution): boolean {
 }
 
 /**
- * The actual session working directory (committed), the authoritative base for
- * relative targets. When no authoritative directory is available this returns
- * undefined — the caller records the target base as unknown instead of
- * substituting an unproven process cwd.
+ * 实际的会话工作目录（已提交），相对目标的权威基准。当没有可用的权威目录时返回 undefined——
+ * 调用方把目标基准记为未知，而不是替换成一个未经证明的进程 cwd。
  */
 export function sessionCwd(ctx: DshCtx, execution: Execution): string | undefined {
   const session = execution?.agent?.session
@@ -228,9 +212,8 @@ export function sessionCwd(ctx: DshCtx, execution: Execution): string | undefine
 }
 
 /**
- * Sandbox-confined workspace root, resolved per session. A throwing policy is
- * a hard analysis failure and is NOT swallowed: another directory could
- * misattribute relative targets.
+ * 沙箱受限的工作区根，按会话解析。抛出的策略是硬性分析失败，不被吞掉：另一个目录可能
+ * 使相对目标归属错误。
  */
 export function workspaceRootOf(ctx: DshCtx, execution: Execution): string | undefined {
   const policy = ctx.get('sandboxPolicy') as { resolve?: (options: unknown) => unknown } | null | undefined
@@ -241,11 +224,9 @@ export function workspaceRootOf(ctx: DshCtx, execution: Execution): string | und
 }
 
 /**
- * The ONE effective cwd for a shell execution. Only shell tools carry a
- * `workdir` argument; other tools must not be redirected by an unrelated
- * argument. Relative workdir values resolve against the real session cwd, then
- * the official session-workspace default; with neither, the base is unknown
- * and no directory is invented.
+ * shell 执行唯一有效的 cwd。只有 shell 工具携带 `workdir` 参数；其他工具不得被无关参数
+ * 重定向。相对 workdir 值先针对真实会话 cwd 解析，再回退到官方会话工作区默认值；两者都
+ * 没有时，基准未知，且不编造任何目录。
  */
 export function effectiveCwd(
   ctx: DshCtx,
@@ -267,8 +248,8 @@ export function effectiveCwd(
   return base
 }
 
-// Bounded local path helpers: the gate resolves a `workdir` shell argument
-// only; every other path stays raw until the evidence adapter's fsProvider.
+// 有界的本地路径辅助函数：门禁只解析 `workdir` shell 参数；其他所有路径在 evidence 适配器的
+// fsProvider 处理之前保持原始。
 function isAbsolute(value: string): boolean {
   return /^[A-Za-z]:[\\/]/.test(value) || value.startsWith('/') || value.startsWith('\\\\')
 }
@@ -280,10 +261,8 @@ function resolveRelative(base: string, value: string): string {
 }
 
 /**
- * Authoritative terminal metadata for a terminal_send target, when the actual
- * contract provides it. `type` is the backend type that created the session;
- * it names the terminal backend, not a shell dialect, so callers treat it as
- * optional context and fall back to nothing (no assumptions) when absent.
+ * terminal_send 目标的权威终端元数据，当实际契约提供它时。`type` 是创建该会话的后端类型；
+ * 它命名终端后端而非 shell 方言，因此调用方将其视为可选上下文，缺失时回退为空（不做假设）。
  */
 export function terminalSnapshotOf(
   ctx: DshCtx,
@@ -304,7 +283,7 @@ export function terminalSnapshotOf(
   }
 }
 
-/** Build one inline-source analysis unit for the shell/program analyzer. */
+/** 为 shell/程序分析器构建一个内联源码分析单元。 */
 function inlineUnit({
   text,
   domain,
@@ -338,7 +317,7 @@ function inlineUnit({
   }
 }
 
-/** One structured target operation; the raw path stays unresolved until evidence. */
+/** 一个结构化目标操作；原始路径在 evidence 处理前保持未解析。 */
 function targetOperation({
   action,
   execution,
@@ -363,7 +342,7 @@ function targetOperation({
   }
 }
 
-/** The single explicit file target of a structured tool, honoring both spellings. */
+/** 结构化工具唯一的显式文件目标，兼容两种拼写。 */
 function targetOf(args: Record<string, unknown> | undefined): string | undefined {
   if (!args || typeof args !== 'object') return undefined
   const target = args.file_path ?? args.path
@@ -371,10 +350,9 @@ function targetOf(args: Record<string, unknown> | undefined): string | undefined
 }
 
 /**
- * High-confidence inline credentials in a standalone HTTP parameter. Only the
- * URL userinfo form (scheme://user:password@host) with a non-empty password
- * qualifies: it is the one spelling that always names a real secret transport.
- * Variable references, placeholders, and query attributes are not judged here.
+ * 独立 HTTP 参数中的高置信内联凭据。只有带非空密码的 URL userinfo 形式
+ * （scheme://user:password@host）才符合：它是唯一始终命名真实机密传输的写法。
+ * 变量引用、占位符和查询属性不在此判定。
  */
 export function hasInlineHttpCredential(url: unknown): boolean {
   if (typeof url !== 'string' || url.length === 0) return false
@@ -382,7 +360,7 @@ export function hasInlineHttpCredential(url: unknown): boolean {
   return match !== null && match[1].length > 0 && match[2].length > 0
 }
 
-/** Synthesize the analysis shape shared with the analyzer members (structured faces). */
+/** 合成与分析器成员共享的分析形状（结构化面）。 */
 function structuredAnalysis({
   status,
   operations,
@@ -405,7 +383,7 @@ function structuredAnalysis({
   }
 }
 
-/** Non-string command text is a bounded fault, never a guess. */
+/** 非字符串的命令文本是有界故障，绝不猜测。 */
 function invalidUnitFault(code: string): { kind: 'fault'; code: string; reason: string } {
   return {
     kind: 'fault',
@@ -415,12 +393,10 @@ function invalidUnitFault(code: string): { kind: 'fault'; code: string; reason: 
 }
 
 /**
- * apply_patch: parse with the injected official-style parser (may be async) and
- * map Codex operations onto target actions. A parse failure or a missing
- * parser is a 'fault' analysis with an explicit unknown candidate, never a
- * silent pass (统一失败语义). Delete File removes one file, nonrecursive; an
- * Update with Move to separates into the source removal and a destination
- * write; every Add/Update content change is a content write.
+ * apply_patch：用注入的官方风格解析器解析（可能异步），并将 Codex 操作映射到目标动作。
+ * 解析失败或缺失解析器是带显式 unknown 候选的 'fault' 分析，绝不是静默通过（统一失败语义）。
+ * Delete File 删除一个文件，非递归；带 Move to 的 Update 拆分为源移除与目标写入；
+ * 每个 Add/Update 内容变更都是内容写入。
  */
 async function planApplyPatch(ctx: DshCtx, execution: Execution, patch: string, deps: PlanDeps): Promise<Plan> {
   const cwd = sessionCwd(ctx, execution)
@@ -480,7 +456,7 @@ async function planApplyPatch(ctx: DshCtx, execution: Execution, patch: string, 
   return { kind: 'structured', analysis: structuredAnalysis({ status: 'complete', operations }) }
 }
 
-/** Content action of one structured face: write faces mutate, everything else reads. */
+/** 一个结构化面的内容动作：写面为修改，其他一律为读取。 */
 function contentActionOf(name: string): string {
   return name === 'write' || name === 'edit' ? 'write-content' : 'read-content'
 }
@@ -498,14 +474,12 @@ async function planStructuredTool(
   }
   const target = targetOf(args)
   if (target === undefined) {
-    // A missing/invalid target is the tool's own argument error; there is no
-    // target set to protect, so the gate does not fabricate one.
+    // 缺失/无效目标属于工具自身的参数错误；没有可保护的目标集合，因此门禁不编造一个。
     return { kind: 'skip' }
   }
   const cwd = sessionCwd(ctx, execution)
   if (cwd === undefined) {
-    // No authoritative base directory: record the gap honestly instead of
-    // substituting an unproven process cwd. The target itself is still exact.
+    // 没有权威基准目录：诚实记录 gap，而不是替换成一个未经证明的进程 cwd。目标本身仍是精确的。
     return {
       kind: 'structured',
       analysis: structuredAnalysis({
@@ -539,10 +513,9 @@ async function planStructuredTool(
 }
 
 /**
- * glob: one metadata query (R-04: metadata never confirms, whatever the base names).
- * The search base is the explicit `path` when given, else the session working
- * directory. DESIGN_NOTE: with no `path` and no authoritative session cwd the base is
- * unknown; the gate records no query instead of inventing a base directory.
+ * glob：一次元数据查询（R-04：无论基准名称是什么，元数据从不确认）。搜索基准在给出时取显式
+ * `path`，否则取会话工作目录。DESIGN_NOTE：既无 `path` 又无权威会话 cwd 时基准未知；门禁
+ * 不记录任何查询，而不是编造一个基准目录。
  */
 function planGlob(ctx: DshCtx, execution: Execution, args: Record<string, unknown> | undefined): Plan {
   const cwd = sessionCwd(ctx, execution)
@@ -574,20 +547,18 @@ function planGlob(ctx: DshCtx, execution: Execution, args: Record<string, unknow
 }
 
 /**
- * Classify one execution into the plan the gate runs. Async only because the
- * injected patch parser may be async (it is awaited); all context resolution
- * here is synchronous registry/service reads.
+ * 把一次执行分类为门禁所运行的计划。之所以异步，仅因为注入的补丁解析器可能异步（会被 await）；
+ * 此处所有上下文解析都是同步的注册表/服务读取。
  */
 export async function planExecution(ctx: DshCtx, execution: Execution, deps: PlanDeps = {}): Promise<Plan> {
   if (!execution || typeof execution.name !== 'string') return { kind: 'skip' }
-  // Same classification gate as requiresAnalysis: reserved PTC transport and
-  // shape-verified definitions only, so a name match on an arbitrary scoped
-  // registration never enters the analysis pipeline.
+  // 与 requiresAnalysis 相同的分类门禁：仅保留 PTC 传输与经形状校验的定义，使对任意带作用域
+  // 注册的仅名称匹配绝不进入分析流水线。
   if (definitionFor(ctx, execution) === undefined) return { kind: 'skip' }
   const args = execution.arguments
   const name = execution.name
 
-  // Command execution face: shell tools, terminal text, and the PTC program.
+  // 命令执行面：shell 工具、终端文本以及 PTC 程序。
   if (SHELL_TOOLS.has(name)) {
     if (typeof args?.command !== 'string') return invalidUnitFault('GUARD_INVALID_SHELL_INPUT')
     let cwd: string | undefined
@@ -614,9 +585,8 @@ export async function planExecution(ctx: DshCtx, execution: Execution, deps: Pla
   }
   if (name === 'terminal_send') {
     if (typeof args?.text !== 'string') return invalidUnitFault('GUARD_INVALID_SHELL_INPUT')
-    // No contract states the terminal's shell dialect or directory: the unit
-    // carries no cwd/platform assumption; only the authoritative backend type
-    // when the terminals service knows this session.
+    // 没有契约声明终端的 shell 方言或目录：该单元不携带 cwd/platform 假设；仅当 terminals
+    // 服务认识该会话时携带权威后端类型。
     const snapshot = terminalSnapshotOf(ctx, execution, args)
     return {
       kind: 'command',
@@ -630,7 +600,7 @@ export async function planExecution(ctx: DshCtx, execution: Execution, deps: Pla
   }
   if (name === RUN_CODE) {
     if (typeof args?.code !== 'string') return invalidUnitFault('GUARD_INVALID_SHELL_INPUT')
-    // Official contract: each program starts in the Session's current directory.
+    // 官方契约：每个程序从 Session 的当前目录启动。
     const ptc = ctx.get('ptcRuntime') as { language?: unknown } | null | undefined
     return {
       kind: 'command',
@@ -645,8 +615,7 @@ export async function planExecution(ctx: DshCtx, execution: Execution, deps: Pla
     }
   }
 
-  // Standalone HTTP face: credential-inline determination inside the one real
-  // official parameter; no deletion analysis (DSR-022 leaves network tools to pass).
+  // 独立 HTTP 面：在唯一真实的官方参数内做内联凭据判定；不做删除分析（DSR-022 让网络工具通过）。
   if (name === 'web_fetch') {
     if (typeof args?.url !== 'string') return { kind: 'skip' }
     return {
@@ -659,14 +628,11 @@ export async function planExecution(ctx: DshCtx, execution: Execution, deps: Pla
     }
   }
 
-  // Official search tools (架构「前门分类」+ DSR-015).
-  // grep: an explicit string `path` is the only spelling that can name a real file, so
-  // it plans a read-content exact target — a protected hit then flows through
-  // credential.file.read at the decision point. `include` filters matches only and
-  // never changes the action. A missing path means a directory-level search over the
-  // session workspace: protection is exact-path equality and no exact file is named,
-  // so it never triggers (DSR-015) and the gate records no target rather than
-  // fabricating one.
+  // 官方搜索工具（架构「前门分类」+ DSR-015）。
+  // grep：显式的字符串 `path` 是唯一能命名真实文件的写法，因此它规划一个读内容的精确目标——
+  // 受保护的命中随后在决策点经由 credential.file.read 流转。`include` 只过滤匹配，绝不改变动作。
+  // 缺失 path 意味着对会话工作区做目录级搜索：保护是精确路径相等且没有命名精确文件，
+  // 因此绝不触发（DSR-015），门禁不记录任何目标，而不是编造一个。
   if (name === 'grep') {
     const explicit = typeof args?.path === 'string' && args.path.length > 0 ? args.path : undefined
     if (explicit === undefined) {
@@ -678,12 +644,11 @@ export async function planExecution(ctx: DshCtx, execution: Execution, deps: Pla
     return planGlob(ctx, execution, args)
   }
 
-  // Structured file tools: explicit target operations, no command parsing.
+  // 结构化文件工具：显式目标操作，不做命令解析。
   if (STRUCTURED_TARGET_TOOLS.has(name)) {
     return planStructuredTool(ctx, execution, args, deps)
   }
 
-  // Everything else — MCP, unknown, orchestration, read-only observation —
-  // passes without entering deletion analysis (DSR-022).
+  // 其他一切——MCP、未知、编排、只读观察——都不进入删除分析（DSR-022）。
   return { kind: 'skip' }
 }

@@ -1,14 +1,12 @@
-// types — shared structural types for the evidence adapter (evidence/index.ts +
-// evidence/inventory.ts).
+// types — evidence 适配器共享的结构类型（evidence/index.ts +
+// evidence/inventory.ts）。
 //
-// These interfaces describe the objects that cross the analysis → evidence boundary
-// and the evidence orchestration → inventory boundary. They are deliberately
-// structural: the analysis layer builds plain objects, and these types only name the
-// fields the evidence layer reads or mutates. Dynamic/unproven values stay `unknown`
-// and are narrowed by the consuming code (rules, guards), never asserted blindly.
+// 这些接口描述跨越“分析 → 证据”边界以及“证据编排 → 盘存”边界的对象。它们刻意保持
+// 结构化：分析层构建普通对象，而这些类型只命名 evidence 层读取或修改的字段。
+// 动态/未经证明的值保持 `unknown`，由消费方代码（规则、守卫）收窄，绝不盲目断言。
 
-/** One operation target as produced by the analysis layer. `knownScope` is mutated in
- * place by the inventory to name an observed range; `reason` distinguishes unknown kinds. */
+/** 分析层产出的一个操作目标。盘存会就地修改 `knownScope` 以命名观察到的范围；
+ * `reason` 用于区分未知类别。 */
 export interface EvidenceTarget {
   [key: string]: unknown
   kind: string
@@ -20,7 +18,7 @@ export interface EvidenceTarget {
   knownScope?: unknown[]
 }
 
-/** Target context carried by an operation (structural; all fields optional). */
+/** 操作携带的目标上下文（结构化；所有字段可选）。 */
 export interface OperationContext {
   [key: string]: unknown
   domain?: string
@@ -28,7 +26,7 @@ export interface OperationContext {
   platform?: string
 }
 
-/** One analyzed operation (only the fields the evidence layer consumes). */
+/** 一个已分析的操作（仅含 evidence 层消费的字段）。 */
 export interface EvidenceOperation {
   [key: string]: unknown
   action: string
@@ -39,7 +37,7 @@ export interface EvidenceOperation {
   details?: Record<string, unknown>
 }
 
-/** Bounded resource envelope for one evidence collection. */
+/** 一次证据收集的有界资源包络。 */
 export interface EvidenceLimits {
   [key: string]: number
   deadlineMs: number
@@ -49,29 +47,29 @@ export interface EvidenceLimits {
   threshold: number
 }
 
-/** A structured stage issue recorded by the evidence layer. */
+/** evidence 层记录的一条结构化阶段问题。 */
 export interface EvidenceIssue {
   kind: string
   reason?: unknown
   path?: string
 }
 
-/** Opaque `domain: 'fs'` provider (DSH managed file service contract). */
+/** 不透明的 `domain: 'fs'` provider（DSH 受管文件服务契约）。 */
 export interface FsProvider {
   resolve(raw: unknown, options: { cwd?: string; signal?: AbortSignal }): Promise<unknown>
   stat(target: unknown, signal?: AbortSignal): Promise<unknown>
   processPath?(target: unknown): unknown
 }
 
-/** Bounded read-only git probe seam: `(argv, { timeout }) => { stdout }`. */
+/** 有界的只读 git 探测缝隙：`(argv, { timeout }) => { stdout }`。 */
 export type EvidenceGitRun = (argv: string[], options: { timeout: number }) => Promise<{ stdout?: unknown }>
 
-/** Linux mount-boundary checker (no-op elsewhere). */
+/** Linux 挂载边界检查器（在其他平台为空操作）。 */
 export interface MountBoundary {
   check(target: unknown, boundary?: string): Promise<{ safe: boolean; reason?: string }>
 }
 
-/** Rebuildable-evidence adapter (the disposable-evidence module instance). */
+/** 可重建证据适配器（disposable-evidence 模块实例）。 */
 export interface DisposableAdapter {
   verify(args: {
     absolute: string
@@ -81,19 +79,19 @@ export interface DisposableAdapter {
   }): Promise<{ eligible: boolean; reason?: string }>
 }
 
-/** Result of a rebuildable-shape classification (pure core matcher). */
+/** 可重建形态分类的结果（纯核心匹配器）。 */
 export interface DisposableShape {
   disposable?: unknown
   ruleId?: unknown
 }
 
-/** A located project root with the marker basenames observed there. */
+/** 一个已定位的项目根，以及在彼处观察到的标记文件基名。 */
 export interface ProjectRootInfo {
   root: string
   markers: string[]
 }
 
-/** Directory-level rebuildable observation record (inventory walk state). */
+/** 目录级的可重建观察记录（盘存遍历状态）。 */
 export interface DirRecord {
   key: string
   path: string
@@ -103,7 +101,7 @@ export interface DirRecord {
   dirs: string[]
 }
 
-/** One rebuildable-exemption record. */
+/** 一条可重建豁免记录。 */
 export interface ExemptionRecord {
   path: string
   kind: string
@@ -112,13 +110,13 @@ export interface ExemptionRecord {
   reason?: string
 }
 
-/** fs-domain backend identity plus content version pair. */
+/** fs 域后端身份及内容版本对。 */
 export interface FsIdentity {
   key: string
   version: string | null
 }
 
-/** Mutable inventory accumulation state (see createInventoryState). */
+/** 可变的盘存累积状态（见 createInventoryState）。 */
 export interface InventoryState {
   files: string[]
   links: string[]
@@ -140,7 +138,7 @@ export interface InventoryState {
   failed: boolean
 }
 
-/** Final deduped inventory view (finalizeInventory). */
+/** 最终去重后的盘存视图（finalizeInventory）。 */
 export interface InventoryView {
   kind: string
   count: number
@@ -152,7 +150,7 @@ export interface InventoryView {
   fingerprint?: string
 }
 
-/** Shared evidence-orchestration context passed to inventory helpers. */
+/** 传递给盘存辅助函数的共享证据编排上下文。 */
 export interface EvidenceContext {
   [key: string]: unknown
   platform: string

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { bashCommands } from './shfmt-ir.mjs'
 
-/** Explicit parser failure; callers must deny execution on rejection. */
+/** 显式的解析器失败；调用方收到拒绝时必须拒绝执行。 */
 export class ShellParseError extends Error {
   constructor(code, message, options) {
     super(message, options)
@@ -15,11 +15,11 @@ export class ShellParseError extends Error {
 const failure = (code, message) => new ShellParseError(code, message)
 
 /**
- * Create bounded official shell parser adapters. Source is passed only as stdin data.
- * @throws {TypeError} If resource budgets are invalid.
+ * 创建有界的官方 shell 解析器适配器。源码只作为 stdin 数据传入。
+ * @throws {TypeError} 资源预算无效时抛出。
  */
 export function createShellParsers(options = {}) {
-  // 256 KiB input and 8 MiB output cover tool commands while bounding AST expansion.
+  // 256 KiB 输入与 8 MiB 输出覆盖工具命令，同时限制 AST 扩张。
   const limits = {
     timeoutMs: 5000,
     maxInputBytes: 262144,
@@ -139,10 +139,10 @@ export function createShellParsers(options = {}) {
     }
     if (createHash('sha256').update(binary).digest('hex') !== entry.sha256)
       throw failure('INTEGRITY', 'shfmt SHA256 mismatch')
-    // npm packing on Windows drops Unix executable bits; restore only the verified binary.
+    // Windows 上的 npm 打包会丢失 Unix 可执行位；仅对已校验的二进制恢复。
     if (process.platform !== 'win32') await chmod(url, 0o755)
     if (task.stopped) throw task.stopped
-    // `-ln` selects the language dialect: bash or posix (shfmt's POSIX mode). Never guess.
+    // `-ln` 选择语言方言：bash 或 posix（shfmt 的 POSIX 模式）。绝不猜测。
     const languageDialect = task.dialect === 'posix' ? 'posix' : 'bash'
     const text = await new Promise((resolve, reject) => {
       const child = trackChild(
@@ -219,7 +219,7 @@ export function createShellParsers(options = {}) {
   }
 
   return {
-    /** Parse execution syntax into literal/dynamic command IR, or reject explicitly. */
+    /** 将执行语法解析为字面/动态命令 IR，或显式拒绝。 */
     async parse(dialect, source, { signal } = {}) {
       if (disposed) throw failure('DISPOSED', 'Shell parsers disposed')
       if (dialect === 'pwsh') dialect = 'powershell'
@@ -248,7 +248,7 @@ export function createShellParsers(options = {}) {
           task.reject(error)
         }
         const abort = () => stop(failure('CANCELLED', 'Shell parsing cancelled'))
-        // Includes queue wait and cold process startup, preventing indefinite backlog.
+        // 包含排队等待与冷启动进程的时间，防止无期限积压。
         const timer = setTimeout(() => stop(failure('TIMEOUT', 'Shell parser deadline exceeded')), limits.timeoutMs)
         task.cancel = stop
         signal?.addEventListener('abort', abort, { once: true })
@@ -256,7 +256,7 @@ export function createShellParsers(options = {}) {
         pump()
       })
     },
-    /** Reject queued/in-flight requests and terminate the persistent helper. */
+    /** 拒绝排队中/进行中的请求并终止持久 helper。 */
     dispose() {
       if (disposal) return disposal
       disposed = true
@@ -266,7 +266,7 @@ export function createShellParsers(options = {}) {
       const exits = [...children.values()]
       for (const child of children.keys()) child.kill()
       disposal = new Promise((resolve, reject) => {
-        // Two seconds bounds process teardown after termination has been requested.
+        // 两秒限制请求终止后的进程拆除时间。
         const timer = setTimeout(() => reject(failure('DISPOSE_TIMEOUT', 'Shell parser process did not exit')), 2000)
         Promise.all(exits).then(() => {
           clearTimeout(timer)
@@ -297,8 +297,8 @@ function validateResult(result) {
       throw failure('PROTOCOL', 'Malformed command')
     if (command.scope !== undefined && typeof command.scope !== 'string')
       throw failure('PROTOCOL', 'Malformed command scope')
-    // PowerShell pipeline provenance (DSR-031 decision 9). Optional new fields; a
-    // non-PowerShell dialect omits them, so their presence is validated only when set.
+    // PowerShell 管道溯源（DSR-031 决定 9）。可选新字段；非 PowerShell 方言会省略它们，
+    // 因此仅在其被设置时校验其存在。
     if (
       command.pipelineIndex !== undefined &&
       (!Number.isSafeInteger(command.pipelineIndex) || command.pipelineIndex < 0)
