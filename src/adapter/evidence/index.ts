@@ -24,7 +24,7 @@ import fs from 'node:fs/promises'
 import { createMountBoundary } from '../mount-boundary.js'
 import { createDisposableEvidence } from '../disposable-evidence.js'
 import { classifyDisposable, PROJECT_MARKERS } from '../../core/disposable.js'
-import { comparable, absoluteCwd, hasDotDot } from './internal.js'
+import { comparable, hasDotDot } from './internal.js'
 import {
   RULES,
   metadataProbe,
@@ -61,6 +61,12 @@ import type {
 import type { WindowsInventory } from '../windows-devices.js'
 import { MUTATING_ACTIONS, knownScopeOf, scopesOverlap as scopesOverlapWith, type ScopeLike } from './write-scope.js'
 import { assembleEvidenceSnapshot } from './snapshot.js'
+import {
+  firstExactPath,
+  selectorFromDeviceMutation,
+  deviceMutationPaths,
+  gitHistoryIdentityPath,
+} from './target-paths.js'
 
 const DEFAULT_LIMITS = Object.freeze({
   deadlineMs: 5_000, // 整个收集的截止时间（与每次探测和遍历共享）
@@ -507,37 +513,6 @@ async function collectIdentities(
   }
 }
 
-/** 选择器形状的 deviceMutation（{diskNumber}|{driveLetter}）；字符串则视为路径。 */
-function selectorFromDeviceMutation(declared: unknown): Record<string, unknown> | null {
-  if (!declared || typeof declared !== 'object' || Array.isArray(declared)) return null
-  const source = declared as Record<string, unknown>
-  const selector: Record<string, unknown> = {}
-  if (Number.isSafeInteger(source.diskNumber)) selector.diskNumber = source.diskNumber
-  if (typeof source.driveLetter === 'string') selector.driveLetter = source.driveLetter
-  return Object.keys(selector).length > 0 ? selector : null
-}
-
-/** 路径形状的 deviceMutation：字符串路径，或携带 `path` 成员的对象。 */
-function deviceMutationPaths(declared: unknown): string[] {
-  if (typeof declared === 'string' && declared !== '') return [declared]
-  if (
-    declared &&
-    typeof declared === 'object' &&
-    !Array.isArray(declared) &&
-    typeof (declared as Record<string, unknown>).path === 'string' &&
-    (declared as Record<string, unknown>).path !== ''
-  ) {
-    return [(declared as Record<string, unknown>).path as string]
-  }
-  return []
-}
-
-async function gitHistoryIdentityPath(operation: EvidenceOperation, ctx: EvidenceContext): Promise<string> {
-  const cwd = absoluteCwd(operation.context?.cwd)
-  const common = cwd ? await ctx.commonDirFor(cwd) : null
-  return common ?? cwd ?? ''
-}
-
 /** 顶层身份路径：精确目标路径与子树根，针对 cwd 解析。 */
 function identityPaths(target: Record<string, unknown>, cwd: unknown): string[] {
   const resolve = (value: unknown): string | null => {
@@ -553,16 +528,6 @@ function identityPaths(target: Record<string, unknown>, cwd: unknown): string[] 
     return root ? [root] : []
   }
   return []
-}
-
-function firstExactPath(target: Record<string, unknown>): string | null {
-  if (target.kind === 'exact')
-    return (
-      ((Array.isArray(target.paths) ? target.paths : []).find((value) => typeof value === 'string' && value !== '') as
-        string | undefined) ?? null
-    )
-  if (target.kind === 'subtree' && typeof target.root === 'string') return target.root
-  return null
 }
 
 /**
