@@ -188,7 +188,7 @@
 ### R-20 配置健壮
 - **摘要**：配置非法或含未知键时降级为保护性默认，守卫与打码仍生效，不整体停摆。
 - **场景**：`normalizePolicy({askTimeoutMs:-1, unknownKey:1})` 后受保护读取仍 `confirm`。
-- **现有测试**：[target-policy.test.mjs](../test/target-policy.test.mjs)（R-20 字面）、[target-config.test.mjs](../test/target-config.test.mjs)、[host.js](../src/adapter/host.js) `createConfigIssueWarner`。
+- **现有测试**：[target-policy.test.mjs](../test/target-policy.test.mjs)（R-20 字面）、[target-config.test.mjs](../test/target-config.test.mjs)、[host.ts](../src/adapter/host.ts) `createConfigIssueWarner`。
 - **缺口**：无（独立验收已断言降级后仍保护）。
 - **oracle**：行为 + 文案（`configIssues` warn 日志）。
 
