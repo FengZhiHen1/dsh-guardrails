@@ -72,3 +72,8 @@ export function resolveLocal(raw: unknown, cwd?: string | null): string | null {
   if (path.isAbsolute(raw)) return path.normalize(raw)
   return cwd ? path.resolve(cwd, raw) : null
 }
+
+/** 读取未知错误对象的字段（code/message），不收窄 catch 值。 */
+export function errorField(error: unknown, key: 'code' | 'message'): unknown {
+  return (error as Record<string, unknown> | null | undefined)?.[key]
+}
