@@ -51,6 +51,7 @@ import type {
   EvidenceIssue,
   EvidenceLimits,
   EvidenceOperation,
+  EvidenceSnapshot,
   FsProvider,
   InventoryState,
   MountBoundary,
@@ -152,7 +153,7 @@ export async function collectEvidence(
     _evidence,
     _mount,
   }: CollectOptions = {},
-): Promise<Record<string, unknown>> {
+): Promise<EvidenceSnapshot> {
   if (!analysis || typeof analysis !== 'object' || Array.isArray(analysis))
     throw new TypeError('guardrails: analysis result object is required')
   const { status, operations, candidates, gaps } = analysis as AnalysisLike
@@ -229,7 +230,7 @@ async function collect({
   _evidence,
   _mount,
   deadlineAt,
-}: CollectArgs): Promise<Record<string, unknown>> {
+}: CollectArgs): Promise<EvidenceSnapshot> {
   const windows = platform === 'win32'
   const identities: Identity[] = []
   const issues: EvidenceIssue[] = []
@@ -435,7 +436,7 @@ async function collect({
   ])
   const operationGitEvidence = analysis.operations.map((operation) => state.gitEvidenceOps.has(operation as object))
 
-  const result: Record<string, unknown> = {
+  const result: EvidenceSnapshot = {
     analysisStatus: analysis.status,
     operations: analysis.operations,
     candidates: analysis.candidates,
