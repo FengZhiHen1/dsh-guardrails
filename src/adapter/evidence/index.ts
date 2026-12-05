@@ -24,7 +24,7 @@ import fs from 'node:fs/promises'
 import { createMountBoundary } from '../mount-boundary.js'
 import { createDisposableEvidence } from '../disposable-evidence.js'
 import { classifyDisposable, PROJECT_MARKERS } from '../../core/disposable.js'
-import { comparable, absoluteCwd, hasDotDot, resolveLocal, withinExact } from './internal.js'
+import { comparable, absoluteCwd, hasDotDot } from './internal.js'
 import {
   RULES,
   metadataProbe,
@@ -60,6 +60,7 @@ import type {
   MountBoundary,
 } from './types.js'
 import type { WindowsInventory } from '../windows-devices.js'
+import { MUTATING_ACTIONS, knownScopeOf, scopesOverlap as scopesOverlapWith, type ScopeLike } from './write-scope.js'
 
 const DEFAULT_LIMITS = Object.freeze({
   deadlineMs: 5_000, // 整个收集的截止时间（与每次探测和遍历共享）
@@ -104,13 +105,6 @@ interface CollectArgs extends CollectOptions {
   deadlineAt: number
   policy: unknown
   signal: AbortSignal
-}
-
-/** 用于重叠检查的一个已知范围描述。 */
-interface ScopeLike {
-  unknown: boolean
-  paths: string[]
-  roots: string[]
 }
 
 function errorField(error: unknown, key: 'code' | 'message'): unknown {
@@ -343,38 +337,9 @@ async function collect({
   // 重叠（精确路径、pattern 基准与子树根、任一方向的包含）时才适用。无法解析范围的写入是真实
   // 不确定性并失败关闭：它可能影响稍后的删除，因此稍后的盘存被标记为 unknown（有意为之，不是
   // I/O 失败），且每个受影响的操作记录一条 issue（架构重构设计 stage 5: 记录受影响的操作和原因）。
-  const MUTATING = new Set(['write-content', 'truncate-content'])
+  const MUTATING = MUTATING_ACTIONS
   const writeScopes: ScopeLike[] = []
-  const knownScopeOf = (operation: EvidenceOperation): ScopeLike => {
-    const target = (operation.target ?? { kind: 'unknown' }) as Record<string, unknown>
-    // fs 域范围在宿主机侧是不透明的：它能否与稍后的删除重叠在此无法证明，因此像无法解析的
-    // 范围一样失败关闭。
-    if ((operation.context?.domain ?? 'unknown') === 'fs') return { unknown: true, paths: [], roots: [] }
-    const cwd = absoluteCwd(operation.context?.cwd)
-    if (target.kind === 'exact') {
-      const paths = (Array.isArray(target.paths) ? target.paths : [])
-        .map((value) => resolveLocal(value, cwd))
-        .filter((value): value is string => Boolean(value))
-      return paths.length ? { unknown: false, paths, roots: [] } : { unknown: true, paths: [], roots: [] }
-    }
-    if (target.kind === 'pattern' && typeof target.base === 'string') {
-      const base = resolveLocal(target.base, cwd)
-      return base ? { unknown: false, paths: [], roots: [base] } : { unknown: true, paths: [], roots: [] }
-    }
-    if (target.kind === 'subtree' && typeof target.root === 'string') {
-      const root = resolveLocal(target.root, cwd)
-      return root ? { unknown: false, paths: [], roots: [root] } : { unknown: true, paths: [], roots: [] }
-    }
-    return { unknown: true, paths: [], roots: [] }
-  }
-  const scopesOverlap = (write: ScopeLike, del: ScopeLike): boolean => {
-    if (write.unknown || del.unknown) return true
-    // 仅在 Windows 上折叠大小写：别名必须使其失效（安全方向）。
-    const hit = (a: string, b: string): boolean => withinExact(a, b, ctx.windows) || withinExact(b, a, ctx.windows)
-    const targets = [...del.paths, ...del.roots]
-    const sources = [...write.paths, ...write.roots]
-    return targets.some((t) => sources.some((s) => hit(s, t)))
-  }
+  const scopesOverlap = (write: ScopeLike, del: ScopeLike): boolean => scopesOverlapWith(write, del, ctx.windows)
 
   for (const operation of observed) {
     signal.throwIfAborted()
