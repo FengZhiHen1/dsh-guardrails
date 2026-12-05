@@ -30,6 +30,10 @@ test('取证与判定不改写分析事实（#11/#10 只读契约）', async () 
 
     const evidence = await collectEvidence(analysis, {})
     assert.equal(JSON.stringify(analysis), before, '取证不得改写分析事实')
+    // #11：证据快照的裁决证据部分为只读（冻结），下游误改会立即失败。
+    assert.ok(Object.isFrozen(evidence.inventory), '证据盘存快照应冻结')
+    assert.ok(Object.isFrozen(evidence.identities), '身份集合应冻结')
+    assert.ok(Object.isFrozen(evidence.operationScopes), '逐操作观测应冻结')
 
     const decision = decide(evidence, {})
     assert.ok(['allow', 'confirm', 'deny'].includes(decision.kind), '判定应给出合法结论')
