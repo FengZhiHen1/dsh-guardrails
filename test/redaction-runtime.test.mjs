@@ -1,5 +1,5 @@
-// Set DSH_RUNTIME_PATH to a runtime package directory, package.json, or DSH bin.
-// Otherwise resolve installed runtime dependencies from this project.
+// 将 DSH_RUNTIME_PATH 设为运行时包目录、package.json 或 DSH bin。
+// 否则从本项目解析已安装的运行时依赖。
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createRequire } from 'node:module'
@@ -13,8 +13,8 @@ const runtimeRequire = anchor ? createRequire(realpathSync(extname(anchor) ? res
 let runtime
 try {
   const load = async name => import(pathToFileURL(runtimeRequire.resolve(name)).href)
-  // 0.2.2: the tools service no longer takes a `mode`; native and PTC execution are
-  // separate executor plugins mounted into the composition.
+  // 0.2.2：tools 服务不再接受 `mode`；原生与 PTC 执行是
+  // 分别挂载进组合的独立 executor 插件。
   const [cordis, tools, prompt, ptc, native] = await Promise.all(['@deepseek-ai/cordis', '@deepseek-ai/dsh-tools', '@deepseek-ai/dsh-system-prompt', '@deepseek-ai/dsh-ptc-runtime', '@deepseek-ai/dsh-tool-executor-native'].map(load))
   runtime = { cordis, tools, prompt, ptc, native }
 } catch (error) {
@@ -29,16 +29,16 @@ async function setup(t, { ptc = false } = {}) {
   t.after(() => ctx.fiber.dispose())
   await ctx.plugin(runtime.prompt.default)
   await ctx.plugin(runtime.tools.default)
-  // 0.2.2 selects execution through a mounted executor, not a tools-service `mode`.
-  // The executor package's module namespace itself is the Cordis plugin (exports apply).
-  // Only ONE executor may be registered per scope, so mount exactly the one under test.
+  // 0.2.2 通过挂载的 executor 选择执行，而非 tools-service 的 `mode`。
+  // executor 包的模块命名空间本身就是 Cordis 插件（导出 apply）。
+  // 每个 scope 只能注册一个 executor，因此只挂载被测的那一个。
   if (ptc) {
     const ptcExecutor = await import(pathToFileURL(runtimeRequire.resolve('@deepseek-ai/dsh-tool-executor-ptc')).href)
     await ctx.plugin(ptcExecutor)
   } else {
     await ctx.plugin(runtime.native)
   }
-  // Resolve the Agent working directory and confined PTC authority from services.
+  // 从服务解析 Agent 工作目录与受限的 PTC 权限。
   ctx.provide('workingDirectory', { ensure: async () => process.cwd() })
   ctx.provide('sandboxPolicy', { resolve: () => ({ mode: 'workspace-write', workspaceRoot: process.cwd() }) })
   installRedaction(ctx)
@@ -61,7 +61,7 @@ const execute = async (ctx, name, extra = {}) => {
   return settled.results[0].result
 }
 
-test('real ToolRuntime Native masks plain strings and withholds values it cannot mask', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
+test('真实 ToolRuntime Native 遮罩纯字符串，并扣留无法遮罩的值', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
   const ctx = await setup(t)
   register(ctx, 'string_result', secret)
   const clean = await execute(ctx, 'string_result')
@@ -94,9 +94,9 @@ test('real ToolRuntime Native masks plain strings and withholds values it cannot
   assert.ok(!Object.hasOwn(failed, 'value'))
 })
 
-test('real ToolRuntime composition withholds replacement values it cannot mask', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
+test('真实 ToolRuntime 组合扣留无法遮罩的替换值', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
   const ctx = await setup(t)
-  // Redaction wraps later handlers, so an inner hook supplies the replacement under test.
+  // 遮罩包裹后置处理器，因此由内层钩子提供被测的替换。
   ctx.on('tools/post-execute', async (exec, _result, next) => {
     const decision = await next()
     return { ...decision, value: exec.name === 'enum_result' ? secret : { token: secret, kept: 'unchanged' } }
@@ -106,8 +106,8 @@ test('real ToolRuntime composition withholds replacement values it cannot mask',
   assert.equal(object.isError, true)
   assert.match(object.content[0].text, /withheld/)
   assert.ok(!JSON.stringify(object).includes(secret))
-  // A constrained string replacement is withheld before the runtime can echo an
-  // invalid-output validation error containing the raw value.
+  // 受限字符串替换先于运行时被扣留，避免运行时回显
+  // 含原始值的非法输出校验错误。
   register(ctx, 'enum_result', secret, { type: 'string', enum: [secret] })
   const constrained = await execute(ctx, 'enum_result')
   assert.equal(constrained.isError, true)
@@ -116,7 +116,7 @@ test('real ToolRuntime composition withholds replacement values it cannot mask',
   assert.ok(!JSON.stringify(constrained).includes(secret))
 })
 
-test('real ToolRuntime withholds unsafe error results', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
+test('真实 ToolRuntime 扣留不安全的错误结果', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
   const ctx = await setup(t)
   register(ctx, 'error_hit', null, { type: 'null' }, { execute: async () => { throw new Error(secret) } })
   const hit = await execute(ctx, 'error_hit')
@@ -136,7 +136,7 @@ test('real ToolRuntime withholds unsafe error results', { skip: !runtime && 'Ins
   assert.ok(!JSON.stringify(unknown).includes('x'.repeat(1000)))
 })
 
-test('real ToolRuntime replaces unsafe block info with a fixed identity', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
+test('真实 ToolRuntime 用固定身份替换不安全的块信息', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
   const ctx = await setup(t)
   ctx.on('tools/post-execute', async (exec, _result, next) => {
     const decision = await next()
@@ -160,7 +160,7 @@ test('real ToolRuntime replaces unsafe block info with a fixed identity', { skip
   assert.deepEqual(unknown.error.info, { name: 'Guardrails', code: 'REDACTED' })
 })
 
-test('real ToolRuntime withholds unsafe meta', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
+test('真实 ToolRuntime 扣留不安全的 meta', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
   const ctx = await setup(t)
   register(ctx, 'meta_hit', 'ok', { type: 'string' }, { output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }], presentationMeta: () => ({ token: secret }) } })
   const hit = await execute(ctx, 'meta_hit')
@@ -180,7 +180,7 @@ test('real ToolRuntime withholds unsafe meta', { skip: !runtime && 'Install runt
   assert.match(unknown.content[0].text, /withheld/)
 })
 
-test('real ToolRuntime withholds content replacements over unsafe values and sanitizes contexts', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
+test('真实 ToolRuntime 扣留针对不安全值的内容替换并清洗上下文', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
   const ctx = await setup(t)
   ctx.on('tools/post-execute', async (exec, _result, next) => {
     const decision = await next()
@@ -216,17 +216,17 @@ test('real ToolRuntime withholds content replacements over unsafe values and san
   register(ctx, 'context_tool', 'ok')
   const contexts = await execute(ctx, 'context_tool')
   assert.equal(contexts.isError, false)
-  // The unsafe message is dropped; the clean image and text messages are kept.
+  // 不安全消息被丢弃；干净的图片与文本消息被保留。
   assert.equal(contexts.additionalContexts.length, 2)
   assert.equal(contexts.additionalContexts[0].content[0].type, 'image')
   assert.equal(contexts.additionalContexts[1].content[0].text, 'plain')
   assert.ok(!JSON.stringify(contexts).includes(secret))
 })
 
-test('real ToolRuntime ends with no value when a hook replaces a failed result value', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
+test('当钩子替换失败结果值时，真实 ToolRuntime 以无值结束', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
   const ctx = await setup(t)
-  // Another hook tries to attach a replacement value. Either this hook's
-  // defense-in-depth or the runtime's own rejection must leave no value behind.
+  // 另一钩子尝试附加替换值。要么本钩子的
+  // 纵深防御，要么运行时自身的拒绝，必须不留下任何值。
   ctx.on('tools/post-execute', async (exec, _result, next) => {
     const decision = await next()
     if (exec.name === 'failure_value') return { ...decision, value: 'rejected' }
@@ -247,9 +247,9 @@ test('real ToolRuntime ends with no value when a hook replaces a failed result v
   assert.ok(!JSON.stringify(defended).includes(secret))
 })
 
-test('real ToolRuntime withholds unsafe tool-supplied contexts', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
+test('真实 ToolRuntime 扣留不安全的工具提供上下文', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
   const ctx = await setup(t)
-  // An around-dispatch wrapper is the real way a tool result gains additionalContexts.
+  // 工具结果获得 additionalContexts 的真实途径是围绕派发的包装器。
   ctx.on('tools/execute', async (exec, next) => {
     const result = await next()
     const message = exec.name === 'contexts_secret' ? { role: 'user', content: [{ type: 'text', text: secret }] }
@@ -261,7 +261,7 @@ test('real ToolRuntime withholds unsafe tool-supplied contexts', { skip: !runtim
       : undefined
     return message === undefined ? result : { ...result, additionalContexts: [message] }
   })
-  // A decision context is appended after tool-supplied contexts, never substituted.
+  // 判定上下文追加在工具提供的上下文之后，绝不替换。
   ctx.on('tools/post-execute', async (exec, _result, next) => {
     const decision = await next()
     if (exec.name !== 'contexts_clean') return decision
@@ -285,7 +285,7 @@ test('real ToolRuntime withholds unsafe tool-supplied contexts', { skip: !runtim
   const clean = await execute(ctx, 'contexts_clean')
   assert.equal(clean.isError, false)
   assert.deepEqual(clean.additionalContexts.map(message => message.content[0].text), ['plain', 'policy'])
-  // A non-text context is allowed when every field is provably clean.
+  // 当每个字段都可证明干净时，非文本上下文被允许。
   register(ctx, 'contexts_image', 'ok')
   const image = await execute(ctx, 'contexts_image')
   assert.equal(image.isError, false)
@@ -301,7 +301,7 @@ test('real ToolRuntime withholds unsafe tool-supplied contexts', { skip: !runtim
   assert.match(unknown.content[0].text, /withheld/)
 })
 
-test('real ToolRuntime masks reasoning and tool-call content and withholds unknown blocks', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
+test('真实 ToolRuntime 遮罩推理与工具调用内容，并扣留未知块', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
   const ctx = await setup(t)
   const results = []
   ctx.on('tools/result', (_exec, result) => results.push(result))
@@ -324,7 +324,7 @@ test('real ToolRuntime masks reasoning and tool-call content and withholds unkno
   for (const result of results) assert.ok(!JSON.stringify(result).includes(secret))
 })
 
-test('real ToolRuntime admits real tool shapes within the raised scan bounds', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
+test('真实 ToolRuntime 在提升后的扫描边界内接纳真实工具形状', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
   const ctx = await setup(t)
   const maskedRender = () => [{ type: 'text', text: `ok ${secret}` }]
   register(ctx, 'large_array', Array.from({ length: 2000 }, () => 'plain'), { type: 'array' }, { output: { schema: { type: 'array' }, render: maskedRender } })
@@ -359,23 +359,23 @@ test('real ToolRuntime admits real tool shapes within the raised scan bounds', {
   assert.ok(!JSON.stringify(deepResult).includes(secret))
 })
 
-test('real ToolRuntime projects presentationMeta at the measured baseline', { skip: !runtime && 'Install runtime dependencies and set DSH_RUNTIME_PATH' }, async t => {
+test('真实 ToolRuntime 在实测基线上投影 presentationMeta', { skip: !runtime && 'Install runtime dependencies and set DSH_RUNTIME_PATH' }, async t => {
   const ctx = await setup(t)
   const counts = { clean: 0, replace: 0 }
   register(ctx, 'meta_clean', 'ok', { type: 'string' }, { output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }], presentationMeta: () => { counts.clean++; return { label: 'public' } } } })
   assert.equal((await execute(ctx, 'meta_clean')).isError, false)
-  // Pipeline only: one projection for the accepted body value.
+  // 仅管道：为被接受的正文值投影一次。
   assert.equal(counts.clean, 1)
   register(ctx, 'meta_replace', secret, { type: 'string' }, { output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }], presentationMeta: () => { counts.replace++; return { label: 'public' } } } })
   assert.equal((await execute(ctx, 'meta_replace')).isError, false)
-  // Pipeline 2 (body + replacement) + this hook 1 = 3; the hook contributes one call.
+  // 管道 2（正文 + 替换）+ 本钩子 1 = 3；该钩子贡献一次调用。
   assert.equal(counts.replace, 3)
 })
 
-test('real ToolRuntime PTC bridge separates program values from durable content; log hook runs independently', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
+test('真实 ToolRuntime PTC 桥将程序值与持久内容分离；日志钩子独立运行', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
   const ctx = await setup(t, { ptc: true })
-  // 0.2.2: PTC execution is a separate executor plugin (mounted above). The runtime
-  // class registers itself as `ptcRuntime` on construction, resolving the service.
+  // 0.2.2：PTC 执行是独立的 executor 插件（在上方挂载）。运行时
+  // 类在构造时将自己注册为 `ptcRuntime`，并解析该服务。
   class FixturePtcRuntime extends runtime.ptc.PtcRuntime {
     language = 'typescript'
     isolation = 'synthetic-in-process'
@@ -395,12 +395,12 @@ test('real ToolRuntime PTC bridge separates program values from durable content;
   register(ctx, 'string_result', secret)
   register(ctx, 'object_result', { token: secret }, { type: 'object' })
   register(ctx, 'failure', null, { type: 'null' }, { execute: async () => { throw new Error(secret) } })
-  // Unknown block kinds reach the durable PTC log only as withheld result content.
+  // 未知块类型只以被扣留的结果内容形式进入持久 PTC 日志。
   register(ctx, 'custom_log', 'ok', { type: 'string' }, { output: { schema: { type: 'string' }, render: () => [{ type: 'custom-block', payload: secret }] } })
-  // Definition finalization happens after post; the independent log hook masks it.
+  // 定义定稿发生在 post 之后；独立日志钩子对其遮罩。
   register(ctx, 'finalized', 'safe canonical value', { type: 'string' }, { finalizeContent: () => [{ type: 'text', text: secret }] })
   const events = []
-  // 0.2.2 requires an Agent context for release effects and a working directory service.
+  // 0.2.2 为释放效果需要 Agent 上下文，以及一个工作目录服务。
   const agent = { ctx, session: { header: { cwd: process.cwd() }, append: (type, data) => events.push({ type, data }) } }
   const result = await execute(ctx, 'run_code', { arguments: { code: 'fixture', description: 'Redaction bridge fixture' }, agent })
   assert.equal(result.isError, false)

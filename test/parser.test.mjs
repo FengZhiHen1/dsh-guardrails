@@ -6,7 +6,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
 import { createShellParsers } from '../dist/src/adapter/parsers/index.mjs';
 
-test('all shipped platforms match official release SHA256 checksums', async () => {
+test('所有随附平台与官方发布 SHA256 校验和一致', async () => {
   const root = new URL('../vendor/shfmt/', import.meta.url);
   const manifest = JSON.parse(await readFile(new URL('manifest.json', root), 'utf8'));
   const checksums = await readFile(new URL('sha256sums.txt', root), 'utf8');
@@ -20,7 +20,7 @@ test('all shipped platforms match official release SHA256 checksums', async () =
 });
 
 for (const dialect of ['powershell', 'bash']) {
-  test(`official ${dialect} parser literals, dynamics, definitions and substitutions`, async t => {
+  test(`官方 ${dialect} 解析器的字面量、动态、定义与替换`, async t => {
     const parser = createShellParsers();
     t.after(() => parser.dispose());
     const source = dialect === 'bash'
@@ -39,13 +39,13 @@ for (const dialect of ['powershell', 'bash']) {
   });
 }
 
-test('PowerShell command IR carries pipeline position and adjacent literal upstream text', async t => {
+test('PowerShell 命令 IR 携带管道位置与相邻的字面量上游文本', async t => {
   const parser = createShellParsers();
   t.after(() => parser.dispose());
   const result = await parser.parse('powershell', 'Get-ChildItem . | Where-Object { $_.Length -gt 0 } | Remove-Item');
   const [source, filter, remove] = result.commands;
   assert.equal(source.pipelineIndex, 0);
-  assert.equal(source.pipelineSource, undefined, 'a first pipeline element carries no source key');
+  assert.equal(source.pipelineSource, undefined, '首个管道元素不携带源键');
   assert.equal(filter.pipelineIndex, 1);
   assert.equal(filter.pipelineSource, 'Get-ChildItem .');
   assert.equal(remove.pipelineIndex, 2);
@@ -54,33 +54,33 @@ test('PowerShell command IR carries pipeline position and adjacent literal upstr
   const single = await parser.parse('powershell', 'Remove-Item x');
   assert.deepEqual(single.commands.map((command) => [command.pipelineIndex, command.pipelineSource]), [[0, undefined]]);
 
-  // Non-literal words are omitted from the upstream text, never fabricated.
+  // 非字面量单词会从上游文本中省略，绝不臆造。
   const dynamic = await parser.parse('powershell', 'Get-ChildItem -Path $p | Remove-Item');
   assert.equal(dynamic.commands[1].pipelineIndex, 1);
   assert.equal(dynamic.commands[1].pipelineSource, 'Get-ChildItem -Path');
 
-  // An expression element has no provable command text.
+  // 表达式元素没有可证明的命令文本。
   const expression = await parser.parse('powershell', '(Get-ChildItem .).Count | Remove-Item');
   const exprRemove = expression.commands.find((command) => command.name === 'Remove-Item');
   assert.equal(exprRemove.pipelineIndex, 1);
   assert.equal(exprRemove.pipelineSource, null);
 });
 
-test('PowerShell persistent helper handles concurrent callers without executing stdin', async t => {
+test('PowerShell 持久化 helper 处理并发调用而不执行 stdin', async t => {
   const parser = createShellParsers();
   t.after(() => parser.dispose());
   const results = await Promise.all(Array.from({ length: 8 }, (_, i) => parser.parse('pwsh', `Write-Output '${i}'; throw 'SOURCE MUST NOT RUN'`)));
   results.forEach((r, i) => assert.equal(r.commands[0].args[0], String(i)));
 });
 
-test('Bash scans heredocs, process substitution, pipelines, assignment substitutions', async t => {
+test('Bash 扫描 heredoc、进程替换、管道、赋值替换', async t => {
   const parser = createShellParsers();
   t.after(() => parser.dispose());
   const result = await parser.parse('bash', 'x=$(touch a); cat <(touch b) | tee c\ncat <<EOF\n$(touch d)\nEOF');
   for (const arg of ['a', 'b', 'd']) assert.ok(result.commands.some(c => c.name === 'touch' && c.args[0] === arg));
 });
 
-test('bounded input, queue, cancellation, timeout, disposal and missing helper fail explicitly', async () => {
+test('有界输入、队列、取消、超时、释放以及缺失 helper 均显式失败', async () => {
   const parser = createShellParsers({ maxInputBytes: 10 });
   await assert.rejects(parser.parse('bash', 'x'.repeat(11)), { code: 'INPUT_LIMIT' });
   await assert.rejects(parser.parse('other', ''), { code: 'DIALECT' });
@@ -103,7 +103,7 @@ test('bounded input, queue, cancellation, timeout, disposal and missing helper f
   await assert.rejects(second, { code: 'DISPOSED' });
 });
 
-test('execution scope excludes definitions and reports unknown local functions and member evaluation', async t => {
+test('执行范围排除定义，并报告未知本地函数与成员求值', async t => {
   const parser = createShellParsers();
   t.after(() => parser.dispose());
   for (const [dialect, source] of [['powershell', 'function f { Remove-Item x }; f'], ['bash', 'f() { rm x; }; f']]) {
@@ -120,7 +120,7 @@ test('execution scope excludes definitions and reports unknown local functions a
   assert.equal(quoted.commands.length, 1);
 });
 
-test('PowerShell stored scriptblocks stay inert while invoked blocks and literal arrays retain facts', async t => {
+test('PowerShell 存储的 scriptblock 保持惰性，而被调用的块与字面量数组保留事实', async t => {
   const parser = createShellParsers();
   t.after(() => parser.dispose());
   const inert = await parser.parse('powershell', "$saved = { Remove-Item C:/Windows -Recurse }; Write-Output $saved");
@@ -132,7 +132,7 @@ test('PowerShell stored scriptblocks stay inert while invoked blocks and literal
   assert.deepEqual(switches.commands[0].args, ['/etc', '-Recurse:$false', '-WhatIf:$true']);
 });
 
-test('protocol request IDs reject mismatches and stale child output cannot authorize a new request', async t => {
+test('协议请求 ID 拒绝不匹配，陈旧子输出不能授权新请求', async t => {
   const children = [];
   const requests = [];
   const parser = createShellParsers({ spawnProcess: () => {
@@ -157,7 +157,7 @@ test('protocol request IDs reject mismatches and stale child output cannot autho
   assert.equal((await second).commands[0].args[0], 'two');
 });
 
-test('bounded output and in-flight abort close helpers', async () => {
+test('有界输出与进行中中止会关闭 helper', async () => {
   const small = createShellParsers({ maxOutputBytes: 10 });
   await assert.rejects(small.parse('powershell', 'echo hello'), { code: 'OUTPUT_LIMIT' });
   await assert.rejects(small.parse('bash', 'echo hello'), { code: 'OUTPUT_LIMIT' });

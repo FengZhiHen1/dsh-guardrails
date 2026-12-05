@@ -1,4 +1,4 @@
-// The browser entry is loaded in a VM; no browser, profile write or shell dispatch occurs.
+// 浏览器入口在 VM 中加载；不启动浏览器、不写 profile、也不派发 shell 命令。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import vm from 'node:vm'
@@ -38,7 +38,7 @@ function pendingQuestion(overrides = {}) {
   }
   return { value, answers }
 }
-// Apply against a synthetic context so the assertions exercise the real registration.
+// 针对合成上下文应用，使断言能够检验真实注册逻辑。
 function mount() {
   const entries = []
   plugin.apply({
@@ -53,7 +53,7 @@ function mount() {
     },
   })
   const entry = entries.find(candidate => candidate.options.name === 'conversation.composer')
-  assert.ok(entry, 'composer registration is missing')
+  assert.ok(entry, '缺少 composer 注册')
   return entry
 }
 function mountShared() {
@@ -75,10 +75,10 @@ const nodes = (node, found = []) => {
   return found
 }
 const buttons = element => nodes(element).filter(node => node.type === 'button')
-// Answer batches are created inside the VM realm; compare their data, not their prototypes.
+// 应答批次创建于 VM realm 内；比较其数据，而非其原型。
 const plain = value => JSON.parse(JSON.stringify(value))
 
-test('selector narrows only the guardrails approval question', () => {
+test('选择器只收窄 guardrails 的审批问题', () => {
   const { value } = pendingQuestion()
   const matched = plugin.selectGuardrailsApproval(value)
   assert.equal(matched.pending, value)
@@ -97,15 +97,15 @@ test('selector narrows only the guardrails approval question', () => {
   for (const candidate of rejected) assert.equal(plugin.selectGuardrailsApproval(candidate), null)
 })
 
-test('approval renders the shared decision card with localized copy and original labels', async () => {
+test('审批渲染共享决策卡，带本地化文案与原始标签', async () => {
   const { entry, calls, render } = mountShared()
   const { value, answers } = pendingQuestion()
   const matched = entry.options.select({ pendingInteraction: value })
   const element = render(matched)
   assert.equal(calls.length, 1)
   assert.equal(calls[0].name, 'conversation.approval.card')
-  // The framework always injects the factory, so the miss must render our card, not a blank slot.
-  assert.ok(calls[0].options, 'renderFactorySlot must receive the fallback options')
+  // 框架总会注入 factory，因此未命中时必须渲染我们的卡片，而不是空白槽。
+  assert.ok(calls[0].options, 'renderFactorySlot 必须收到回退选项')
   assert.equal(buttons(calls[0].options.fallback).length, 2)
   const props = calls[0].props
   assert.equal(props.requestKey, 'question:1')
@@ -122,7 +122,7 @@ test('approval renders the shared decision card with localized copy and original
   ])
 })
 
-test('approval refuses answers once the pending channel closes or disappears', () => {
+test('待处理通道关闭或消失后，审批拒绝回答', () => {
   const { entry, calls, render } = mountShared()
   for (const snapshot of [() => ({ channel: 'none', closed: false }), () => ({ channel: 'waterfall', closed: true }), undefined]) {
     const { value } = pendingQuestion({ snapshot })
@@ -131,7 +131,7 @@ test('approval refuses answers once the pending channel closes or disappears', (
   }
 })
 
-test('approval falls back to a native card with the bilingual action labels', async () => {
+test('审批回退到原生卡片，带双语操作标签', async () => {
   const entry = mount()
   const t = key => ({ approvalAllow: '允许一次', approvalReject: '拒绝' })[key]
   const { value, answers } = pendingQuestion()
@@ -154,7 +154,7 @@ test('approval falls back to a native card with the bilingual action labels', as
   ])
 })
 
-test('fallback actions stay disabled without an answer channel', () => {
+test('无回答通道时回退操作保持禁用', () => {
   const entry = mount()
   const { value } = pendingQuestion({ snapshot: undefined })
   const element = entry.render({ matched: entry.options.select({ pendingInteraction: value }), t: String })
@@ -163,14 +163,14 @@ test('fallback actions stay disabled without an answer channel', () => {
   assert.deepEqual(actions.map(button => button.props.disabled), [true, true])
 })
 
-test('fallback labels use the original option text when the locale seat returns nothing', () => {
+test('locale 座位返回空时，回退标签使用原始选项文本', () => {
   const entry = mount()
   const { value } = pendingQuestion()
   const element = entry.render({ matched: entry.options.select({ pendingInteraction: value }), t: () => undefined })
   assert.deepEqual(buttons(element).map(button => button.children[0]), ['Reject', 'Allow once'])
 })
 
-test('a closed-channel rejection never escapes as an unhandled rejection', async () => {
+test('已关闭通道的拒绝绝不会外泄为未处理的拒绝', async () => {
   const entry = mount()
   const { value } = pendingQuestion({ answer: () => Promise.reject(new Error('channel closed')) })
   const element = entry.render({ matched: entry.options.select({ pendingInteraction: value }), resolveText: entry.options.inject().resolveText, t: String })
@@ -186,7 +186,7 @@ test('a closed-channel rejection never escapes as an unhandled rejection', async
   }
 })
 
-test('a synchronous answer failure is swallowed and both actions stay clickable', () => {
+test('同步回答失败被吞掉，两个操作仍可点击', () => {
   const entry = mount()
   const { value } = pendingQuestion({ answer: () => { throw new Error('already settled') } })
   const element = entry.render({ matched: entry.options.select({ pendingInteraction: value }), resolveText: entry.options.inject().resolveText, t: String })
@@ -195,18 +195,18 @@ test('a synchronous answer failure is swallowed and both actions stay clickable'
   assert.doesNotThrow(() => actions[1].props.onClick())
 })
 
-test('the client half never requires a Harness Client package and keeps token-only styles', () => {
+test('client 侧从不依赖 Harness Client 包，并保持仅用 token 的样式', () => {
   assert.doesNotMatch(source, /require\('@deepseek-ai\//)
   assert.doesNotMatch(source, /from '@deepseek-ai\//)
   assert.doesNotMatch(source, /#[0-9a-fA-F]{3,8}\b/)
   assert.doesNotMatch(source, /(?:rgba?|hsla?)\(/)
-  // The shared factory renders the supplied fallback when the card factory is absent.
+  // 共享 factory 在缺少卡片 factory 时渲染所供给的回退内容。
   assert.match(source, /'conversation\.approval\.card', \{[\s\S]*?\}, \{ fallback: renderMinimalCard\(\) \}\)/)
   assert.match(source, /return renderMinimalCard\(\)/)
   assert.match(source, /settled\.catch\(\(\) => \{\}\)/)
 })
 
-test('the client activation order covers the shared approval card providers', () => {
+test('client 激活顺序覆盖共享审批卡 provider', () => {
   assert.deepEqual(manifest.dsh.client.inject, [
     '@deepseek-ai/dsh-client-ui-plugin-manager',
     '@deepseek-ai/dsh-client-locale',
