@@ -11,6 +11,7 @@
 
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { createGitEnvironment, gitTimeoutRemaining } from './git-runner.js'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { gitWorktreeRemoveDecision, type WorktreeVerdict } from '../git-evidence.js'
@@ -41,24 +42,12 @@ interface ProofResult {
   gitDir?: string
 }
 
-function gitEnvironment() {
-  const env = { ...process.env }
-  for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key]
-  // 已净化：任何继承的 GIT_* 覆盖都不能改写我们要检查的仓库；无提示、无惰性拉取、
-  // 无系统属性、不执行钩子/过滤器，且使用字面 pathspec，使包含 glob 字符的项目子路径
-  // 无法扩大查询范围。
-  env.GIT_OPTIONAL_LOCKS = '0'
-  env.GIT_TERMINAL_PROMPT = '0'
-  env.GIT_NO_LAZY_FETCH = '1'
-  env.GIT_ATTR_NOSYSTEM = '1'
-  env.GIT_LITERAL_PATHSPECS = '1'
-  return env
+function gitEnvironment(): NodeJS.ProcessEnv {
+  return createGitEnvironment({ literalPathspec: true })
 }
 
 function callTimeout(deadlineAt?: number): number {
-  if (!Number.isFinite(deadlineAt)) return GIT_TIMEOUT_MS
-  const remaining = (deadlineAt as number) - Date.now()
-  return remaining <= 0 ? 0 : Math.max(1, Math.min(GIT_TIMEOUT_MS, remaining))
+  return gitTimeoutRemaining(deadlineAt, GIT_TIMEOUT_MS, { zeroWhenExpired: true })
 }
 
 /**

@@ -18,6 +18,7 @@ import path from 'node:path'
 import type { Stats } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { createGitEnvironment } from './git-runner.js'
 import { readChunksToEof } from '../mount-boundary.js'
 import { matchWindowsDevice, observeWindowsDevices, type WindowsInventory } from '../windows-devices.js'
 import { comparable } from './internal.js'
@@ -141,13 +142,8 @@ export function matchSystemTree(trees: unknown, realPath: unknown, windows = pro
   return trees.some((tree) => comparable(tree, windows) === target)
 }
 
-function gitEnvironment() {
-  const env = { ...process.env }
-  for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key]
-  // 净化后的环境，使 GIT_* 覆盖不能改写我们要探测的仓库。
-  env.GIT_OPTIONAL_LOCKS = '0'
-  env.GIT_TERMINAL_PROMPT = '0'
-  return env
+function gitEnvironment(): NodeJS.ProcessEnv {
+  return createGitEnvironment()
 }
 
 /**

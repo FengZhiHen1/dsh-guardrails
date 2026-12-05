@@ -23,6 +23,7 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { createGitEnvironment } from './git-runner.js'
 import { ALLOW_THRESHOLD } from '../../core/decision.js'
 import { absoluteCwd, isWellFormedName, resolveLocal, withinExact } from './internal.js'
 import { proveAbortState, proveClean, proveRestore, proveWorktreeRemove } from './git-proof.js'
@@ -1002,16 +1003,10 @@ const runGitProcess = promisify(execFile)
 const CHECKOUT_PROBE_TIMEOUT_MS = 10_000
 const CHECKOUT_PROBE_MAX_BUFFER = 1 << 20
 
-/** 本模块直接运行的唯一 `rev-parse` 探测所用的净化环境（镜像 git-proof.js）：无继承的 GIT_*
+/** 本模块直接运行的唯一 `rev-parse` 探测所用的净化环境（复用 `git-runner`）：无继承的 GIT_*
  * 覆盖、无提示、无惰性拉取、无系统属性，使探测无法被重定向或触发钩子/过滤器。 */
-function checkoutProbeEnvironment(): Record<string, string | undefined> {
-  const env = { ...process.env }
-  for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key]
-  env.GIT_OPTIONAL_LOCKS = '0'
-  env.GIT_TERMINAL_PROMPT = '0'
-  env.GIT_NO_LAZY_FETCH = '1'
-  env.GIT_ATTR_NOSYSTEM = '1'
-  return env
+function checkoutProbeEnvironment(): NodeJS.ProcessEnv {
+  return createGitEnvironment()
 }
 
 /** `name` 在 `cwd` 中是一个 ref（分支/标签/提交）吗？只读 `rev-parse --verify --quiet`。
