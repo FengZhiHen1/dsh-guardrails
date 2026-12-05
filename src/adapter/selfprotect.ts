@@ -1,57 +1,52 @@
-// selfprotect — classify one `plugin_manager` tool call that would weaken, disable,
-// remove or replace dsh-guardrails itself (Issue #9 stage B: minimal self-protection).
+// selfprotect — 归类一个会削弱、禁用、移除或替换 dsh-guardrails 自身的 `plugin_manager` 工具调用
+// （Issue #9 阶段 B：最小自保护）。
 //
-// Scope is deliberately narrow and pure: this module only decides whether a
-// `plugin_manager` call is a GUARDRAILS-WEAKENING operation, and describes it. It
-// performs no I/O, reads no configuration and has no DSH runtime objects, so it can
-// be unit-tested directly and cannot be relaxed by a preset, `rules.<id>`,
-// `allowOnce` or `tightenOnly=false` — the gate enforces the rule regardless.
+// 范围刻意保持狭窄且纯粹：本模块只判定一个 `plugin_manager` 调用是否为削弱 GUARDRAILS 的操作，
+// 并对其加以描述。它不执行 I/O、不读取配置，也不持有 DSH 运行时对象，因此可直接进行单元测试，
+// 且不会被 preset、`rules.<id>`、`allowOnce` 或 `tightenOnly=false` 放松——无论如何，门禁都会强制执行该规则。
 //
-// Guardrails identity (from this bundle's own manifest / cordis patch):
-//   - cordis plugin entry id: `guardrails` (plugin_manager `set_plugin` target)
-//   - bundle / package name:  `dsh-guardrails` (plugin_manager `set_bundle` /
-//                              `remove_bundle` / `install_bundle` target)
+// Guardrails 身份（来自本 bundle 自身的 manifest / cordis patch）：
+//   - cordis 插件条目 id：`guardrails`（plugin_manager `set_plugin` 的目标）
+//   - bundle / 包名：`dsh-guardrails`（plugin_manager `set_bundle` /
+//                              `remove_bundle` / `install_bundle` 的目标）
 //
-// Weakening actions handled (per the plugin_manager tool schema):
-//   - set_plugin / set_bundle with enabled === false and a guardrails target
-//   - remove_bundle with a guardrails target
-//   - install_bundle whose resolved package name is dsh-guardrails. An install over the
-//     running bundle is a replacement/downgrade whose exact version and source cannot be
-//     attested from the tool contract, so it is conservatively included: it needs one
-//     bounded, one-time human confirmation (never an auto-allow). The "do not intercept
-//     an enable (enabled !== false)" rule applies to the enable *toggles* (set_plugin /
-//     set_bundle), which are handled above; a bare `install_bundle` is an install, not a
-//     toggle, so it stays in the confirm path.
+// 已处理的削弱动作（依据 plugin_manager 工具 schema）：
+//   - 目标为 guardrails 且 enabled === false 的 set_plugin / set_bundle
+//   - 目标为 guardrails 的 remove_bundle
+//   - 解析出的包名为 dsh-guardrails 的 install_bundle。对运行中 bundle 的安装属于替换/降级，
+//     其确切版本与来源无法从工具契约中得到证实，因此保守纳入：它需要一次有界的一次性人工确认
+//     （绝不自动放行）。“不拦截启用（enabled !== false）”规则适用于启用*开关*（set_plugin /
+//     set_bundle），这些已在上方处理；单独的 `install_bundle` 是安装而非开关，因此保留在确认路径中。
 //
-// Explicitly NOT weakening (fall through to existing behavior, untouched):
-//   - every read-only action: list_plugins / list_bundles / list_version_exemptions
-//   - enabling the toggles: set_plugin / set_bundle with enabled !== false
-//   - any operation whose target is an unrelated plugin / bundle
-//   - set_version_exemption (out of scope for this minimal stage)
+// 明确不属于削弱（沿用既有行为，不做改动）：
+//   - 所有只读动作：list_plugins / list_bundles / list_version_exemptions
+//   - 启用开关：enabled !== false 的 set_plugin / set_bundle
+//   - 目标为无关插件 / bundle 的任何操作
+//   - set_version_exemption（本最小阶段不在范围内）
 
 import { SELFPROTECT_RULE_ID, type Scope } from '../core/decision.js'
 
-/** One detected guardrails-weakening call, ready for the gate to confirm or refuse. */
+/** 一个已检测到的削弱 guardrails 的调用，供门禁确认或拒绝。 */
 export interface SelfProtectHit {
-  /** The non-configurable self-protection rule id. */
+  /** 不可配置的自保护规则 id。 */
   ruleId: string
-  /** The plugin_manager action that triggered the hit. */
+  /** 触发命中的 plugin_manager 动作。 */
   action: string
-  /** The raw target string of the call. */
+  /** 该调用的原始 target 字符串。 */
   target: string
-  /** Human-readable single-line description of the weakening intent. */
+  /** 对削弱意图的人类可读单行描述。 */
   note: string
-  /** Model/audit-facing reason (rendered into the fixed block). */
+  /** 面向模型/审计的理由（渲染进固定区块）。 */
   reason: string
-  /** Model/audit-facing trigger (the concrete action/target). */
+  /** 面向模型/审计的触发项（具体的动作/目标）。 */
   trigger: string
-  /** Structured confirmation scope (a notes-only Scope the card renders directly). */
+  /** 结构化确认范围（一种仅含 notes 的 Scope，由卡片直接渲染）。 */
   scope: Scope
 }
 
-/** The cordis plugin entry id this bundle inserts (cordis.patch.yml `id: guardrails`). */
+/** 本 bundle 插入的 cordis 插件条目 id（cordis.patch.yml `id: guardrails`）。 */
 const GUARDRAILS_ENTRY_ID = 'guardrails'
-/** The bundle / package name this plugin publishes as. */
+/** 本插件发布所用的 bundle / 包名。 */
 const GUARDRAILS_BUNDLE_NAME = 'dsh-guardrails'
 
 function normalizeTarget(value: unknown): string {
@@ -62,21 +57,20 @@ function equalsIgnoreCase(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase()
 }
 
-/** Last path segment of a `/`-separated name (keeps a scoped package's bare name). */
+/** 以 `/` 分隔名称的最后一段路径（保留带 scope 的包的裸名）。 */
 function bareName(value: string): string {
   const parts = value.split('/')
   return parts[parts.length - 1] ?? ''
 }
 
-/** True when `target` names the guardrails cordis entry id. Case-insensitive exact. */
+/** 当 `target` 指向 guardrails 的 cordis 条目 id 时为 true。大小写不敏感、精确匹配。 */
 export function isGuardrailsEntryId(target: unknown): boolean {
   const value = normalizeTarget(target)
   return value !== '' && equalsIgnoreCase(value, GUARDRAILS_ENTRY_ID)
 }
 
-/** True when `target` names the guardrails bundle/package. Accepts the exact bundle
- * name or a scoped alias of it (`@scope/dsh-guardrails`); an unrelated name that merely
- * contains the substring (for example `dsh-guardrails-lite`) does NOT match. */
+/** 当 `target` 指向 guardrails 的 bundle/包时为 true。接受确切的 bundle 名或其带 scope 的别名
+ * （`@scope/dsh-guardrails`）；仅包含该子串的无关名称（例如 `dsh-guardrails-lite`）不匹配。 */
 export function isGuardrailsBundle(target: unknown): boolean {
   const value = normalizeTarget(target)
   if (value === '') return false
@@ -85,35 +79,38 @@ export function isGuardrailsBundle(target: unknown): boolean {
 }
 
 /**
- * Extract the package name from one plugin_manager `install_bundle` target spec,
- * covering the spec forms the tool accepts (npm name/version, scoped npm name,
- * `npm:` alias, `github:`/git URLs, and `file:`/`link:`/`workspace:` paths).
- * Best-effort and non-throwing; an unrecognized spec yields ''.
+ * 从一个 plugin_manager `install_bundle` 目标 spec 中提取包名，
+ * 覆盖工具接受的 spec 形式（npm 名/版本、带 scope 的 npm 名、
+ * `npm:` 别名、`github:`/git URL，以及 `file:`/`link:`/`workspace:` 路径）。
+ * 尽力而为且不抛错；无法识别的 spec 返回 ''。
  */
 export function installSpecPackageName(spec: unknown): string {
   const value = normalizeTarget(spec)
   if (value === '') return ''
-  // npm alias: npm:<name>[@version]
+  // npm 别名：npm:<name>[@version]
   if (/^npm:/i.test(value)) return npmName(value.slice(4))
-  // local path forms: file:/link:/workspace:/portal: → basename of the path
+  // 本地路径形式：file:/link:/workspace:/portal: → 路径的 basename
   if (/^(?:file|link|workspace|portal):/i.test(value)) {
     const path = value.replace(/^[a-z]+:/i, '').replace(/[\\/]+$/, '')
     return bareName(path.replace(/\\/g, '/'))
   }
-  // hosted git shortcuts: github:/gitlab:/bitbucket:/gist: owner/repo(#ref) → repo
+  // 托管 git 简写：github:/gitlab:/bitbucket:/gist: owner/repo(#ref) → repo
   if (/^(?:github|gitlab|bitbucket|gist):/i.test(value)) {
     const rest = value.replace(/^[a-z]+:/i, '').split('#')[0]
     return bareName(rest.replace(/\.git$/i, ''))
   }
-  // raw git / http(s) / ssh URLs: take the last path segment before any #ref
+  // 原始 git / http(s) / ssh URL：取任何 #ref 之前的最后一段路径
   if (/^(?:git\+|git:|https?:|ssh:)/i.test(value)) {
-    const rest = value.split('#')[0].replace(/\.git$/i, '').replace(/\/+$/, '')
+    const rest = value
+      .split('#')[0]
+      .replace(/\.git$/i, '')
+      .replace(/\/+$/, '')
     return bareName(rest)
   }
   return npmName(value)
 }
 
-/** Bare package name of a plain npm spec (`name`, `name@version`, `@scope/name@version`). */
+/** 普通 npm spec 的裸包名（`name`、`name@version`、`@scope/name@version`）。 */
 function npmName(value: string): string {
   const spec = value.trim()
   if (spec.startsWith('@')) {
@@ -126,7 +123,7 @@ function npmName(value: string): string {
   return at < 0 ? spec : spec.slice(0, at)
 }
 
-/** True when an `install_bundle` spec resolves to the guardrails package. */
+/** 当 `install_bundle` spec 解析为 guardrails 包时为 true。 */
 export function isGuardrailsInstallSpec(spec: unknown): boolean {
   const name = installSpecPackageName(spec)
   if (name === '') return false
@@ -134,8 +131,8 @@ export function isGuardrailsInstallSpec(spec: unknown): boolean {
   return equalsIgnoreCase(bareName(name), GUARDRAILS_BUNDLE_NAME)
 }
 
-/** A notes-only structured Scope so the shared confirmation card renders this
- * operation without inventing a second copy system. */
+/** 一种仅含 notes 的结构化 Scope，使共享确认卡片能渲染本操作，
+ * 而无需另造一套拷贝系统。 */
 function selfProtectScope(note: string): Scope {
   return {
     identities: [],
@@ -165,10 +162,9 @@ function makeHit(action: string, target: string, verb: string): SelfProtectHit {
 }
 
 /**
- * Classify one `plugin_manager` call. Returns a {@link SelfProtectHit} only when the
- * call would weaken, disable, remove or replace dsh-guardrails itself; every other
- * call (read-only, enabling, unrelated targets, other actions) returns null so the
- * gate keeps its pre-existing behavior unchanged.
+ * 归类一个 `plugin_manager` 调用。仅当该调用会削弱、禁用、移除或替换 dsh-guardrails 自身时，
+ * 返回 {@link SelfProtectHit}；其他所有调用（只读、启用、无关目标、其他动作）返回 null，
+ * 使门禁保持既有行为不变。
  */
 export function classifyPluginManagerCall(args: unknown): SelfProtectHit | null {
   if (!args || typeof args !== 'object' || Array.isArray(args)) return null
@@ -179,7 +175,7 @@ export function classifyPluginManagerCall(args: unknown): SelfProtectHit | null 
 
   switch (action) {
     case 'set_plugin':
-      // set_plugin targets a cordis entry id; also accept the bundle name defensively.
+      // set_plugin 以 cordis 条目 id 为目标；防御性地也接受 bundle 名。
       if (enabled === false && target !== '' && (isGuardrailsEntryId(target) || isGuardrailsBundle(target))) {
         return makeHit(action, target, 'disable the guardrails plugin entry')
       }

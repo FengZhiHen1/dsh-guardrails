@@ -1,24 +1,46 @@
-// Pulumi pilot pack (Issue #6 stage 1). `pulumi stack rm [stack]` is expressed
-// declaratively; the same flag tables as the current `pulumiCommand` are declared
-// so operand roles match the existing behaviour. Dynamic operands and unmodeled
-// flags defer to the existing trusted handler via `createPulumiAnalyzer`.
+// Pulumi 试点规则包（Issue #6 阶段 1）。`pulumi stack rm [stack]` 以声明式表达；
+// 声明与当前 `pulumiCommand` 相同的标志表，使操作数角色与既有行为一致。动态操作数
+// 和未建模标志通过 `createPulumiAnalyzer` 委托给既有的受信任处理器。
 //
-// As of Issue #6 stage 2 this pack is the production front door for pulumi;
-// non-hit forms fall back to the handler.
+// 自 Issue #6 阶段 2 起，本规则包是 pulumi 的生产前门；非命中形态回退到该处理器。
 
 import type { CommandRule, Pack, PolicyRule, SemanticAnalyzer } from '../types.js'
 import { delegateRemote } from './delegate.js'
 
 const DIALECTS = ['posix', 'powershell', 'cmd', 'unknown'] as const
-// Copied verbatim from commands-remote.js so the declarative operand walk agrees
-// with `skipGlobalFlags`/`collectNames` for the same argv.
+// 逐字照抄自 commands-remote.js，使声明式操作数遍历对同一 argv 与
+// `skipGlobalFlags`/`collectNames` 一致。
 const PULUMI_VALUE_FLAGS = [
-  '-s', '--stack', '--cwd', '-C', '--color', '--logfile', '--logflow', '--logtostderr',
-  '--logverbose', '--profiling', '--otel', '--tracing',
+  '-s',
+  '--stack',
+  '--cwd',
+  '-C',
+  '--color',
+  '--logfile',
+  '--logflow',
+  '--logtostderr',
+  '--logverbose',
+  '--profiling',
+  '--otel',
+  '--tracing',
 ] as const
 const PULUMI_BOOL_FLAGS = [
-  '-y', '--yes', '-f', '--force', '--preserve-config', '--remove', '--non-interactive',
-  '--json', '-v', '--verbose', '-d', '--debug', '-t', '--trace', '-h', '--help',
+  '-y',
+  '--yes',
+  '-f',
+  '--force',
+  '--preserve-config',
+  '--remove',
+  '--non-interactive',
+  '--json',
+  '-v',
+  '--verbose',
+  '-d',
+  '--debug',
+  '-t',
+  '--trace',
+  '-h',
+  '--help',
 ] as const
 
 const rules: CommandRule[] = [
@@ -30,11 +52,10 @@ const rules: CommandRule[] = [
     dialect: [...DIALECTS],
     match: {
       subcommands: ['stack', 'rm'],
-      // Flags are compared case-SENSITIVELY to mirror the legacy `collectNames`
-      // (its `flagName` lower-cases only long `--flag` spellings, so an uppercase
-      // SHORT flag such as `-Y` is an unknown option there). An uppercase flag is
-      // therefore left to the delegated handler, which reproduces the legacy
-      // silence — never a divergent declarative hit.
+      // 标志区分大小写比较，以镜像遗留 `collectNames`（其 `flagName` 只对长
+      // `--flag` 拼写做小写化，因此像 `-Y` 这样的大写短标志在那里是未知选项）。
+      // 因此大写标志留给被委托的处理器，它复现遗留的静默——绝不产生有分歧的
+      // 声明式命中。
       caseInsensitiveFlags: false,
       caseInsensitiveTokens: true,
       globalFlags: { valueFlags: [...PULUMI_VALUE_FLAGS], boolFlags: [...PULUMI_BOOL_FLAGS] },
@@ -45,7 +66,12 @@ const rules: CommandRule[] = [
       action: 'delete',
       targetReason: 'remote-target',
       provider: 'pulumi',
-      scope: { kind: 'operands', prefix: 'pulumi stack rm ', separator: ' ', fallback: 'pulumi stack rm (selected stack)' },
+      scope: {
+        kind: 'operands',
+        prefix: 'pulumi stack rm ',
+        separator: ' ',
+        fallback: 'pulumi stack rm (selected stack)',
+      },
     },
   },
 ]
@@ -68,7 +94,7 @@ export const pulumiPack: Pack = {
   policies,
 }
 
-/** Complex pulumi forms stay with the existing trusted handler. */
+/** 复杂的 pulumi 形态留给既有的受信任处理器。 */
 export function createPulumiAnalyzer(): SemanticAnalyzer {
   return {
     category: 'semantic-analyzer',

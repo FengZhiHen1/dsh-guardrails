@@ -1,4 +1,4 @@
-// The browser entry is loaded in a VM; no browser, profile write or shell dispatch occurs.
+// 浏览器入口在 VM 中加载；不启动浏览器、不写 profile、也不派发 shell 命令。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import vm from 'node:vm'
@@ -15,21 +15,21 @@ vm.runInNewContext(source, { window: { __ModuleLoader__: { load(entry) {
 } } } })
 const plain = value => JSON.parse(JSON.stringify(value))
 
-test('settings converts seconds to milliseconds without losing legacy values or exact path spaces', () => {
+test('settings 将秒转换为毫秒，且不丢失遗留值或路径中的确切空格', () => {
   const draft = plugin.toDraft({ sensitiveFiles: ['E:/a b/x', '/tmp/with trailing space '], builtinSensitiveAsk: false, askTimeoutMs: 1501 })
   assert.equal(draft.seconds, '1.501')
   assert.deepEqual(plain(plugin.parseDraft(draft).value), { sensitiveFiles: ['E:/a b/x', '/tmp/with trailing space '], builtinSensitiveAsk: false, alwaysAsk: true, askTimeoutMs: 1501, preset: 'standard', domainPacks: { 'native.terraform': false, 'native.pulumi': false } })
   assert.equal(plugin.toDraft({ sensitiveFiles: [], builtinSensitiveAsk: true, askTimeoutMs: 0 }).seconds, '120')
 })
 
-test('settings rejects invalid drafts before any Host mutation', () => {
+test('settings 在任何 Host 变更前拒绝非法草稿', () => {
   const draft = { files: '', builtin: true, seconds: '120' }
   for (const seconds of ['', '-1', '0', '3601', '0.0001', 'NaN']) assert.equal(plugin.parseDraft({ ...draft, seconds }).error, 'timeoutError')
   for (const files of ['relative/x', 'C:/x/*.txt', '/a\0b', Array(1025).fill('/file').join('\n')]) assert.equal(plugin.parseDraft({ ...draft, files }).error, 'pathError')
   assert.deepEqual(plain(plugin.parseDraft(draft).value.sensitiveFiles), [])
 })
 
-test('settings copies the native settings form and disables save until dirty', () => {
+test('settings 复制原生设置表单，并在未变脏前禁用保存', () => {
   assert.doesNotMatch(source, /require\('@deepseek-ai\//)
   assert.match(source, /h\(SaveButton, \{ type: 'submit', disabled: locked \|\| !dirty \|\| Boolean\(parsed\.error\)/)
   assert.match(source, /if \(busy\.current \|\| !dirty \|\| parsed\.error \|\| !snapshot\.writable/)
@@ -44,7 +44,7 @@ test('settings copies the native settings form and disables save until dirty', (
   assert.doesNotMatch(source, /(?:rgba?|hsla?)\(/)
 })
 
-test('settings puts long explanations behind the info disclosure', () => {
+test('settings 将长说明放在信息展开项之后', () => {
   assert.match(source, /className: 'gr-help-button'/)
   assert.match(source, /'aria-expanded': openHelp === key/)
   assert.match(source, /'aria-controls': helpId\(key\)/)
@@ -61,15 +61,15 @@ test('settings puts long explanations behind the info disclosure', () => {
   assert.match(source, /scopeHelpLabel/)
 })
 
-test('settings renders a preset selector and domain-pack toggles with bilingual copy', () => {
-  // Preset select and per-pack checkboxes exist and follow the existing field geometry.
+test('settings 渲染预设选择器与领域包开关，带双语文案', () => {
+  // 预设下拉与逐包复选框存在，并遵循现有字段几何。
   assert.match(source, /className: 'gr-input gr-select'/)
   assert.match(source, /className: 'gr-check-list'/)
   assert.match(source, /PRESET_NAMES\.map\(name => h\('option'/)
   assert.match(source, /DOMAIN_PACKS\.map\(pack => h\('label'/)
   assert.match(source, /onChange: event => changePreset\(event\.target\.value\)/)
   assert.match(source, /onChange: event => changePack\(pack\.id, event\.target\.checked\)/)
-  // The new keys exist in both language dictionaries (the block is symmetric).
+  // 新键在两种语言字典中都存在（该块对称）。
   for (const key of ['preset', 'presetMinimal', 'presetStandard', 'presetExtended', 'domainPacks', 'packTerraform', 'packPulumi']) {
     assert.ok(source.includes(`${key}: `), key)
   }
@@ -79,47 +79,47 @@ test('settings renders a preset selector and domain-pack toggles with bilingual 
   assert.ok(source.includes('Domain-recognition packs'))
 })
 
-test('settings derives safe drafts from partial or stale served sections', () => {
+test('settings 从部分或过时的已提供区段推导安全草稿', () => {
   assert.deepEqual(plain(plugin.toDraft({})), { files: '', builtin: true, alwaysAsk: true, seconds: '120', preset: 'standard', domainPacks: { 'native.terraform': false, 'native.pulumi': false } })
   assert.deepEqual(plain(plugin.toDraft({ sensitiveFiles: [1, '/ok'], builtinSensitiveAsk: 'no', askTimeoutMs: -5 })), { files: '/ok', builtin: true, alwaysAsk: true, seconds: '120', preset: 'standard', domainPacks: { 'native.terraform': false, 'native.pulumi': false } })
 })
 
-test('settings round-trips the protection preset and domain-pack toggles', () => {
-  // Default (no preset served) is the shipped default: standard, every optional pack off.
+test('settings 往返保护预设与领域包开关', () => {
+  // 默认（未提供预设）即随附默认：standard，所有可选包关闭。
   const defaults = plain(plugin.toDraft({}))
   assert.equal(defaults.preset, 'standard')
   assert.deepEqual(defaults.domainPacks, { 'native.terraform': false, 'native.pulumi': false })
 
-  // Extended turns every optional pack on by default; an explicit served toggle wins.
+  // Extended 默认开启每个可选包；显式提供的开关优先。
   const extended = plain(plugin.toDraft({ preset: 'extended' }))
   assert.equal(extended.preset, 'extended')
   assert.deepEqual(extended.domainPacks, { 'native.terraform': true, 'native.pulumi': true })
   const overridden = plain(plugin.toDraft({ preset: 'extended', domainPacks: { 'native.pulumi': false } }))
   assert.deepEqual(overridden.domainPacks, { 'native.terraform': true, 'native.pulumi': false })
 
-  // parseDraft preserves the explicit selection and defaults an invalid preset to standard.
+  // parseDraft 保留显式选择，并将非法预设回退为 standard。
   const draft = { files: '', builtin: true, seconds: '120', preset: 'minimal', domainPacks: { 'native.terraform': true } }
   const parsed = plain(plugin.parseDraft(draft).value)
   assert.equal(parsed.preset, 'minimal')
   assert.deepEqual(parsed.domainPacks, { 'native.terraform': true, 'native.pulumi': false })
   assert.equal(plain(plugin.parseDraft({ ...draft, preset: 'bogus' }).value).preset, 'standard')
   assert.equal(plain(plugin.parseDraft({ ...draft, preset: 'bogus' }).value).domainPacks['native.terraform'], true)
-  // A legacy draft without preset/domainPacks keeps the safe defaults.
+  // 不含 preset/domainPacks 的遗留草稿保留安全默认值。
   const legacy = plain(plugin.parseDraft({ files: '', builtin: true, seconds: '120' }).value)
   assert.equal(legacy.preset, 'standard')
   assert.deepEqual(legacy.domainPacks, { 'native.terraform': false, 'native.pulumi': false })
 })
 
-test('settings round-trips alwaysAsk so the toggle saves and reads back', () => {
+test('settings 往返 alwaysAsk，使开关可保存并读回', () => {
   const draft = plugin.toDraft({ sensitiveFiles: [], builtinSensitiveAsk: true, alwaysAsk: false, askTimeoutMs: 120000 })
   assert.equal(draft.alwaysAsk, false)
   const parsed = plain(plugin.parseDraft(draft).value)
   assert.equal(parsed.alwaysAsk, false)
-  // A legacy draft without the key keeps the protective default (true).
+  // 不含该键的遗留草稿保留保护性默认值（true）。
   assert.equal(plain(plugin.parseDraft({ files: '', builtin: true, seconds: '120' }).value).alwaysAsk, true)
 })
 
-test('settings explains subagent refusals and non-enumerable approvals in both languages', () => {
+test('settings 用两种语言解释子代理拒绝与不可枚举的审批', () => {
   const copy = [
     '没有客户端应答的无人值守会话，以及委派给子代理的会话，仍会拒绝（子代理无法询问用户，请回到父会话执行）',
     'Headless sessions without a client, and delegated subagent sessions, still refuse (a child cannot ask you; run it from the parent session)',
@@ -133,23 +133,23 @@ test('settings explains subagent refusals and non-enumerable approvals in both l
   for (const text of copy) assert.ok(source.includes(text), text)
 })
 
-test('settings summary matches the package display description in both languages', () => {
+test('settings 摘要与包显示描述在两种语言下均一致', () => {
   assert.ok(localeZh.meta.description.includes('拦截'), localeZh.meta.description)
   assert.ok(localeZh.meta.description.includes('高风险执行'), localeZh.meta.description)
   assert.ok(localeEn.meta.description.includes('Block catastrophic operations'), localeEn.meta.description)
   assert.ok(localeEn.meta.description.includes('high-risk executions'), localeEn.meta.description)
-  assert.ok(source.includes(`summary: '${localeZh.meta.description}'`), 'zh summary equals locale/zh.json description')
-  assert.ok(source.includes(`summary: '${localeEn.meta.description}'`), 'en summary equals locale/en.json description')
+  assert.ok(source.includes(`summary: '${localeZh.meta.description}'`), 'zh 摘要等于 locale/zh.json 描述')
+  assert.ok(source.includes(`summary: '${localeEn.meta.description}'`), 'en 摘要等于 locale/en.json 描述')
 })
 
-test('settings uses managed-target wording and notes ignored invalid rules', () => {
+test('settings 使用受管目标措辞，并提示被忽略的非法规则', () => {
   assert.ok(source.includes('删除超过 20 个受管目标'))
   assert.ok(source.includes('more than 20 managed targets'))
   assert.ok(source.includes('配置中的无效规则项会被忽略，并写入一条日志告警。'))
   assert.ok(source.includes('Invalid per-rule configuration is ignored and logged as a warning.'))
 })
 
-test('settings owns bilingual dictionary and row slot resources for unload', () => {
+test('settings 持有双语字典与行槽资源以便卸载', () => {
   const disposers = []
   const registrations = []
   const keys = []

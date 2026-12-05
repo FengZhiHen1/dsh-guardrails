@@ -1,12 +1,10 @@
-// Terraform pilot pack (Issue #6 stage 1). The simple destructive subcommands
-// are expressed declaratively (JSON-serialisable match specs + fact templates).
-// Anything the declarative rules cannot decide — dynamic operands, unenumerated
-// flags, subcommands not modeled here — is delegated to the existing trusted
-// handler in commands-remote.js through `createTerraformAnalyzer`.
+// Terraform 试点规则包（Issue #6 阶段 1）。简单的破坏性子命令以声明式表达
+//（可 JSON 序列化的匹配规格 + 事实模板）。声明式规则无法决定的一切——动态操作数、
+// 未枚举的标志、此处未建模的子命令——通过 `createTerraformAnalyzer` 委托给
+// commands-remote.js 中既有的受信任处理器。
 //
-// Scope strings are copied from `terraformCommand` behaviour so the declarative
-// hits are fact-for-fact equivalent. As of Issue #6 stage 2 this pack is the
-// production front door for terraform; non-hit forms fall back to the handler.
+// 范围字符串照抄 `terraformCommand` 的行为，使声明式命中逐事实等价。自 Issue #6
+// 阶段 2 起，本规则包是 terraform 的生产前门；非命中形态回退到该处理器。
 
 import type { CommandRule, Pack, PolicyRule, SemanticAnalyzer } from '../types.js'
 import { delegateRemote } from './delegate.js'
@@ -117,7 +115,7 @@ export const terraformPack: Pack = {
   policies,
 }
 
-/** Complex terraform forms stay with the existing trusted handler. */
+/** 复杂的 terraform 形态留给既有的受信任处理器。 */
 export function createTerraformAnalyzer(): SemanticAnalyzer {
   return {
     category: 'semantic-analyzer',

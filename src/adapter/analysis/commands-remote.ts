@@ -1,37 +1,39 @@
-// commands-remote — cloud/database/K8s/container/IaC destructive command facts
-// (adapter layer, one thin table per provider, all confirm-grade), plus the
-// local-read facts of cloud-storage uploads (DSR-031 决定 5 / 决定 6).
+// commands-remote — cloud/database/K8s/container/IaC 破坏性命令事实
+//（adapter 层，每个 provider 一张薄表，全部为确认级），外加云存储上传的本地读取
+// 事实（DSR-031 决定 5 / 决定 6）。
 //
-// Interface (fixed by the team contract): `resolveRemoteCommand(name, args,
-// options, env) => boolean`. commands.js calls this before its unmodeled-command
-// gap; a `false` return lets the caller emit that gap and allow (D1/D3). Only an
-// identified destructive subcommand with a non-empty literal resource scope
-// produces an operation; read-only subcommands, previews (`--dryrun`/`--help`)
-// and unknown forms produce nothing — no operation, no candidate. Scope text is
-// the command's own resource range (bucket/URL/resource name/SQL object), never
-// interpreted as a host path, so the evidence layer never probes it (D2).
+// 接口（由团队契约固定）：`resolveRemoteCommand(name, args,
+// options, env) => boolean`。commands.js 在其 unmodeled-command 缺口之前调用它；
+// 返回 `false` 让调用方发出该缺口并放行（D1/D3）。只有带非空字面量资源范围的
+// 已识别破坏性子命令才产生操作；只读子命令、预览（`--dryrun`/`--help`）与未知
+// 形式什么都不产生——没有操作、没有风险候选。范围文本是命令自身的资源范围
+//（bucket/URL/资源名/SQL 对象），绝不解释为主机路径，因此证据层从不探测它（D2）。
 //
-// Cloud-storage uploads (`aws s3 cp|sync <local> s3://…`, `gsutil cp|rsync`,
-// `gcloud storage cp`, `az storage blob upload --file`) and the transfer family
-// (`scp <local> host:path`) instead produce a `read-content` fact for the literal
-// local source, so the existing credential rule (`credential.file.read`) can see
-// it. Downloads and server-side copies (`s3://` → `s3://`) produce nothing, and
-// `-` (stdin) / dynamic operands never produce a fact.
+// 云存储上传（`aws s3 cp|sync <local> s3://…`、`gsutil cp|rsync`、
+// `gcloud storage cp`、`az storage blob upload --file`）以及传输族
+//（`scp <local> host:path`）反而为字面量本地源产生 `read-content` 事实，使既有的
+// 凭据规则（`credential.file.read`）能看到它。下载与服务端复制（`s3://` → `s3://`）
+// 什么都不产生，`-`（stdin）/动态操作数也绝不产生事实。
 //
-// Backup / secret-source / platform deletion tools (gh, restic, borg, rclone,
-// velero, vault, doppler, infisical) use the same remote-delete contract.
+// 备份 / 密钥源 / 平台删除工具（gh、restic、borg、rclone、velero、vault、doppler、
+// infisical）使用相同的远程删除契约。
 
 import type { Argv, CommandEnv, CommandOptions, RemoteHandler } from './command-types.js'
 
-/** Lower-case a literal argv word; '' when the word is dynamic or absent. */
+/** 字面量 argv 词转小写；当该词是动态或缺失时返回 ''。 */
 function lowerWord(value: string | null | undefined): string {
   return typeof value === 'string' ? value.toLowerCase() : ''
 }
 
 function emitRemoteDelete(provider: string, scope: string, options: CommandOptions, env: CommandEnv) {
-  env.operation('delete', { kind: 'unknown', reason: 'remote-target', knownScope: [scope] }, {
-    ...options, details: { remote: { provider, scope } },
-  })
+  env.operation(
+    'delete',
+    { kind: 'unknown', reason: 'remote-target', knownScope: [scope] },
+    {
+      ...options,
+      details: { remote: { provider, scope } },
+    },
+  )
   return true
 }
 
@@ -40,15 +42,21 @@ function emitRemoteRead(local: string, options: CommandOptions, env: CommandEnv)
   return true
 }
 
-/** Shared preview/help gate: a pure preview of the action produces nothing (D3). */
+/** 共享的预览/help 门禁：动作的纯预览什么都不产生（D3）。 */
 function isPreview(args: Argv) {
-  return args.some((value) => typeof value === 'string' &&
-    (value === '--dry-run' || value === '--dryrun' || value === '--help' ||
-      value.startsWith('--dry-run=') || value.startsWith('--dryrun=')))
+  return args.some(
+    (value) =>
+      typeof value === 'string' &&
+      (value === '--dry-run' ||
+        value === '--dryrun' ||
+        value === '--help' ||
+        value.startsWith('--dry-run=') ||
+        value.startsWith('--dryrun=')),
+  )
 }
 
-/** Literal value of `--flag value` / `--flag=value`; `undefined` when absent,
- * `null` when present with a non-literal value (DSR-032 决定 5/9 selectors). */
+/** `--flag value` / `--flag=value` 的字面量值；缺失时为 `undefined`，
+ * 存在但值非字面量时为 `null`（DSR-032 决定 5/9 选择器）。 */
 function flagValue(args: Argv, flag: string) {
   for (let index = 0; index < args.length; index++) {
     const value = args[index]
@@ -68,11 +76,14 @@ function flagValue(args: Argv, flag: string) {
 const REMOTE_URL = /^[a-z0-9]+:\/\//iu
 
 /**
- * Collect the positional operands of a `cp`/`sync`-style cloud command while
- * consuming the flags it knows. An unknown flag makes the operand set
- * ambiguous, so the command stays unmodeled (`null`, no fact, D1).
+ * 收集 `cp`/`sync` 风格云命令的位置操作数，同时消费它已知的标志。未知标志会
+ * 让操作数集合变得含糊，因此该命令保持未建模（`null`，无事实，D1）。
  */
-function cloudOperands(args: Argv, start: number, { valueFlags, boolFlags }: { valueFlags: Set<string>; boolFlags: Set<string> }) {
+function cloudOperands(
+  args: Argv,
+  start: number,
+  { valueFlags, boolFlags }: { valueFlags: Set<string>; boolFlags: Set<string> },
+) {
   const operands: string[] = []
   for (let index = start; index < args.length; index++) {
     const value = args[index]
@@ -85,7 +96,10 @@ function cloudOperands(args: Argv, start: number, { valueFlags, boolFlags }: { v
       }
       return operands
     }
-    if (value === '-' || !value.startsWith('-')) { operands.push(value); continue }
+    if (value === '-' || !value.startsWith('-')) {
+      operands.push(value)
+      continue
+    }
     const eq = value.indexOf('=')
     const flag = (eq < 0 ? value : value.slice(0, eq)).toLowerCase()
     if (eq >= 0) {
@@ -93,17 +107,19 @@ function cloudOperands(args: Argv, start: number, { valueFlags, boolFlags }: { v
       return null
     }
     if (boolFlags.has(flag)) continue
-    if (valueFlags.has(flag)) { index++; continue }
+    if (valueFlags.has(flag)) {
+      index++
+      continue
+    }
     return null
   }
   return operands
 }
 
 /**
- * `cp`/`sync`/`upload` direction rule: only a remote destination means this call
- * reads a local source. The last operand is the destination; every earlier
- * literal local source becomes a `read-content` fact. Returns true when at least
- * one fact was emitted.
+ * `cp`/`sync`/`upload` 方向规则：只有远程目标才意味着本次调用读取本地源。
+ * 最后一个操作数是目标；每个更早的字面量本地源都成为 `read-content` 事实。
+ * 至少发出一个事实时返回 true。
  */
 function emitCloudUpload(operands: string[] | null, scheme: string, options: CommandOptions, env: CommandEnv) {
   if (!Array.isArray(operands) || operands.length < 2) return false
@@ -122,9 +138,8 @@ function emitCloudUpload(operands: string[] | null, scheme: string, options: Com
 // --- aws -------------------------------------------------------------------
 
 /**
- * aws destructive subcommands keyed by `<service> <subcommand>`. Each entry
- * names the selector flags whose values are the destroyed resource; the thin
- * table keeps every service on the same parse path.
+ * 以 `<service> <subcommand>` 为键的 aws 破坏性子命令。每个条目命名取值即为被
+ * 摧毁资源的 selector 标志；薄表让每个服务走相同的解析路径。
  */
 const AWS_DELETIONS = new Map([
   ['ec2 terminate-instances', { flags: ['--instance-ids', '--instance-id'], label: 'ec2 terminate-instances' }],
@@ -154,7 +169,7 @@ const AWS_DELETIONS = new Map([
   ['rds delete-db-cluster', { flags: ['--db-cluster-identifier'], label: 'rds delete-db-cluster' }],
   ['dynamodb delete-table', { flags: ['--table-name'], label: 'dynamodb delete-table' }],
   ['dynamodb delete-backup', { flags: ['--backup-arn'], label: 'dynamodb delete-backup' }],
-  // DSR-032 决定 9: analytics / streaming / audit long tail (confirm grade).
+  // DSR-032 决定 9：分析 / 流式 / 审计长尾（确认级）。
   ['eks delete-cluster', { flags: ['--name'], label: 'eks delete-cluster' }],
   ['glue delete-database', { flags: ['--name'], label: 'glue delete-database' }],
   ['glue delete-table', { flags: ['--name'], label: 'glue delete-table' }],
@@ -165,28 +180,68 @@ const AWS_DELETIONS = new Map([
   ['kinesis delete-stream', { flags: ['--stream-name'], label: 'kinesis delete-stream' }],
   ['cloudtrail delete-trail', { flags: ['--name'], label: 'cloudtrail delete-trail' }],
   ['ecr batch-delete-image', { flags: ['--repository-name'], label: 'ecr batch-delete-image' }],
-  // DSR-032 second pass: batch analytics/log deletion.
+  // DSR-032 第二轮：批量分析/日志删除。
   ['glue batch-delete-table', { flags: ['--tables-to-delete'], label: 'glue batch-delete-table' }],
-  ['glue batch-delete-partition',
-    { flags: ['--partitions-to-delete'], label: 'glue batch-delete-partition' }],
+  ['glue batch-delete-partition', { flags: ['--partitions-to-delete'], label: 'glue batch-delete-partition' }],
   ['logs delete-log-stream', { flags: ['--log-stream-name'], label: 'logs delete-log-stream' }],
   ['athena delete-data-catalog', { flags: ['--name'], label: 'athena delete-data-catalog' }],
 ])
 
-/** s3 `cp`/`sync` flags: known booleans and value-taking options. */
-const AWS_S3_BOOL_FLAGS = new Set(['--recursive', '-r', '--quiet', '--no-progress', '--only-show-errors',
-  '--delete', '--follow-symlinks', '--no-follow-symlinks', '--exact-timestamps', '--no-guess-mime-type',
-  '--size-only', '--ignore-glacier-warnings', '--force-glacier-transfer', '--no-follow-symlinks'])
-const AWS_S3_VALUE_FLAGS = new Set(['--acl', '--storage-class', '--sse', '--sse-kms-key-id', '--sse-c',
-  '--sse-c-key', '--content-type', '--content-encoding', '--content-language', '--content-disposition',
-  '--cache-control', '--expires', '--metadata', '--metadata-directive', '--website-redirect', '--exclude',
-  '--include', '--profile', '--region', '--endpoint-url', '--expected-size', '--page-size',
-  '--cli-read-timeout', '--cli-connect-timeout', '--source-region', '--checksum-algorithm',
-  '--checksum-mode', '--ca-bundle', '--output', '--query', '--version-id', '--request-payer'])
+/** s3 `cp`/`sync` 标志：已知布尔量与取值选项。 */
+const AWS_S3_BOOL_FLAGS = new Set([
+  '--recursive',
+  '-r',
+  '--quiet',
+  '--no-progress',
+  '--only-show-errors',
+  '--delete',
+  '--follow-symlinks',
+  '--no-follow-symlinks',
+  '--exact-timestamps',
+  '--no-guess-mime-type',
+  '--size-only',
+  '--ignore-glacier-warnings',
+  '--force-glacier-transfer',
+  '--no-follow-symlinks',
+])
+const AWS_S3_VALUE_FLAGS = new Set([
+  '--acl',
+  '--storage-class',
+  '--sse',
+  '--sse-kms-key-id',
+  '--sse-c',
+  '--sse-c-key',
+  '--content-type',
+  '--content-encoding',
+  '--content-language',
+  '--content-disposition',
+  '--cache-control',
+  '--expires',
+  '--metadata',
+  '--metadata-directive',
+  '--website-redirect',
+  '--exclude',
+  '--include',
+  '--profile',
+  '--region',
+  '--endpoint-url',
+  '--expected-size',
+  '--page-size',
+  '--cli-read-timeout',
+  '--cli-connect-timeout',
+  '--source-region',
+  '--checksum-algorithm',
+  '--checksum-mode',
+  '--ca-bundle',
+  '--output',
+  '--query',
+  '--version-id',
+  '--request-payer',
+])
 
-/** Skip known provider-level options that may precede the service/subcommand.
- * Returns the index of the first token that is not a skipped global option, or
- * `null` when an unknown global option is present (the line stays a gap). */
+/** 跳过可能出现在 service/subcommand 之前的已知 provider 级选项。
+ * 返回第一个不是被跳过全局选项的 token 的索引，或
+ * `null`（存在未知全局选项时，该行保持为 gap）。 */
 function skipGlobalFlags(args: Argv, valueFlags: Set<string>, boolFlags: Set<string>) {
   let index = 0
   while (index < args.length) {
@@ -195,28 +250,42 @@ function skipGlobalFlags(args: Argv, valueFlags: Set<string>, boolFlags: Set<str
     if (!value.startsWith('-') || value === '-') break
     const eq = value.indexOf('=')
     const flag = (eq < 0 ? value : value.slice(0, eq)).toLowerCase()
-    if (boolFlags.has(flag)) { index++; continue }
-    if (valueFlags.has(flag)) { index += eq < 0 ? 2 : 1; continue }
+    if (boolFlags.has(flag)) {
+      index++
+      continue
+    }
+    if (valueFlags.has(flag)) {
+      index += eq < 0 ? 2 : 1
+      continue
+    }
     return null
   }
   return index
 }
 
-const AWS_GLOBAL_VALUE_FLAGS = new Set(['--profile', '--region', '--output', '--endpoint-url', '--query',
-  '--cli-read-timeout', '--cli-connect-timeout'])
+const AWS_GLOBAL_VALUE_FLAGS = new Set([
+  '--profile',
+  '--region',
+  '--output',
+  '--endpoint-url',
+  '--query',
+  '--cli-read-timeout',
+  '--cli-connect-timeout',
+])
 const AWS_GLOBAL_BOOL_FLAGS = new Set(['--debug', '--no-paginate', '--no-verify-ssl', '--no-sign-request'])
 
 /**
- * The destroyed-resource selector. `--flag value`, `--flag=value` and a bare
- * operand all select; a selector option with a dynamic value is still deletion
- * intent (`selection not literal`), while a call with no selector at all is a
- * usage error and produces nothing (DSR-031 決定 5).
+ * 被摧毁资源的 selector。`--flag value`、`--flag=value` 以及裸操作数都能选择；
+ * 值为动态的 selector 选项仍属于删除意图（`selection not literal`），而完全没有
+ * selector 的调用是用法错误，什么都不产生（DSR-031 決定 5）。
  */
 function awsDeleteEntry(entry: { flags: string[]; label: string }, args: Argv) {
   let index = -1
   for (const flag of entry.flags) {
-    index = args.findIndex((value) => typeof value === 'string' &&
-      (value.toLowerCase() === flag || value.toLowerCase().startsWith(`${flag}=`)))
+    index = args.findIndex(
+      (value) =>
+        typeof value === 'string' && (value.toLowerCase() === flag || value.toLowerCase().startsWith(`${flag}=`)),
+    )
     if (index >= 0) break
   }
   const positionals = args.filter((value) => typeof value === 'string' && !value.startsWith('-'))
@@ -253,9 +322,8 @@ function awsCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     if (sub === 'cp' || sub === 'sync') {
       const operands = cloudOperands(tail, 0, { valueFlags: AWS_S3_VALUE_FLAGS, boolFlags: AWS_S3_BOOL_FLAGS })
       let emitted = emitCloudUpload(operands, 's3://', options, env)
-      // DSR-032 决定 9: `aws s3 sync --delete <local> s3://…` mirrors deletions
-      // onto the remote destination. A local destination is left to the local
-      // deletion surface, so it produces nothing here.
+      // DSR-032 决定 9：`aws s3 sync --delete <local> s3://…` 把删除镜像到远程
+      // 目标。本地目标留给本地删除面，因此这里什么都不产生。
       if (sub === 'sync' && tail.some((value) => value === '--delete') && Array.isArray(operands) && operands.length) {
         const destination = operands[operands.length - 1]
         if (typeof destination === 'string' && destination.toLowerCase().startsWith('s3://')) {
@@ -280,9 +348,8 @@ function awsCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     const scope = recursive ? targets.map((url) => `${url}/** (recursive)`).join(' ') : targets.join(' ')
     return emitRemoteDelete('aws', scope, options, env)
   }
-  // DSR-032 决定 9: object deletion names bucket and key literally. `--delete`
-  // carries the key list JSON (the scope stays the addressed bucket); a call
-  // without the selector is a usage error and stays free.
+  // DSR-032 决定 9：对象删除以字面量命名 bucket 与 key。`--delete` 携带 key 列表
+  // JSON（范围保持为被寻址的 bucket）；没有 selector 的调用是用法错误并保持放行。
   if (service === 's3api' && (sub === 'delete-object' || sub === 'delete-objects')) {
     const tail = rest.slice(2)
     const bucket = flagValue(tail, '--bucket')
@@ -303,8 +370,8 @@ function awsCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     if (bucket === null) return emitRemoteDelete('aws', 's3api delete-objects (selection not literal)', options, env)
     return false
   }
-  // DSR-032 决定 9: an Athena query string is destructive only when its literal
-  // text is DROP/TRUNCATE/DELETE without WHERE; anything else stays a gap.
+  // DSR-032 决定 9：只有当 Athena 查询字符串的字面量文本是 DROP/TRUNCATE/DELETE
+  // 且不带 WHERE 时才是破坏性的；其他任何内容保持为 gap。
   if (service === 'athena' && sub === 'start-query-execution') {
     const query = flagValue(rest.slice(2), '--query-string')
     if (typeof query !== 'string') return false
@@ -325,8 +392,8 @@ function awsCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
 // --- gcp -------------------------------------------------------------------
 
 /**
- * gcloud subcommands modeled here (2- or 3-token keys). Every entry is a
- * deletion or an irreversible resource change (KMS destroy).
+ * 此处建模的 gcloud 子命令（2 或 3 个 token 的键）。每个条目都是删除或不可逆的
+ * 资源变更（KMS destroy）。
  */
 const GCLOUD_DELETIONS = new Set([
   'compute instances delete',
@@ -354,7 +421,7 @@ const GCLOUD_DELETIONS = new Set([
   'dataproc clusters delete',
   'spanner instances delete',
   'redis instances delete',
-  // DSR-032 second pass: storage/Artifact Registry/IAM/DNS/Bigtable long tail.
+  // DSR-032 第二轮：存储/Artifact Registry/IAM/DNS/Bigtable 长尾。
   'storage rm',
   'storage objects delete',
   'firestore databases delete',
@@ -364,20 +431,53 @@ const GCLOUD_DELETIONS = new Set([
   'dns managed-zones delete',
   'bigtable instances delete',
 ])
-/** gcloud flags that take a value and may precede the resource name. */
-const GCLOUD_VALUE_FLAGS = new Set(['--zone', '--region', '--location', '--project', '--configuration',
-  '--format', '--filter', '--limit', '--page-size', '--sort-by', '--impersonate-service-account',
-  '--account', '--billing-project', '--verbosity', '--content-type', '--cache-control', '--storage-class',
-  '--encryption-key', '--decryption-key', '--continue-on-error', '--perf-trace-token', '--trace-token'])
-const GCLOUD_BOOLEAN_FLAGS = new Set(['--quiet', '--no-quiet', '--async', '--recursive', '-r', '--all',
-  '--no-clobber', '--preserve-acl', '--all-versions', '--gzip-in-flight', '--no-gzip-in-flight',
-  '--delete-tags', '--delete-unmatched-destination-objects'])
+/** 取值、且可能出现在资源名之前的 gcloud 标志。 */
+const GCLOUD_VALUE_FLAGS = new Set([
+  '--zone',
+  '--region',
+  '--location',
+  '--project',
+  '--configuration',
+  '--format',
+  '--filter',
+  '--limit',
+  '--page-size',
+  '--sort-by',
+  '--impersonate-service-account',
+  '--account',
+  '--billing-project',
+  '--verbosity',
+  '--content-type',
+  '--cache-control',
+  '--storage-class',
+  '--encryption-key',
+  '--decryption-key',
+  '--continue-on-error',
+  '--perf-trace-token',
+  '--trace-token',
+])
+const GCLOUD_BOOLEAN_FLAGS = new Set([
+  '--quiet',
+  '--no-quiet',
+  '--async',
+  '--recursive',
+  '-r',
+  '--all',
+  '--no-clobber',
+  '--preserve-acl',
+  '--all-versions',
+  '--gzip-in-flight',
+  '--no-gzip-in-flight',
+  '--delete-tags',
+  '--delete-unmatched-destination-objects',
+])
 
 function gcloudDeletionKey(args: Argv) {
   for (const length of [4, 3, 2]) {
     if (args.length < length) continue
-    const key = args.slice(0, length)
-      .map((value) => typeof value === 'string' ? value.toLowerCase() : '')
+    const key = args
+      .slice(0, length)
+      .map((value) => (typeof value === 'string' ? value.toLowerCase() : ''))
       .join(' ')
       .trim()
     if (GCLOUD_DELETIONS.has(key)) return { key, length }
@@ -385,8 +485,14 @@ function gcloudDeletionKey(args: Argv) {
   return null
 }
 
-const GCLOUD_GLOBAL_VALUE_FLAGS = new Set(['--project', '--account', '--configuration', '--format',
-  '--verbosity', '--flags-file'])
+const GCLOUD_GLOBAL_VALUE_FLAGS = new Set([
+  '--project',
+  '--account',
+  '--configuration',
+  '--format',
+  '--verbosity',
+  '--flags-file',
+])
 const GCLOUD_GLOBAL_BOOL_FLAGS = new Set(['--quiet', '-q'])
 
 function gcloudCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
@@ -406,10 +512,16 @@ function gcloudCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   for (let index = match.length; index < rest.length; index++) {
     const value = rest[index]
     if (typeof value !== 'string') return false
-    if (!value.startsWith('-')) { names.push(value); continue }
+    if (!value.startsWith('-')) {
+      names.push(value)
+      continue
+    }
     const lower = value.toLowerCase()
     if (lower.includes('=')) continue
-    if (GCLOUD_VALUE_FLAGS.has(lower)) { index++; continue }
+    if (GCLOUD_VALUE_FLAGS.has(lower)) {
+      index++
+      continue
+    }
     if (GCLOUD_BOOLEAN_FLAGS.has(lower)) continue
     return false
   }
@@ -418,29 +530,78 @@ function gcloudCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
 }
 
 const GSUTIL_GLOBAL_BOOL_FLAGS = new Set(['-m', '-q', '-D', '-DD', '--version', '--help', '-n'])
-const GSUTIL_GLOBAL_VALUE_FLAGS = new Set(['-u', '-p', '-o', '-h', '-a', '-i', '-s', '--project',
-  '--user-project', '--acl', '--storage-class', '--content-type', '--cache-control', '--metadata',
-  '--content-encoding', '--checksum', '--encryption-key', '--decryption-key', '--perf-trace-token',
-  '--trace-token'])
+const GSUTIL_GLOBAL_VALUE_FLAGS = new Set([
+  '-u',
+  '-p',
+  '-o',
+  '-h',
+  '-a',
+  '-i',
+  '-s',
+  '--project',
+  '--user-project',
+  '--acl',
+  '--storage-class',
+  '--content-type',
+  '--cache-control',
+  '--metadata',
+  '--content-encoding',
+  '--checksum',
+  '--encryption-key',
+  '--decryption-key',
+  '--perf-trace-token',
+  '--trace-token',
+])
 const GSUTIL_BOOL_FLAGS = new Set(['-r', '-R', '--recursive', '-m', '-q', '-D', '--json', '-e'])
-const GSUTIL_VALUE_FLAGS = new Set(['-a', '-h', '-s', '-o', '-u', '-i', '-p', '--project', '--acl',
-  '--storage-class', '--content-type', '--cache-control', '--metadata', '--content-encoding', '--checksum',
-  '--encryption-key', '--decryption-key', '--perf-trace-token', '--trace-token', '--user-project'])
+const GSUTIL_VALUE_FLAGS = new Set([
+  '-a',
+  '-h',
+  '-s',
+  '-o',
+  '-u',
+  '-i',
+  '-p',
+  '--project',
+  '--acl',
+  '--storage-class',
+  '--content-type',
+  '--cache-control',
+  '--metadata',
+  '--content-encoding',
+  '--checksum',
+  '--encryption-key',
+  '--decryption-key',
+  '--perf-trace-token',
+  '--trace-token',
+  '--user-project',
+])
 
-/** `gsutil [global options] <command> …` — global options may precede the verb
- * (see the documented `-m`/`-q`/`-D`/`-u`/`-p`/`-o`/`-h`/`-a`/`-i`/`-s` forms,
- * attached or separated). An unknown option keeps the line a gap. */
+/** `gsutil [global options] <command> …`——全局选项可能出现在动词之前
+ *（见文档化的 `-m`/`-q`/`-D`/`-u`/`-p`/`-o`/`-h`/`-a`/`-i`/`-s` 形式，紧贴或
+ * 分离）。未知选项使该行保持为 gap。 */
 function gsutilSubcommand(args: Argv) {
   let index = 0
   while (index < args.length) {
     const value = args[index]
     if (typeof value !== 'string') return null
     if (!value.startsWith('-') || value === '-') break
-    if (GSUTIL_GLOBAL_BOOL_FLAGS.has(value)) { index++; continue }
-    if (GSUTIL_GLOBAL_VALUE_FLAGS.has(value)) { index += 2; continue }
+    if (GSUTIL_GLOBAL_BOOL_FLAGS.has(value)) {
+      index++
+      continue
+    }
+    if (GSUTIL_GLOBAL_VALUE_FLAGS.has(value)) {
+      index += 2
+      continue
+    }
     const eq = value.indexOf('=')
-    if (eq >= 0 && GSUTIL_GLOBAL_VALUE_FLAGS.has(value.slice(0, eq))) { index++; continue }
-    if (value.length > 2 && GSUTIL_GLOBAL_VALUE_FLAGS.has(value.slice(0, 2))) { index++; continue }
+    if (eq >= 0 && GSUTIL_GLOBAL_VALUE_FLAGS.has(value.slice(0, eq))) {
+      index++
+      continue
+    }
+    if (value.length > 2 && GSUTIL_GLOBAL_VALUE_FLAGS.has(value.slice(0, 2))) {
+      index++
+      continue
+    }
     return null
   }
   if (index >= args.length) return null
@@ -451,7 +612,7 @@ function gsutilCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   if (isPreview(args)) return false
   const parsed = gsutilSubcommand(args)
   if (!parsed) return false
-  // `gsutil -n` is its dry-run switch; it must appear before the verb.
+  // `gsutil -n` 是它的 dry-run 开关；它必须出现在动词之前。
   if (args.slice(0, parsed.index).includes('-n')) return false
   const { sub, index } = parsed
   if (sub === 'help' || sub === 'version') return false
@@ -472,7 +633,7 @@ function gsutilCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     return emitRemoteDelete('gcp', targets.map((url) => `${url} (bucket)`).join(' '), options, env)
   }
   const recursive = tail.some((value) => value === '-r' || value === '-R' || value === '--recursive')
-  const scope = targets.map((url) => recursive ? `${url}/** (recursive)` : url).join(' ')
+  const scope = targets.map((url) => (recursive ? `${url}/** (recursive)` : url)).join(' ')
   return emitRemoteDelete('gcp', scope, options, env)
 }
 
@@ -480,8 +641,11 @@ function gsutilCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
 
 function azRoles(extra: Record<string, string> = {}): Record<string, string> {
   return {
-    '-g': 'group', '--resource-group': 'group', '--resource-group-name': 'group',
-    '-n': 'name', '--name': 'name',
+    '-g': 'group',
+    '--resource-group': 'group',
+    '--resource-group-name': 'group',
+    '-n': 'name',
+    '--name': 'name',
     ...extra,
   }
 }
@@ -503,8 +667,7 @@ const AZ_DELETIONS = new Map([
   ['disk delete', azRoles()],
   ['snapshot delete', azRoles()],
   ['acr delete', azRoles()],
-  ['acr repository delete', azRoles({ '--registry': 'registry', '--repository': 'repository',
-    '--image': 'image' })],
+  ['acr repository delete', azRoles({ '--registry': 'registry', '--repository': 'repository', '--image': 'image' })],
   ['cosmosdb delete', azRoles()],
   ['redis delete', azRoles()],
   ['identity delete', azRoles()],
@@ -512,22 +675,68 @@ const AZ_DELETIONS = new Map([
   ['ad sp delete', azRoles({ '--id': 'id' })],
   ['account subscription cancel', azRoles({ '--id': 'id' })],
   ['account management-group delete', azRoles({ '--id': 'id' })],
-  ['role assignment delete', azRoles({ '--assignee': 'assignee', '--assignee-object-id': 'assignee',
-    '--role': 'role', '--scope': 'scope', '--ids': 'ids' })],
+  [
+    'role assignment delete',
+    azRoles({
+      '--assignee': 'assignee',
+      '--assignee-object-id': 'assignee',
+      '--role': 'role',
+      '--scope': 'scope',
+      '--ids': 'ids',
+    }),
+  ],
   ['storage container delete', azRoles({ '--account-name': 'account' })],
   ['storage blob delete', azRoles({ '--account-name': 'account', '--container-name': 'container' })],
-  ['storage blob delete-batch', azRoles({ '--account-name': 'account', '--source': 'source',
-    '--pattern': 'pattern' })],
+  ['storage blob delete-batch', azRoles({ '--account-name': 'account', '--source': 'source', '--pattern': 'pattern' })],
 ])
-const AZ_BOOLEAN_FLAGS = new Set(['-y', '--yes', '--no-wait', '--force', '--verbose', '--debug',
-  '--only-show-errors', '--include-inherited', '--overwrite', '--recursive', '--delete-snapshots'])
-const AZ_ROLE_ORDER = ['group', 'server', 'vault', 'account', 'container', 'registry', 'repository',
-  'image', 'source', 'pattern', 'id', 'location', 'assignee', 'role', 'scope', 'ids']
+const AZ_BOOLEAN_FLAGS = new Set([
+  '-y',
+  '--yes',
+  '--no-wait',
+  '--force',
+  '--verbose',
+  '--debug',
+  '--only-show-errors',
+  '--include-inherited',
+  '--overwrite',
+  '--recursive',
+  '--delete-snapshots',
+])
+const AZ_ROLE_ORDER = [
+  'group',
+  'server',
+  'vault',
+  'account',
+  'container',
+  'registry',
+  'repository',
+  'image',
+  'source',
+  'pattern',
+  'id',
+  'location',
+  'assignee',
+  'role',
+  'scope',
+  'ids',
+]
 const AZ_ROLE_LABELS: Record<string, string> = {
-  group: 'resource group', server: 'server', vault: 'vault', account: 'account',
-  container: 'container', registry: 'registry', repository: 'repository', image: 'image',
-  source: 'source', pattern: 'pattern', id: 'id', location: 'location',
-  assignee: 'assignee', role: 'role', scope: 'scope', ids: 'ids',
+  group: 'resource group',
+  server: 'server',
+  vault: 'vault',
+  account: 'account',
+  container: 'container',
+  registry: 'registry',
+  repository: 'repository',
+  image: 'image',
+  source: 'source',
+  pattern: 'pattern',
+  id: 'id',
+  location: 'location',
+  assignee: 'assignee',
+  role: 'role',
+  scope: 'scope',
+  ids: 'ids',
 }
 
 function azScope(key: string, name: string[], qualifiers: Map<string, string[]>, dynamic: boolean) {
@@ -541,7 +750,7 @@ function azScope(key: string, name: string[], qualifiers: Map<string, string[]>,
   return dynamic ? `${key} (selection not literal)` : `${key} (resource name not literal)`
 }
 
-/** `az storage blob upload --file <local>` reads its local source (DSR-031 6). */
+/** `az storage blob upload --file <local>` 读取其本地源（DSR-031 6）。 */
 function azUpload(args: Argv, options: CommandOptions, env: CommandEnv) {
   if (isPreview(args)) return false
   let local
@@ -559,13 +768,13 @@ function azUpload(args: Argv, options: CommandOptions, env: CommandEnv) {
 }
 
 function azCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
-  const tokens = args.slice(0, 4).map((value) => typeof value === 'string' ? value.toLowerCase() : '')
+  const tokens = args.slice(0, 4).map((value) => (typeof value === 'string' ? value.toLowerCase() : ''))
   if (tokens[0] === 'storage' && tokens[1] === 'blob' && tokens[2] === 'upload') {
     return azUpload(args.slice(3), options, env)
   }
   if (isPreview(args)) return false
-  // Subcommands are `service [noun…] delete`; the longest literal key wins, so
-  // `account management-group delete` is not folded into `group delete`.
+  // 子命令是 `service [noun…] delete`；最长的字面量键胜出，因此
+  // `account management-group delete` 不会被折叠成 `group delete`。
   let key = ''
   let roles
   let start = 0
@@ -587,14 +796,23 @@ function azCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   let dynamic = false
   for (let index = start; index < args.length; index++) {
     const value = args[index]
-    if (typeof value !== 'string') { dynamic = true; continue }
-    if (!value.startsWith('-')) { name.push(value); continue }
+    if (typeof value !== 'string') {
+      dynamic = true
+      continue
+    }
+    if (!value.startsWith('-')) {
+      name.push(value)
+      continue
+    }
     const eq = value.indexOf('=')
     const flag = (eq < 0 ? value : value.slice(0, eq)).toLowerCase()
     const role = Object.hasOwn(roles, flag) ? roles[flag] : undefined
     if (role) {
       const assigned = eq < 0 ? args[++index] : value.slice(eq + 1)
-      if (typeof assigned !== 'string') { dynamic = true; continue }
+      if (typeof assigned !== 'string') {
+        dynamic = true
+        continue
+      }
       if (role === 'name') name.push(assigned)
       else {
         if (!qualifiers.has(role)) qualifiers.set(role, [])
@@ -606,19 +824,18 @@ function azCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     if (AZ_BOOLEAN_FLAGS.has(flag)) continue
     return false
   }
-  // A bare `az … delete` with no selector is a usage error, not a deletion.
+  // 没有 selector 的裸 `az … delete` 是用法错误，不是删除。
   if (!name.length && !qualifiers.size && !dynamic) return false
   return emitRemoteDelete('azure', azScope(key, name, qualifiers, dynamic), options, env)
 }
 
-// --- SQL shells ------------------------------------------------------------
+// --- SQL shell 客户端 --------------------------------------------------------
 
 /**
- * Irreversible SQL statements: `DROP <object>` for every schema-level object a
- * shell client can name (table/database/schema plus warehouse/user/role/stage/
- * function/… for warehouse dialects such as Snowflake), `TRUNCATE`, and
- * `DELETE` without a WHERE clause (DSR-032 second pass). Multiword object kinds
- * come first so `DROP MATERIALIZED VIEW` is not read as `DROP MATERIAL`.
+ * 不可逆的 SQL 语句：对所有 shell 客户端能命名的 schema 级对象使用 `DROP <object>`
+ *（table/database/schema，外加 Snowflake 等仓库方言的 warehouse/user/role/stage/
+ * function/…）、`TRUNCATE`，以及不带 WHERE 子句的 `DELETE`（DSR-032 第二轮）。
+ * 多词对象种类排在前面，使 `DROP MATERIALIZED VIEW` 不被读成 `DROP MATERIAL`。
  */
 const SQL_DESTRUCTIVE_DDL =
   /^drop\s+(?:materialized\s+view|dynamic\s+table|external\s+table|network\s+policy|table|database|schema|warehouse|user|role|view|sequence|stage|function|procedure|policy|share|stream|task|pipe|integration|format)\b/iu
@@ -633,7 +850,7 @@ function sqlDestructiveScopes(statements: string[]) {
         scopes.push(`SQL: ${sql}`)
         continue
       }
-      // DELETE is destructive only without a WHERE clause (row-scoped deletes stay free).
+      // DELETE 只有在不带 WHERE 子句时才是破坏性的（行作用域的删除保持放行）。
       const del = /^delete\s+from\s+(\S+)\s*([\s\S]*)$/iu.exec(sql)
       if (del && !/\bwhere\b/iu.test(del[2])) scopes.push(`SQL: ${sql}`)
     }
@@ -646,7 +863,7 @@ function sqlCommand(name: string, provider: string) {
     if (isPreview(args)) return false
     const statements: string[] = []
     if (name === 'sqlite3') {
-      // Positional operands after the database file are executed as SQL.
+      // 数据库文件之后的位置操作数会作为 SQL 执行。
       const positionals = args.filter((value): value is string => typeof value === 'string' && !value.startsWith('-'))
       statements.push(...positionals.slice(1))
     } else {
@@ -668,7 +885,7 @@ function sqlCommand(name: string, provider: string) {
   }
 }
 
-// --- document / key-value database clients ---------------------------------
+// --- 文档 / 键值数据库客户端 -------------------------------------------------
 
 function mongoDestructiveScopes(scripts: string[]) {
   const scopes = []
@@ -676,9 +893,11 @@ function mongoDestructiveScopes(scripts: string[]) {
     for (const part of String(raw).split(';')) {
       const stmt = part.trim()
       if (!stmt) continue
-      if (/db\s*\.\s*dropDatabase\s*\(\s*\)/u.test(stmt) ||
+      if (
+        /db\s*\.\s*dropDatabase\s*\(\s*\)/u.test(stmt) ||
         /db\s*\.\s*[A-Za-z_$][\w$]*\s*\.\s*drop\s*\(\s*\)/u.test(stmt) ||
-        /db\s*\.\s*[A-Za-z_$][\w$]*\s*\.\s*(?:deleteMany|remove)\s*\(\s*(?:\{\s*\})?\s*\)/u.test(stmt)) {
+        /db\s*\.\s*[A-Za-z_$][\w$]*\s*\.\s*(?:deleteMany|remove)\s*\(\s*(?:\{\s*\})?\s*\)/u.test(stmt)
+      ) {
         scopes.push(`mongo: ${stmt}`)
       }
     }
@@ -704,12 +923,52 @@ function mongoCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   return true
 }
 
-const REDIS_BOOL_FLAGS = new Set(['-c', '--cluster', '--raw', '--no-raw', '--tls', '--insecure',
-  '--no-auth-warning', '--scan', '--stat', '--bigkeys', '--memkeys', '--latency', '--lru-test'])
-const REDIS_VALUE_FLAGS = new Set(['-h', '--host', '-p', '--port', '-s', '--socket', '-n', '--db',
-  '-a', '--pass', '--user', '-u', '--uri', '-r', '--repeat', '-i', '--interval', '-t', '--timeout',
-  '--tls-ca-cert', '--tls-ca-cert-dir', '--tls-cert', '--tls-key', '--sni', '--cacert', '--cert',
-  '--key', '--pattern', '--count'])
+const REDIS_BOOL_FLAGS = new Set([
+  '-c',
+  '--cluster',
+  '--raw',
+  '--no-raw',
+  '--tls',
+  '--insecure',
+  '--no-auth-warning',
+  '--scan',
+  '--stat',
+  '--bigkeys',
+  '--memkeys',
+  '--latency',
+  '--lru-test',
+])
+const REDIS_VALUE_FLAGS = new Set([
+  '-h',
+  '--host',
+  '-p',
+  '--port',
+  '-s',
+  '--socket',
+  '-n',
+  '--db',
+  '-a',
+  '--pass',
+  '--user',
+  '-u',
+  '--uri',
+  '-r',
+  '--repeat',
+  '-i',
+  '--interval',
+  '-t',
+  '--timeout',
+  '--tls-ca-cert',
+  '--tls-ca-cert-dir',
+  '--tls-cert',
+  '--tls-key',
+  '--sni',
+  '--cacert',
+  '--cert',
+  '--key',
+  '--pattern',
+  '--count',
+])
 
 function redisCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   if (isPreview(args)) return false
@@ -722,7 +981,10 @@ function redisCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
       const eq = value.indexOf('=')
       const flag = (eq < 0 ? value : value.slice(0, eq)).toLowerCase()
       if (eq >= 0) continue
-      if (REDIS_VALUE_FLAGS.has(flag)) { index++; continue }
+      if (REDIS_VALUE_FLAGS.has(flag)) {
+        index++
+        continue
+      }
       if (REDIS_BOOL_FLAGS.has(flag)) continue
       return false
     }
@@ -733,22 +995,51 @@ function redisCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   if (typeof command !== 'string') return false
   const upper = command.toUpperCase()
   if (upper !== 'FLUSHALL' && upper !== 'FLUSHDB') {
-    // `SHUTDOWN NOSAVE` exits without writing the RDB or the AOF: data since the
-    // last save is lost. A plain `SHUTDOWN` saves first and stays free
-    // (DSR-032 second pass).
+    // `SHUTDOWN NOSAVE` 退出时不写 RDB 或 AOF：上次保存以来的数据会丢失。
+    // 普通的 `SHUTDOWN` 先保存，保持放行
+    //（DSR-032 第二轮）。
     if (upper !== 'SHUTDOWN') return false
-    const nosave = args.slice(commandIndex + 1).some((value) =>
-      typeof value === 'string' && value.toLowerCase() === 'nosave')
+    const nosave = args
+      .slice(commandIndex + 1)
+      .some((value) => typeof value === 'string' && value.toLowerCase() === 'nosave')
     if (!nosave) return false
     return emitRemoteDelete('redis', 'redis: SHUTDOWN NOSAVE', options, env)
   }
   return emitRemoteDelete('redis', `redis: ${upper}`, options, env)
 }
 
-const MYSQLADMIN_VALUE_FLAGS = new Set(['-u', '--user', '-h', '--host', '-P', '--port', '-S', '--socket',
-  '-i', '--sleep', '--protocol', '--default-character-set', '--connect-timeout', '--shutdown-timeout'])
-const MYSQLADMIN_BOOL_FLAGS = new Set(['-p', '--password', '-w', '--wait', '-f', '--force', '-v',
-  '--verbose', '--silent', '-s', '--relative', '-r', '--count', '-c'])
+const MYSQLADMIN_VALUE_FLAGS = new Set([
+  '-u',
+  '--user',
+  '-h',
+  '--host',
+  '-P',
+  '--port',
+  '-S',
+  '--socket',
+  '-i',
+  '--sleep',
+  '--protocol',
+  '--default-character-set',
+  '--connect-timeout',
+  '--shutdown-timeout',
+])
+const MYSQLADMIN_BOOL_FLAGS = new Set([
+  '-p',
+  '--password',
+  '-w',
+  '--wait',
+  '-f',
+  '--force',
+  '-v',
+  '--verbose',
+  '--silent',
+  '-s',
+  '--relative',
+  '-r',
+  '--count',
+  '-c',
+])
 
 function mysqladminCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   if (isPreview(args)) return false
@@ -756,11 +1047,17 @@ function mysqladminCommand(args: Argv, options: CommandOptions, env: CommandEnv)
   for (let index = 0; index < args.length; index++) {
     const value = args[index]
     if (typeof value !== 'string') return false
-    if (!value.startsWith('-')) { operands.push(value); continue }
+    if (!value.startsWith('-')) {
+      operands.push(value)
+      continue
+    }
     const eq = value.indexOf('=')
     const flag = (eq < 0 ? value : value.slice(0, eq)).toLowerCase()
     if (eq >= 0) continue
-    if (MYSQLADMIN_VALUE_FLAGS.has(flag)) { index++; continue }
+    if (MYSQLADMIN_VALUE_FLAGS.has(flag)) {
+      index++
+      continue
+    }
     if (MYSQLADMIN_BOOL_FLAGS.has(flag)) continue
     return false
   }
@@ -771,11 +1068,36 @@ function mysqladminCommand(args: Argv, options: CommandOptions, env: CommandEnv)
   return emitRemoteDelete('mysql', `mysql: drop ${database}`, options, env)
 }
 
-const DROPDB_BOOL_FLAGS = new Set(['-w', '--no-password', '-e', '--echo', '-i', '--interactive',
-  '--if-exists', '--force', '-V', '--version', '--help'])
-const DROPDB_VALUE_FLAGS = new Set(['-h', '--host', '-p', '--port', '-U', '--username', '--maintenance-db',
-  '--encoding', '--lc-collate', '--lc-ctype', '--template', '--owner', '-O', '--tablespace',
-  '--connection-limit'])
+const DROPDB_BOOL_FLAGS = new Set([
+  '-w',
+  '--no-password',
+  '-e',
+  '--echo',
+  '-i',
+  '--interactive',
+  '--if-exists',
+  '--force',
+  '-V',
+  '--version',
+  '--help',
+])
+const DROPDB_VALUE_FLAGS = new Set([
+  '-h',
+  '--host',
+  '-p',
+  '--port',
+  '-U',
+  '--username',
+  '--maintenance-db',
+  '--encoding',
+  '--lc-collate',
+  '--lc-ctype',
+  '--template',
+  '--owner',
+  '-O',
+  '--tablespace',
+  '--connection-limit',
+])
 
 function dropdbCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   if (isPreview(args)) return false
@@ -783,11 +1105,17 @@ function dropdbCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   for (let index = 0; index < args.length; index++) {
     const value = args[index]
     if (typeof value !== 'string') return false
-    if (!value.startsWith('-')) { operands.push(value); continue }
+    if (!value.startsWith('-')) {
+      operands.push(value)
+      continue
+    }
     const eq = value.indexOf('=')
     const flag = (eq < 0 ? value : value.slice(0, eq)).toLowerCase()
     if (eq >= 0) continue
-    if (DROPDB_VALUE_FLAGS.has(flag)) { index++; continue }
+    if (DROPDB_VALUE_FLAGS.has(flag)) {
+      index++
+      continue
+    }
     if (DROPDB_BOOL_FLAGS.has(flag)) continue
     return false
   }
@@ -814,13 +1142,53 @@ function clickhouseCommand(args: Argv, options: CommandOptions, env: CommandEnv)
 
 // --- kubernetes ------------------------------------------------------------
 
-const KUBECTL_GLOBAL_VALUE_FLAGS = new Set(['-n', '--namespace', '--context', '--cluster', '--user',
-  '--kubeconfig', '-s', '--server', '--request-timeout', '--profile', '--v'])
-const KUBECTL_SUB_VALUE_FLAGS = new Set(['-n', '--namespace', '--context', '--cluster', '--user',
-  '--kubeconfig', '-s', '--server', '-l', '--selector', '--field-selector', '-o', '--output',
-  '--grace-period', '--timeout', '--wait', '--v'])
-const KUBECTL_SUB_BOOLEAN_FLAGS = new Set(['-a', '--all', '--all-namespaces', '--force', '--now', '--ignore-not-found',
-  '--cascade', '--recursive', '--raw', '--wait', '--openapi-patch', '--server-side', '--flush-backoff'])
+const KUBECTL_GLOBAL_VALUE_FLAGS = new Set([
+  '-n',
+  '--namespace',
+  '--context',
+  '--cluster',
+  '--user',
+  '--kubeconfig',
+  '-s',
+  '--server',
+  '--request-timeout',
+  '--profile',
+  '--v',
+])
+const KUBECTL_SUB_VALUE_FLAGS = new Set([
+  '-n',
+  '--namespace',
+  '--context',
+  '--cluster',
+  '--user',
+  '--kubeconfig',
+  '-s',
+  '--server',
+  '-l',
+  '--selector',
+  '--field-selector',
+  '-o',
+  '--output',
+  '--grace-period',
+  '--timeout',
+  '--wait',
+  '--v',
+])
+const KUBECTL_SUB_BOOLEAN_FLAGS = new Set([
+  '-a',
+  '--all',
+  '--all-namespaces',
+  '--force',
+  '--now',
+  '--ignore-not-found',
+  '--cascade',
+  '--recursive',
+  '--raw',
+  '--wait',
+  '--openapi-patch',
+  '--server-side',
+  '--flush-backoff',
+])
 
 function kubectlDelete(rest: Argv, options: CommandOptions, env: CommandEnv) {
   const names = []
@@ -834,7 +1202,10 @@ function kubectlDelete(rest: Argv, options: CommandOptions, env: CommandEnv) {
       names.push(...rest.slice(i + 1).filter((item) => typeof item === 'string' && !item.startsWith('-')))
       break
     }
-    if (!value.startsWith('-')) { names.push(value); continue }
+    if (!value.startsWith('-')) {
+      names.push(value)
+      continue
+    }
     const lower = value.toLowerCase()
     if (lower === '--dry-run' || lower.startsWith('--dry-run=')) return false
     if (lower === '-f' || lower === '--filename' || lower.startsWith('--filename=')) {
@@ -843,31 +1214,56 @@ function kubectlDelete(rest: Argv, options: CommandOptions, env: CommandEnv) {
       files.push(file)
       continue
     }
-    // `-A` is `--all-namespaces` and must be read before the lowercase `-a`
-    // alias below would fold it into plain `--all` (DSR-032 决定 9).
-    if (lower === '--all-namespaces' || value === '-A') { allNamespaces = true; continue }
-    if (lower === '--all' || lower === '-a') { all = true; continue }
+    // `-A` 是 `--all-namespaces`，必须在小写 `-a` 别名把它折叠成普通 `--all`
+    // 之前读取（DSR-032 决定 9）。
+    if (lower === '--all-namespaces' || value === '-A') {
+      allNamespaces = true
+      continue
+    }
+    if (lower === '--all' || lower === '-a') {
+      all = true
+      continue
+    }
     if (lower.includes('=')) continue
-    if (KUBECTL_SUB_VALUE_FLAGS.has(lower)) { i++; continue }
+    if (KUBECTL_SUB_VALUE_FLAGS.has(lower)) {
+      i++
+      continue
+    }
     if (KUBECTL_SUB_BOOLEAN_FLAGS.has(lower)) continue
     return false
   }
   if (!names.length && !files.length && !all && !allNamespaces) return false
   const scope = [names.join(' '), files.join(' '), all && '--all', allNamespaces && '--all-namespaces']
-    .filter(Boolean).join(' ').trim()
+    .filter(Boolean)
+    .join(' ')
+    .trim()
   return emitRemoteDelete('k8s', scope || 'cluster resources (delete)', options, env)
 }
 
-const KUBECTL_APPLY_VALUE_FLAGS = new Set([...KUBECTL_SUB_VALUE_FLAGS, '-k', '--kustomize',
-  '--prune-allowlist', '--prune-whitelist', '--field-manager', '--cache-dir', '--template', '--validate'])
-const KUBECTL_APPLY_BOOLEAN_FLAGS = new Set([...KUBECTL_SUB_BOOLEAN_FLAGS, '--prune', '--server-dry-run',
-  '--dry-run', '--openapi-patch', '--force-conflicts'])
+const KUBECTL_APPLY_VALUE_FLAGS = new Set([
+  ...KUBECTL_SUB_VALUE_FLAGS,
+  '-k',
+  '--kustomize',
+  '--prune-allowlist',
+  '--prune-whitelist',
+  '--field-manager',
+  '--cache-dir',
+  '--template',
+  '--validate',
+])
+const KUBECTL_APPLY_BOOLEAN_FLAGS = new Set([
+  ...KUBECTL_SUB_BOOLEAN_FLAGS,
+  '--prune',
+  '--server-dry-run',
+  '--dry-run',
+  '--openapi-patch',
+  '--force-conflicts',
+])
 
-/** `kubectl apply --prune` deletes the previously applied objects that are absent
- * from the new manifest set, and `kubectl apply --force` deletes and recreates
- * every object it updates (delete-recreate). Both are deletion facts whose scope
- * states the flag and the manifest target; `--dry-run` stays a preview
- * (DSR-032 决定 9 and the second pass). */
+/** `kubectl apply --prune` 删除此前已应用、但不在新清单集合中的对象，而
+ * `kubectl apply --force` 会删除并重建它更新的每个对象（delete-recreate）。两者都是
+ * 删除事实，其范围陈述该标志与清单目标；`--dry-run` 保持为预览
+ *（DSR-032 决定 9 与第二轮）。 */
 function kubectlApply(rest: Argv, options: CommandOptions, env: CommandEnv) {
   let prune = false
   let force = false
@@ -877,10 +1273,21 @@ function kubectlApply(rest: Argv, options: CommandOptions, env: CommandEnv) {
     if (typeof value !== 'string') return false
     if (!value.startsWith('-')) continue
     const lower = value.toLowerCase()
-    if (lower === '--dry-run' || lower.startsWith('--dry-run=') ||
-      lower === '--server-dry-run' || lower.startsWith('--server-dry-run=')) return false
-    if (lower === '--prune' || lower === '--prune=true') { prune = true; continue }
-    if (lower === '--force' || lower === '--force=true') { force = true; continue }
+    if (
+      lower === '--dry-run' ||
+      lower.startsWith('--dry-run=') ||
+      lower === '--server-dry-run' ||
+      lower.startsWith('--server-dry-run=')
+    )
+      return false
+    if (lower === '--prune' || lower === '--prune=true') {
+      prune = true
+      continue
+    }
+    if (lower === '--force' || lower === '--force=true') {
+      force = true
+      continue
+    }
     if (lower === '-f' || lower === '--filename' || lower.startsWith('--filename=')) {
       const file = lower.startsWith('--filename=') ? value.slice('--filename='.length) : rest[++i]
       if (typeof file !== 'string') return false
@@ -894,7 +1301,10 @@ function kubectlApply(rest: Argv, options: CommandOptions, env: CommandEnv) {
       continue
     }
     if (lower.includes('=')) continue
-    if (KUBECTL_APPLY_VALUE_FLAGS.has(lower)) { i++; continue }
+    if (KUBECTL_APPLY_VALUE_FLAGS.has(lower)) {
+      i++
+      continue
+    }
     if (KUBECTL_APPLY_BOOLEAN_FLAGS.has(lower)) continue
     return false
   }
@@ -903,7 +1313,7 @@ function kubectlApply(rest: Argv, options: CommandOptions, env: CommandEnv) {
   return emitRemoteDelete('k8s', `apply ${marker} ${files.join(' ')}`, options, env)
 }
 
-/** `kubectl replace --force -f <file>` deletes and recreates the manifest objects. */
+/** `kubectl replace --force -f <file>` 删除并重建清单对象。 */
 function kubectlReplace(rest: Argv, options: CommandOptions, env: CommandEnv) {
   let force = false
   const files = []
@@ -913,7 +1323,10 @@ function kubectlReplace(rest: Argv, options: CommandOptions, env: CommandEnv) {
     if (!value.startsWith('-')) continue
     const lower = value.toLowerCase()
     if (lower === '--dry-run' || lower.startsWith('--dry-run=')) return false
-    if (lower === '--force') { force = true; continue }
+    if (lower === '--force') {
+      force = true
+      continue
+    }
     if (lower === '-f' || lower === '--filename' || lower.startsWith('--filename=')) {
       const file = lower.startsWith('--filename=') ? value.slice('--filename='.length) : rest[++i]
       if (typeof file !== 'string') return false
@@ -921,7 +1334,10 @@ function kubectlReplace(rest: Argv, options: CommandOptions, env: CommandEnv) {
       continue
     }
     if (lower.includes('=')) continue
-    if (KUBECTL_SUB_VALUE_FLAGS.has(lower)) { i++; continue }
+    if (KUBECTL_SUB_VALUE_FLAGS.has(lower)) {
+      i++
+      continue
+    }
     if (KUBECTL_SUB_BOOLEAN_FLAGS.has(lower)) continue
     return false
   }
@@ -929,12 +1345,26 @@ function kubectlReplace(rest: Argv, options: CommandOptions, env: CommandEnv) {
   return emitRemoteDelete('k8s', `replace --force ${files.join(' ')}`, options, env)
 }
 
-const KUBECTL_DRAIN_VALUE_FLAGS = new Set(['--timeout', '--grace-period', '--pod-selector', '--selector',
-  '-l', '--chunk-size', '--delete-emptydir-data', '--skip-wait-for-delete-timeout'])
-const KUBECTL_DRAIN_BOOLEAN_FLAGS = new Set(['--force', '--delete-emptydir-data', '--delete-local-data',
-  '--ignore-daemonsets', '--disable-eviction', '--ignore-not-found'])
+const KUBECTL_DRAIN_VALUE_FLAGS = new Set([
+  '--timeout',
+  '--grace-period',
+  '--pod-selector',
+  '--selector',
+  '-l',
+  '--chunk-size',
+  '--delete-emptydir-data',
+  '--skip-wait-for-delete-timeout',
+])
+const KUBECTL_DRAIN_BOOLEAN_FLAGS = new Set([
+  '--force',
+  '--delete-emptydir-data',
+  '--delete-local-data',
+  '--ignore-daemonsets',
+  '--disable-eviction',
+  '--ignore-not-found',
+])
 
-/** `kubectl drain` deletes node pods; modeled only in its explicitly destructive forms. */
+/** `kubectl drain` 删除节点 Pod；仅在其显式破坏性形式下建模。 */
 function kubectlDrain(rest: Argv, options: CommandOptions, env: CommandEnv) {
   const names = []
   let force = false
@@ -942,13 +1372,25 @@ function kubectlDrain(rest: Argv, options: CommandOptions, env: CommandEnv) {
   for (let i = 0; i < rest.length; i++) {
     const value = rest[i]
     if (typeof value !== 'string') return false
-    if (!value.startsWith('-')) { names.push(value); continue }
+    if (!value.startsWith('-')) {
+      names.push(value)
+      continue
+    }
     const lower = value.toLowerCase()
     if (lower === '--dry-run' || lower.startsWith('--dry-run=')) return false
-    if (lower === '--force') { force = true; continue }
-    if (lower === '--delete-emptydir-data' || lower === '--delete-local-data') { emptyDir = true; continue }
+    if (lower === '--force') {
+      force = true
+      continue
+    }
+    if (lower === '--delete-emptydir-data' || lower === '--delete-local-data') {
+      emptyDir = true
+      continue
+    }
     if (lower.includes('=')) continue
-    if (KUBECTL_DRAIN_VALUE_FLAGS.has(lower)) { i++; continue }
+    if (KUBECTL_DRAIN_VALUE_FLAGS.has(lower)) {
+      i++
+      continue
+    }
     if (KUBECTL_DRAIN_BOOLEAN_FLAGS.has(lower)) continue
     return false
   }
@@ -962,7 +1404,10 @@ function kubectlCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     const value = args[index]
     if (typeof value !== 'string') return false
     if (!value.startsWith('-')) break
-    if (value.includes('=')) { index++; continue }
+    if (value.includes('=')) {
+      index++
+      continue
+    }
     const lower = value.toLowerCase()
     if (lower === '--help' || lower === '-h' || lower === '--version') return false
     if (KUBECTL_GLOBAL_VALUE_FLAGS.has(lower)) index += 2
@@ -978,22 +1423,59 @@ function kubectlCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
 
 // --- helm ------------------------------------------------------------------
 
-const HELM_BOOL_FLAGS = new Set(['--wait', '--atomic', '--no-hooks', '--force', '--keep-history',
-  '--reuse-values', '--cleanup-on-fail', '--devel', '--render-subchart-notes', '--skip-crds', '--help', '-h'])
-const HELM_VALUE_FLAGS = new Set(['-n', '--namespace', '--kube-context', '--kubeconfig', '--timeout',
-  '--description', '--max', '--set', '--set-string', '--set-file', '--values', '-f', '--version',
-  '--repo', '--username', '--password', '--ca-file', '--cert-file', '--key-file', '--post-renderer'])
+const HELM_BOOL_FLAGS = new Set([
+  '--wait',
+  '--atomic',
+  '--no-hooks',
+  '--force',
+  '--keep-history',
+  '--reuse-values',
+  '--cleanup-on-fail',
+  '--devel',
+  '--render-subchart-notes',
+  '--skip-crds',
+  '--help',
+  '-h',
+])
+const HELM_VALUE_FLAGS = new Set([
+  '-n',
+  '--namespace',
+  '--kube-context',
+  '--kubeconfig',
+  '--timeout',
+  '--description',
+  '--max',
+  '--set',
+  '--set-string',
+  '--set-file',
+  '--values',
+  '-f',
+  '--version',
+  '--repo',
+  '--username',
+  '--password',
+  '--ca-file',
+  '--cert-file',
+  '--key-file',
+  '--post-renderer',
+])
 
 function helmReleases(args: Argv, start: number) {
   const names = []
   for (let index = start; index < args.length; index++) {
     const value = args[index]
     if (typeof value !== 'string') return null
-    if (!value.startsWith('-')) { names.push(value); continue }
+    if (!value.startsWith('-')) {
+      names.push(value)
+      continue
+    }
     const eq = value.indexOf('=')
     const flag = (eq < 0 ? value : value.slice(0, eq)).toLowerCase()
     if (eq >= 0) continue
-    if (HELM_VALUE_FLAGS.has(flag)) { index++; continue }
+    if (HELM_VALUE_FLAGS.has(flag)) {
+      index++
+      continue
+    }
     if (HELM_BOOL_FLAGS.has(flag)) continue
     return null
   }
@@ -1008,9 +1490,8 @@ function helmCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     if (!names || !names.length) return false
     return emitRemoteDelete('helm', `helm release ${names.join(' ')}`, options, env)
   }
-  // `helm rollback` replaces the live release with an earlier revision; the
-  // manifests dropped relative to the current revision are real deletions, so
-  // it takes the same deletion fact (see the team report for the rationale).
+  // `helm rollback` 用较早的修订替换线上 release；相对于当前修订被丢弃的清单
+  // 是真实删除，因此它采用相同的删除事实（理由见团队报告）。
   if (sub === 'rollback') {
     const names = helmReleases(args, 1)
     if (!names || !names.length) return false
@@ -1025,19 +1506,42 @@ function dockerPositionals(args: Argv) {
   return args.filter((value) => typeof value === 'string' && !value.startsWith('-'))
 }
 
-const DOCKER_GLOBAL_VALUE_FLAGS = new Set(['--context', '--host', '-h', '--config', '--log-level',
-  '--tlscacert', '--tlscert', '--tlskey'])
+const DOCKER_GLOBAL_VALUE_FLAGS = new Set([
+  '--context',
+  '--host',
+  '-h',
+  '--config',
+  '--log-level',
+  '--tlscacert',
+  '--tlscert',
+  '--tlskey',
+])
 const DOCKER_GLOBAL_BOOL_FLAGS = new Set(['--tls', '--tlsverify', '-d', '--debug'])
 
-const COMPOSE_GLOBAL_VALUE_FLAGS = new Set(['-f', '--file', '-p', '--project-name', '--env-file', '--profile',
-  '--project-directory', '--ansi', '--parallel'])
-const COMPOSE_GLOBAL_BOOL_FLAGS = new Set(['--compatibility', '--verbose', '--no-ansi', '--tls',
-  '--tlsverify', '--dry-run'])
+const COMPOSE_GLOBAL_VALUE_FLAGS = new Set([
+  '-f',
+  '--file',
+  '-p',
+  '--project-name',
+  '--env-file',
+  '--profile',
+  '--project-directory',
+  '--ansi',
+  '--parallel',
+])
+const COMPOSE_GLOBAL_BOOL_FLAGS = new Set([
+  '--compatibility',
+  '--verbose',
+  '--no-ansi',
+  '--tls',
+  '--tlsverify',
+  '--dry-run',
+])
 
-/** `docker compose down` / `docker-compose down` removes containers only unless it
- * carries the volume switch: `-v`, `--volumes`, or a `down` short-flag cluster
- * containing `v` (`-vt`) then removes the named volumes and their data. A plain
- * `down`, `ps`, `up` and every other subcommand stay free (DSR-032 second pass). */
+/** `docker compose down` / `docker-compose down` 只移除容器，除非它携带卷开关：
+ * `-v`、`--volumes`，或包含 `v` 的 `down` 短标志聚簇（`-vt`）会连同命名卷及其
+ * 数据一起移除。普通的 `down`、`ps`、`up` 及其他每个子命令保持放行
+ *（DSR-032 第二轮）。 */
 function composeDownVolumes(args: Argv, program: string, options: CommandOptions, env: CommandEnv) {
   let index = 0
   while (index < args.length) {
@@ -1046,9 +1550,18 @@ function composeDownVolumes(args: Argv, program: string, options: CommandOptions
     if (!value.startsWith('-')) break
     const eq = value.indexOf('=')
     const flag = (eq < 0 ? value : value.slice(0, eq)).toLowerCase()
-    if (eq >= 0) { index++; continue }
-    if (COMPOSE_GLOBAL_VALUE_FLAGS.has(flag)) { index += 2; continue }
-    if (COMPOSE_GLOBAL_BOOL_FLAGS.has(flag)) { index++; continue }
+    if (eq >= 0) {
+      index++
+      continue
+    }
+    if (COMPOSE_GLOBAL_VALUE_FLAGS.has(flag)) {
+      index += 2
+      continue
+    }
+    if (COMPOSE_GLOBAL_BOOL_FLAGS.has(flag)) {
+      index++
+      continue
+    }
     return false
   }
   const sub = lowerWord(args[index])
@@ -1057,7 +1570,10 @@ function composeDownVolumes(args: Argv, program: string, options: CommandOptions
   for (let cursor = index + 1; cursor < args.length; cursor++) {
     const value = args[cursor]
     if (typeof value !== 'string') return false
-    if (value === '--volumes' || value === '--volumes=true') { volumes = true; continue }
+    if (value === '--volumes' || value === '--volumes=true') {
+      volumes = true
+      continue
+    }
     if (value.startsWith('--')) continue
     if (/^-[A-Za-z]+$/u.test(value) && value.slice(1).includes('v')) volumes = true
   }
@@ -1081,24 +1597,26 @@ function dockerCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   if (first === 'system' && second === 'prune') return emitRemoteDelete('docker', 'docker system (prune)', options, env)
   if (first === 'system' && second === 'reset') return emitRemoteDelete('docker', 'docker system (reset)', options, env)
   if (first === 'volume' && second === 'prune') return emitRemoteDelete('docker', 'docker volume (prune)', options, env)
-  // `docker volume create` is additive; it must never produce a deletion fact.
+  // `docker volume create` 是增量操作；它绝不能产生删除事实。
   if (first === 'volume' && second === 'create') return false
-  if ((first === 'container' || first === 'image' || first === 'network' || first === 'builder') &&
-    second === 'prune') {
+  if (
+    (first === 'container' || first === 'image' || first === 'network' || first === 'builder') &&
+    second === 'prune'
+  ) {
     return emitRemoteDelete('docker', `docker ${first} (prune)`, options, env)
   }
   if (first === 'volume' && second === 'rm') {
     const tail = rest.slice(2)
     const volumes = dockerPositionals(tail)
     if (volumes.length) return emitRemoteDelete('docker', `volume ${volumes.join(' ')}`, options, env)
-    // No volume operand at all is a usage error; a dynamic operand still expresses
-    // a real deletion attempt (DSR-031 決定 5).
+    // 完全没有卷操作数是用法错误；动态操作数仍表达一次真实的删除尝试
+    //（DSR-031 決定 5）。
     if (tail.some((value) => value === null)) {
       return emitRemoteDelete('docker', 'docker volume rm (selection not literal)', options, env)
     }
     return false
   }
-  // `rmi`/`rm` are modeled only in their scripted, non-interactive `-f` form.
+  // `rmi`/`rm` 仅在其脚本化、非交互的 `-f` 形式下建模。
   if ((first === 'rmi' || first === 'rm') && rest.some((value) => value === '-f' || value === '--force')) {
     const tail = rest.slice(1)
     const targets = dockerPositionals(tail)
@@ -1115,14 +1633,22 @@ function dockerCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
 // --- terraform -------------------------------------------------------------
 
 function terraformCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
-  // Help/version probes are read-only wherever they appear in the line.
-  if (args.some((value) => typeof value === 'string' && ['--help', '-help', '-h', '--version', '-version', '-v'].includes(value))) return false
+  // help/version 探测无论出现在行内何处都是只读的。
+  if (
+    args.some(
+      (value) => typeof value === 'string' && ['--help', '-help', '-h', '--version', '-version', '-v'].includes(value),
+    )
+  )
+    return false
   let index = 0
   while (index < args.length) {
     const value = args[index]
     if (typeof value !== 'string') return false
     if (!value.startsWith('-')) break
-    if (value.includes('=')) { index++; continue }
+    if (value.includes('=')) {
+      index++
+      continue
+    }
     return false
   }
   const sub = lowerWord(args[index])
@@ -1133,7 +1659,7 @@ function terraformCommand(args: Argv, options: CommandOptions, env: CommandEnv) 
     if (addresses.length) {
       return emitRemoteDelete('terraform', `terraform state rm ${addresses.join(' ')}`, options, env)
     }
-    // No address is a usage error; a dynamic address is still deletion intent.
+    // 没有地址是用法错误；动态地址仍属于删除意图。
     if (tail.some((value) => value === null)) {
       return emitRemoteDelete('terraform', 'terraform state rm (selection not literal)', options, env)
     }
@@ -1142,24 +1668,43 @@ function terraformCommand(args: Argv, options: CommandOptions, env: CommandEnv) 
   if (sub === 'workspace' && lowerWord(args[index + 1]) === 'delete') {
     const nameRaw = args[index + 2]
     const name = typeof nameRaw === 'string' && !nameRaw.startsWith('-') ? nameRaw : ''
-    return emitRemoteDelete('terraform',
+    return emitRemoteDelete(
+      'terraform',
       name ? `terraform workspace delete ${name}` : 'terraform workspace delete (current workspace)',
-      options, env)
+      options,
+      env,
+    )
   }
   if (sub === 'apply' && args.some((value) => typeof value === 'string' && value.toLowerCase() === '-destroy')) {
     return emitRemoteDelete('terraform', 'terraform state (destroy via apply)', options, env)
   }
-  // `force-unlock` releases a stale lock only; it destroys nothing.
+  // `force-unlock` 只释放陈旧的锁；它不摧毁任何东西。
   return false
 }
 
-// --- transfers (scp) -------------------------------------------------------
+// --- 传输（scp） -------------------------------------------------------------
 
-const SCP_BOOL_FLAGS = new Set(['-r', '-p', '-q', '-v', '-C', '-3', '-4', '-6', '-B', '-T', '-O', '-X',
-  '-x', '-A', '-d', '-s'])
+const SCP_BOOL_FLAGS = new Set([
+  '-r',
+  '-p',
+  '-q',
+  '-v',
+  '-C',
+  '-3',
+  '-4',
+  '-6',
+  '-B',
+  '-T',
+  '-O',
+  '-X',
+  '-x',
+  '-A',
+  '-d',
+  '-s',
+])
 const SCP_VALUE_FLAGS = new Set(['-P', '-i', '-o', '-F', '-l', '-S', '-c', '-J', '-D'])
 
-/** `[user@]host:path` and `[ipv6]:path`; a Windows drive prefix stays local. */
+/** `[user@]host:path` 与 `[ipv6]:path`；Windows 盘符前缀保持为本地。 */
 function isRemoteSpec(value: unknown) {
   if (typeof value !== 'string') return false
   if (/^[A-Za-z]:[\\/]/u.test(value)) return false
@@ -1174,9 +1719,9 @@ function isRemoteSpec(value: unknown) {
 }
 
 /**
- * Value of `-b` in an sftp command line, separated or attached.
- * `undefined` when absent, `null` when present with a non-literal value, and
- * `'-'` when explicitly stdin (DSR-032 决定 5).
+ * sftp 命令行中 `-b` 的值，分离或紧贴。
+ * 缺失时为 `undefined`，存在但值非字面量时为 `null`，显式 stdin 时为 `'-'`
+ *（DSR-032 决定 5）。
  */
 function transferFlagValue(args: Argv, short: string, long: string | undefined) {
   for (let index = 0; index < args.length; index++) {
@@ -1211,10 +1756,16 @@ function scpOperands(args: Argv) {
       }
       return operands
     }
-    if (value === '-' || !value.startsWith('-')) { operands.push(value); continue }
+    if (value === '-' || !value.startsWith('-')) {
+      operands.push(value)
+      continue
+    }
     if (SCP_BOOL_FLAGS.has(value)) continue
-    if (SCP_VALUE_FLAGS.has(value)) { index++; continue }
-    // Attached short forms: `-P22`, `-i~/.ssh/id_ed25519`, `-oOption=value`, `-rp`.
+    if (SCP_VALUE_FLAGS.has(value)) {
+      index++
+      continue
+    }
+    // 紧贴的短形式：`-P22`、`-i~/.ssh/id_ed25519`、`-oOption=value`、`-rp`。
     if (value.length > 2 && !value.startsWith('--')) {
       if (SCP_VALUE_FLAGS.has(value.slice(0, 2))) continue
       if ([...value.slice(1)].every((letter) => SCP_BOOL_FLAGS.has(`-${letter}`))) continue
@@ -1225,11 +1776,9 @@ function scpOperands(args: Argv) {
 }
 
 /**
- * `scp` reads its local sources in the upload direction; that read is a
- * `read-content` fact and the caller's credential rule decides what happens
- * next. The `-i` identity file is ordinary authentication input with no
- * outward transfer, so it produces nothing (the first pass modeled it as a
- * read; CSN exempts the same form).
+ * `scp` 在上传方向读取其本地源；该读取是 `read-content` 事实，接下来发生什么由
+ * 调用方的凭据规则决定。`-i` 身份文件是普通的认证输入，没有向外传输，因此它什么都
+ * 不产生（第一轮曾把它建模为读取；CSN 豁免相同形式）。
  */
 function scpCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   if (isPreview(args)) return false
@@ -1246,16 +1795,20 @@ function scpCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
 }
 
 /**
- * `sftp` batch mode executes commands that may upload credentials or delete
- * remote files, so an explicit `-b <batchfile>` (or `-b -` / a heredoc feeding
- * stdin) is an `unverified-effect` candidate whose scope names the batch. An
- * interactive `sftp host` stays a gap. `-i <file>` is authentication input and
- * produces no read fact, matching `scp`.
+ * `sftp` 批处理模式会执行可能上传凭据或删除远程文件的命令，因此显式的
+ * `-b <batchfile>`（或 `-b -` / 喂入 stdin 的 heredoc）是 `unverified-effect`
+ * 风险候选，其范围命名该批次。交互式 `sftp host` 保持为 gap。`-i <file>` 是认证
+ * 输入，不产生读取事实，与 `scp` 一致。
  */
 function sftpCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   if (isPreview(args)) return false
-  if (args.some((value) => typeof value === 'string' &&
-    (value === '-V' || value === '-h' || value === '--version' || value === '--help'))) return false
+  if (
+    args.some(
+      (value) =>
+        typeof value === 'string' && (value === '-V' || value === '-h' || value === '--version' || value === '--help'),
+    )
+  )
+    return false
   const batch = transferFlagValue(args, '-b', '--batchfile')
   let batchScope
   if (typeof batch === 'string') batchScope = batch === '-' ? 'sftp batch (stdin)' : `sftp batch ${batch}`
@@ -1267,24 +1820,55 @@ function sftpCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     if (heredocs.length) batchScope = 'sftp batch (stdin heredoc)'
   }
   if (batchScope) {
-    env.candidate('unverified-effect', 'SFTP batch may upload credentials or delete remote files',
-      [batchScope], options.origin)
+    env.candidate(
+      'unverified-effect',
+      'SFTP batch may upload credentials or delete remote files',
+      [batchScope],
+      options.origin,
+    )
     return true
   }
   return false
 }
 
-// --- azcopy / data-warehouse clients (DSR-032 决定 9) ----------------------
+// --- azcopy / 数据仓库客户端（DSR-032 决定 9） -------------------------------
 
-const AZCOPY_VALUE_FLAGS = new Set(['--log-level', '--output-type', '--output-level', '--cap-mbps', '--cmd',
-  '--from-to', '--include-pattern', '--exclude-pattern', '--include-path', '--exclude-path',
-  '--include-regex', '--exclude-regex', '--list-of-files', '--block-size-mb', '--trusted-microsoft-suffixes',
-  '--s2s-preserve-access-tier', '--s2s-detect-source-changed'])
-const AZCOPY_BOOL_FLAGS = new Set(['-r', '--recursive', '--delete', '--version', '-h', '--help', '--overwrite',
-  '--put-md5', '--check-md5', '--preserve-smb-permissions', '--preserve-permissions', '--decompress'])
+const AZCOPY_VALUE_FLAGS = new Set([
+  '--log-level',
+  '--output-type',
+  '--output-level',
+  '--cap-mbps',
+  '--cmd',
+  '--from-to',
+  '--include-pattern',
+  '--exclude-pattern',
+  '--include-path',
+  '--exclude-path',
+  '--include-regex',
+  '--exclude-regex',
+  '--list-of-files',
+  '--block-size-mb',
+  '--trusted-microsoft-suffixes',
+  '--s2s-preserve-access-tier',
+  '--s2s-detect-source-changed',
+])
+const AZCOPY_BOOL_FLAGS = new Set([
+  '-r',
+  '--recursive',
+  '--delete',
+  '--version',
+  '-h',
+  '--help',
+  '--overwrite',
+  '--put-md5',
+  '--check-md5',
+  '--preserve-smb-permissions',
+  '--preserve-permissions',
+  '--decompress',
+])
 
-/** `azcopy remove <remote>` and `azcopy sync --delete <src> <remote dst>` destroy
- * remote data; `azcopy list`/`copy` and local destinations stay free. */
+/** `azcopy remove <remote>` 与 `azcopy sync --delete <src> <remote dst>` 摧毁远程
+ * 数据；`azcopy list`/`copy` 与本地目标保持放行。 */
 function azcopyCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   if (isPreview(args)) return false
   let index = 0
@@ -1295,9 +1879,18 @@ function azcopyCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     if (value === '-h' || value === '--help' || value === '--version') return false
     const eq = value.indexOf('=')
     const flag = (eq < 0 ? value : value.slice(0, eq)).toLowerCase()
-    if (eq >= 0) { index++; continue }
-    if (AZCOPY_VALUE_FLAGS.has(flag)) { index += 2; continue }
-    if (AZCOPY_BOOL_FLAGS.has(flag)) { index++; continue }
+    if (eq >= 0) {
+      index++
+      continue
+    }
+    if (AZCOPY_VALUE_FLAGS.has(flag)) {
+      index += 2
+      continue
+    }
+    if (AZCOPY_BOOL_FLAGS.has(flag)) {
+      index++
+      continue
+    }
     return false
   }
   const sub = lowerWord(args[index])
@@ -1326,8 +1919,9 @@ function supabaseCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   const first = typeof args[0] === 'string' ? args[0].toLowerCase() : ''
   const second = typeof args[1] === 'string' ? args[1].toLowerCase() : ''
   if (first === 'db' && second === 'reset') return emitRemoteDelete('supabase', 'supabase db reset', options, env)
-  if (first === 'migration' && second === 'down') return emitRemoteDelete('supabase', 'supabase migration down', options, env)
-  // DSR-032 second pass: `supabase storage rm` deletes storage objects.
+  if (first === 'migration' && second === 'down')
+    return emitRemoteDelete('supabase', 'supabase migration down', options, env)
+  // DSR-032 第二轮：`supabase storage rm` 删除存储对象。
   if (first === 'storage' && second === 'rm') {
     const names = collectNames(args, 2, SUPABASE_VALUE_FLAGS, SUPABASE_BOOL_FLAGS)
     if (!names || !names.length) return false
@@ -1336,9 +1930,23 @@ function supabaseCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   return false
 }
 
-const DATABRICKS_VALUE_FLAGS = new Set(['-p', '--profile', '-t', '--target', '--host', '--token',
-  '--cluster-id', '-c', '--config-file', '-o', '--output', '--log-file', '--log-level', '--debug-level',
-  '--progress-format'])
+const DATABRICKS_VALUE_FLAGS = new Set([
+  '-p',
+  '--profile',
+  '-t',
+  '--target',
+  '--host',
+  '--token',
+  '--cluster-id',
+  '-c',
+  '--config-file',
+  '-o',
+  '--output',
+  '--log-file',
+  '--log-level',
+  '--debug-level',
+  '--progress-format',
+])
 const DATABRICKS_BOOL_FLAGS = new Set(['--debug', '--verbose'])
 const DATABRICKS_FS_VALUE_FLAGS = new Set<string>()
 const DATABRICKS_FS_BOOL_FLAGS = new Set(['-r', '--recursive'])
@@ -1353,20 +1961,20 @@ function databricksCommand(args: Argv, options: CommandOptions, env: CommandEnv)
   if (first === 'bundle' && second === 'destroy') {
     return emitRemoteDelete('databricks', 'databricks bundle destroy', options, env)
   }
-  // DSR-032 second pass: `databricks fs rm` deletes DBFS / Unity Catalog Volume data.
+  // DSR-032 第二轮：`databricks fs rm` 删除 DBFS / Unity Catalog Volume 数据。
   if (first === 'fs' && second === 'rm') {
     const tail = rest.slice(2)
     const names = collectNames(tail, 0, DATABRICKS_FS_VALUE_FLAGS, DATABRICKS_FS_BOOL_FLAGS)
     if (!names || !names.length) return false
     const recursive = tail.some((value) => value === '-r' || value === '--recursive')
-    const scope = names.map((name) => recursive ? `${name}/** (recursive)` : name).join(' ')
+    const scope = names.map((name) => (recursive ? `${name}/** (recursive)` : name)).join(' ')
     return emitRemoteDelete('databricks', `databricks fs rm ${scope}`, options, env)
   }
   return false
 }
 
-/** `snowsql -q "<sql>"`: only a literal DROP/TRUNCATE/DELETE-without-WHERE query
- * is destructive; anything else stays a gap. */
+/** `snowsql -q "<sql>"`：只有字面量的 DROP/TRUNCATE/不带 WHERE 的 DELETE 查询
+ * 才是破坏性的；其他任何内容保持为 gap。 */
 function snowsqlCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   if (isPreview(args)) return false
   const queries = []
@@ -1387,24 +1995,67 @@ function snowsqlCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   return true
 }
 
-// --- bq / pulumi / mc (DSR-032 second pass) ---------------------------------
+// --- bq / pulumi / mc（DSR-032 第二轮） ---------------------------------------
 
-const BQ_VALUE_FLAGS = new Set(['-p', '--project_id', '--project-id', '--location', '--format', '--api',
-  '--headless', '--max_rows', '--max_rows_per_page', '--job_id', '--apilog', '--job_property',
-  '--service_account', '--service_account_credential_file', '--discovery_file', '--iam_token',
-  '--dataset_id', '--table_id', '--use_legacy_sql'])
-const BQ_BOOL_FLAGS = new Set(['-q', '--quiet', '--synchronous', '--batch', '--debug',
-  '--enable_reservation', '--fingerprint_job_id'])
-const BQ_RM_BOOL_FLAGS = new Set([...BQ_BOOL_FLAGS, '-f', '--force', '-r', '--recursive', '-t', '--table',
-  '-d', '--dataset', '--transfer_config', '--reservation'])
+const BQ_VALUE_FLAGS = new Set([
+  '-p',
+  '--project_id',
+  '--project-id',
+  '--location',
+  '--format',
+  '--api',
+  '--headless',
+  '--max_rows',
+  '--max_rows_per_page',
+  '--job_id',
+  '--apilog',
+  '--job_property',
+  '--service_account',
+  '--service_account_credential_file',
+  '--discovery_file',
+  '--iam_token',
+  '--dataset_id',
+  '--table_id',
+  '--use_legacy_sql',
+])
+const BQ_BOOL_FLAGS = new Set([
+  '-q',
+  '--quiet',
+  '--synchronous',
+  '--batch',
+  '--debug',
+  '--enable_reservation',
+  '--fingerprint_job_id',
+])
+const BQ_RM_BOOL_FLAGS = new Set([
+  ...BQ_BOOL_FLAGS,
+  '-f',
+  '--force',
+  '-r',
+  '--recursive',
+  '-t',
+  '--table',
+  '-d',
+  '--dataset',
+  '--transfer_config',
+  '--reservation',
+])
 
-/** `bq rm [-r] <dataset|table>` and `bq query "<destructive SQL>"`. `bq ls`,
- * `bq show`, `bq query "SELECT …"` and every `--dry_run` stay free. */
+/** `bq rm [-r] <dataset|table>` 与 `bq query "<destructive SQL>"`。`bq ls`、
+ * `bq show`、`bq query "SELECT …"` 以及所有 `--dry_run` 保持放行。 */
 function bqCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   if (isPreview(args)) return false
-  if (args.some((value) => typeof value === 'string' &&
-    (value === '--dry_run' || value.startsWith('--dry_run=') ||
-      value === '--dry-run' || value.startsWith('--dry-run=')))) return false
+  if (
+    args.some(
+      (value) =>
+        typeof value === 'string' &&
+        (value === '--dry_run' ||
+          value.startsWith('--dry_run=') ||
+          value === '--dry-run' ||
+          value.startsWith('--dry-run=')),
+    )
+  )
+    return false
   const start = skipGlobalFlags(args, BQ_VALUE_FLAGS, BQ_BOOL_FLAGS)
   if (start === null) return false
   const rest = args.slice(start)
@@ -1414,12 +2065,12 @@ function bqCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     const names = collectNames(tail, 0, BQ_VALUE_FLAGS, BQ_RM_BOOL_FLAGS)
     if (!names || !names.length) return false
     const recursive = tail.some((value) => value === '-r' || value === '--recursive')
-    const scope = names.map((name) => recursive ? `${name}/** (recursive)` : name).join(' ')
+    const scope = names.map((name) => (recursive ? `${name}/** (recursive)` : name)).join(' ')
     return emitRemoteDelete('bigquery', `bq rm ${scope}`, options, env)
   }
   if (sub !== 'query') return false
-  // `bq query` takes the statement as a positional operand; stdin-fed SQL
-  // (`bq query < file.sql`) is not literal here and stays a gap.
+  // `bq query` 把语句作为位置操作数；stdin 喂入的 SQL
+  //（`bq query < file.sql`）在这里不是字面量，保持为 gap。
   const names = collectNames(rest.slice(1), 0, BQ_VALUE_FLAGS, BQ_BOOL_FLAGS)
   if (!names || !names.length) return false
   const scopes = sqlDestructiveScopes([names.join(' ')])
@@ -1430,13 +2081,41 @@ function bqCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   return true
 }
 
-const PULUMI_VALUE_FLAGS = new Set(['-s', '--stack', '--cwd', '-C', '--color', '--logfile', '--logflow',
-  '--logtostderr', '--logverbose', '--profiling', '--otel', '--tracing'])
-const PULUMI_BOOL_FLAGS = new Set(['-y', '--yes', '-f', '--force', '--preserve-config', '--remove',
-  '--non-interactive', '--json', '-v', '--verbose', '-d', '--debug', '-t', '--trace', '-h', '--help'])
+const PULUMI_VALUE_FLAGS = new Set([
+  '-s',
+  '--stack',
+  '--cwd',
+  '-C',
+  '--color',
+  '--logfile',
+  '--logflow',
+  '--logtostderr',
+  '--logverbose',
+  '--profiling',
+  '--otel',
+  '--tracing',
+])
+const PULUMI_BOOL_FLAGS = new Set([
+  '-y',
+  '--yes',
+  '-f',
+  '--force',
+  '--preserve-config',
+  '--remove',
+  '--non-interactive',
+  '--json',
+  '-v',
+  '--verbose',
+  '-d',
+  '--debug',
+  '-t',
+  '--trace',
+  '-h',
+  '--help',
+])
 
-/** `pulumi stack rm [stack]` removes the stack and its history; a stack named by
- * `-s/--stack` or by the positional operand. `pulumi stack ls` stays free. */
+/** `pulumi stack rm [stack]` 移除该 stack 及其历史；stack 可由
+ * `-s/--stack` 或位置操作数指定。`pulumi stack ls` 保持放行。 */
 function pulumiCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   if (isPreview(args)) return false
   const start = skipGlobalFlags(args, PULUMI_VALUE_FLAGS, PULUMI_BOOL_FLAGS)
@@ -1450,13 +2129,38 @@ function pulumiCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   return emitRemoteDelete('pulumi', `pulumi stack rm ${names.join(' ')}`, options, env)
 }
 
-const MC_VALUE_FLAGS = new Set(['-C', '--config-dir', '--limit-upload', '--limit-download', '--older-than',
-  '--newer-than', '--storage-class', '--attr', '--encrypt-key', '--exclude', '--include'])
-const MC_BOOL_FLAGS = new Set(['-q', '--quiet', '--no-color', '--json', '--debug', '-r', '--recursive',
-  '--force', '--dangerous', '--versions', '--bypass', '--watch', '-w', '--insecure'])
+const MC_VALUE_FLAGS = new Set([
+  '-C',
+  '--config-dir',
+  '--limit-upload',
+  '--limit-download',
+  '--older-than',
+  '--newer-than',
+  '--storage-class',
+  '--attr',
+  '--encrypt-key',
+  '--exclude',
+  '--include',
+])
+const MC_BOOL_FLAGS = new Set([
+  '-q',
+  '--quiet',
+  '--no-color',
+  '--json',
+  '--debug',
+  '-r',
+  '--recursive',
+  '--force',
+  '--dangerous',
+  '--versions',
+  '--bypass',
+  '--watch',
+  '-w',
+  '--insecure',
+])
 
-/** `mc rb <alias/bucket>` removes a bucket; `mc rm [-r] <target>` removes objects.
- * `mc ls`, `mc cp`, `mc stat` and the other read/copy verbs stay free. */
+/** `mc rb <alias/bucket>` 移除一个 bucket；`mc rm [-r] <target>` 移除对象。
+ * `mc ls`、`mc cp`、`mc stat` 及其他读取/复制动词保持放行。 */
 function mcCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   if (isPreview(args)) return false
   if (args.some((value) => value === '--version' || value === '--help' || value === '-h')) return false
@@ -1473,7 +2177,7 @@ function mcCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   return emitRemoteDelete('minio', `mc ${sub} ${scope}`, options, env)
 }
 
-// --- shared flag/operand helpers -------------------------------------------
+// --- 共享的 flag/操作数助手 ---------------------------------------------------
 
 function flagName(value: string) {
   const eq = value.indexOf('=')
@@ -1481,13 +2185,16 @@ function flagName(value: string) {
   return raw.startsWith('--') ? raw.toLowerCase() : raw
 }
 
-/** Positional operands while consuming the flags this table knows (`null` when unsure). */
+/** 在消费本表已知标志的同时收集位置操作数（不确定时返回 `null`）。 */
 function collectNames(args: Argv, start: number, valueFlags: Set<string>, boolFlags: Set<string>) {
   const names = []
   for (let index = start; index < args.length; index++) {
     const value = args[index]
     if (typeof value !== 'string') return null
-    if (value === '-' || !value.startsWith('-')) { names.push(value); continue }
+    if (value === '-' || !value.startsWith('-')) {
+      names.push(value)
+      continue
+    }
     const eq = value.indexOf('=')
     const flag = flagName(value)
     if (eq >= 0) {
@@ -1495,13 +2202,16 @@ function collectNames(args: Argv, start: number, valueFlags: Set<string>, boolFl
       return null
     }
     if (boolFlags.has(flag)) continue
-    if (valueFlags.has(flag)) { index++; continue }
+    if (valueFlags.has(flag)) {
+      index++
+      continue
+    }
     return null
   }
   return names
 }
 
-// --- gh (GitHub CLI) -------------------------------------------------------
+// --- gh（GitHub CLI） ---------------------------------------------------------
 
 const GH_VALUE_FLAGS = new Set(['-R', '--repo', '--hostname', '--git-protocol'])
 const GH_BOOL_FLAGS = new Set(['--yes', '-y', '--cleanup-tag', '--verbose', '--debug'])
@@ -1511,7 +2221,10 @@ function ghTargets(args: Argv, start: number) {
   for (let index = start; index < args.length; index++) {
     const value = args[index]
     if (typeof value !== 'string') return null
-    if (value === '-' || !value.startsWith('-')) { names.push(value); continue }
+    if (value === '-' || !value.startsWith('-')) {
+      names.push(value)
+      continue
+    }
     const eq = value.indexOf('=')
     const flag = flagName(value)
     if (eq >= 0) {
@@ -1534,18 +2247,35 @@ function ghTargets(args: Argv, start: number) {
   return names
 }
 
-const GH_API_VALUE_FLAGS = new Set(['-H', '--header', '-f', '--raw-field', '-F', '--field', '--input',
-  '--jq', '-q', '--template', '-t', '--hostname', '--cache', '--cache-ttl'])
+const GH_API_VALUE_FLAGS = new Set([
+  '-H',
+  '--header',
+  '-f',
+  '--raw-field',
+  '-F',
+  '--field',
+  '--input',
+  '--jq',
+  '-q',
+  '--template',
+  '-t',
+  '--hostname',
+  '--cache',
+  '--cache-ttl',
+])
 const GH_API_BOOL_FLAGS = new Set(['--paginate', '--slurp', '--silent', '-i', '--include', '--verbose'])
 
-/** `gh api -X DELETE <path>` deletes the addressed resource; an ambiguous parse is a gap. */
+/** `gh api -X DELETE <path>` 删除被寻址的资源；解析含糊时保持为 gap。 */
 function ghApiCommand(rest: Argv, options: CommandOptions, env: CommandEnv) {
   let method
   const positionals = []
   for (let index = 0; index < rest.length; index++) {
     const value = rest[index]
     if (typeof value !== 'string') return false
-    if (value === '-' || !value.startsWith('-')) { positionals.push(value); continue }
+    if (value === '-' || !value.startsWith('-')) {
+      positionals.push(value)
+      continue
+    }
     if (value.length > 2 && value.startsWith('-X') && !value.includes('=')) {
       method = value.slice(2).toUpperCase()
       continue
@@ -1563,7 +2293,10 @@ function ghApiCommand(rest: Argv, options: CommandOptions, env: CommandEnv) {
       return false
     }
     if (GH_API_BOOL_FLAGS.has(flag)) continue
-    if (GH_API_VALUE_FLAGS.has(flag)) { index++; continue }
+    if (GH_API_VALUE_FLAGS.has(flag)) {
+      index++
+      continue
+    }
     return false
   }
   if (method !== 'DELETE') return false
@@ -1590,16 +2323,48 @@ function ghCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   return false
 }
 
-// --- backup tools (restic, borg, rclone, velero) ---------------------------
+// --- 备份工具（restic、borg、rclone、velero） ---------------------------------
 
-const RESTIC_VALUE_FLAGS = new Set(['-r', '--repo', '--repository-file', '--password-file', '-p',
-  '--key-hint', '--cacert', '--capath', '--tls-client-cert', '--limit-download', '--limit-upload',
-  '--pack-size', '--option', '--host', '--tag', '--keep-last', '--keep-hourly', '--keep-daily',
-  '--keep-weekly', '--keep-monthly', '--keep-yearly', '--keep-within', '--keep-within-hourly',
-  '--keep-within-daily', '--keep-within-weekly', '--keep-within-monthly', '--keep-within-yearly',
-  '--keep-tag'])
-const RESTIC_BOOL_FLAGS = new Set(['--json', '--verbose', '-v', '--quiet', '--no-lock', '--compact',
-  '--repair', '--prune'])
+const RESTIC_VALUE_FLAGS = new Set([
+  '-r',
+  '--repo',
+  '--repository-file',
+  '--password-file',
+  '-p',
+  '--key-hint',
+  '--cacert',
+  '--capath',
+  '--tls-client-cert',
+  '--limit-download',
+  '--limit-upload',
+  '--pack-size',
+  '--option',
+  '--host',
+  '--tag',
+  '--keep-last',
+  '--keep-hourly',
+  '--keep-daily',
+  '--keep-weekly',
+  '--keep-monthly',
+  '--keep-yearly',
+  '--keep-within',
+  '--keep-within-hourly',
+  '--keep-within-daily',
+  '--keep-within-weekly',
+  '--keep-within-monthly',
+  '--keep-within-yearly',
+  '--keep-tag',
+])
+const RESTIC_BOOL_FLAGS = new Set([
+  '--json',
+  '--verbose',
+  '-v',
+  '--quiet',
+  '--no-lock',
+  '--compact',
+  '--repair',
+  '--prune',
+])
 
 function resticCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   if (isPreview(args) || args.includes('-n')) return false
@@ -1615,27 +2380,51 @@ function resticCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
       index += 2
       continue
     }
-    if (value.startsWith('--repo=')) { repo = value.slice('--repo='.length); index++; continue }
-    if (RESTIC_BOOL_FLAGS.has(flagName(value)) || value === '--prune') { index++; continue }
-    if (RESTIC_VALUE_FLAGS.has(flagName(value))) { index += 2; continue }
+    if (value.startsWith('--repo=')) {
+      repo = value.slice('--repo='.length)
+      index++
+      continue
+    }
+    if (RESTIC_BOOL_FLAGS.has(flagName(value)) || value === '--prune') {
+      index++
+      continue
+    }
+    if (RESTIC_VALUE_FLAGS.has(flagName(value))) {
+      index += 2
+      continue
+    }
     return false
   }
   const sub = lowerWord(args[index])
   const suffix = repo ? ` (repo ${repo})` : ''
   if (sub === 'prune') return emitRemoteDelete('restic', `restic prune${suffix}`, options, env)
   if (sub === 'forget') {
-    const pruning = args.some((value) => typeof value === 'string' &&
-      (value === '--prune' || value.startsWith('--prune=')))
+    const pruning = args.some(
+      (value) => typeof value === 'string' && (value === '--prune' || value.startsWith('--prune=')),
+    )
     if (!pruning) return false
     return emitRemoteDelete('restic', `restic forget --prune${suffix}`, options, env)
   }
   return false
 }
 
-const BORG_BOOL_FLAGS = new Set(['-v', '--verbose', '--debug', '--show-rc', '--info', '--warning',
-  '--error', '--critical', '--progress', '--bypass-lock', '--stats', '--list', '--dry-run', '-n'])
-const BORG_VALUE_FLAGS = new Set(['--remote-path', '--remote-user', '--rsh', '--umask', '--lock-wait',
-  '--log-json'])
+const BORG_BOOL_FLAGS = new Set([
+  '-v',
+  '--verbose',
+  '--debug',
+  '--show-rc',
+  '--info',
+  '--warning',
+  '--error',
+  '--critical',
+  '--progress',
+  '--bypass-lock',
+  '--stats',
+  '--list',
+  '--dry-run',
+  '-n',
+])
+const BORG_VALUE_FLAGS = new Set(['--remote-path', '--remote-user', '--rsh', '--umask', '--lock-wait', '--log-json'])
 
 function borgCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   if (isPreview(args) || args.includes('-n')) return false
@@ -1644,8 +2433,14 @@ function borgCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     const value = args[index]
     if (typeof value !== 'string') return false
     if (!value.startsWith('-')) break
-    if (BORG_BOOL_FLAGS.has(value)) { index++; continue }
-    if (BORG_VALUE_FLAGS.has(value)) { index += 2; continue }
+    if (BORG_BOOL_FLAGS.has(value)) {
+      index++
+      continue
+    }
+    if (BORG_VALUE_FLAGS.has(value)) {
+      index += 2
+      continue
+    }
     return false
   }
   const sub = lowerWord(args[index])
@@ -1654,7 +2449,7 @@ function borgCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     const tail = args.slice(index + 1)
     const names = collectNames(tail, 0, BORG_VALUE_FLAGS, BORG_BOOL_FLAGS)
     if (names && names.length) return emitRemoteDelete('borg', `borg delete ${names[0]}`, options, env)
-    // No repository operand is a usage error; a dynamic one is deletion intent.
+    // 没有仓库操作数是用法错误；动态操作数属于删除意图。
     if (tail.some((value) => value === null)) {
       return emitRemoteDelete('borg', 'borg delete (selection not literal)', options, env)
     }
@@ -1663,15 +2458,56 @@ function borgCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   return false
 }
 
-const RCLONE_VALUE_FLAGS = new Set(['--config', '--log-file', '--log-level', '--stats', '--stats-unit',
-  '--transfers', '--checkers', '--bwlimit', '--max-age', '--min-age', '--max-size', '--min-size',
-  '--include', '--exclude', '--filter', '--files-from', '--user-agent', '--header', '--ca-cert',
-  '--client-cert', '--client-key', '--timeout', '--contimeout', '--retries', '--low-level-retries',
-  '--dump', '--drive-chunk-size', '--s3-chunk-size', '--tpslimit', '--tpslimit-burst',
-  '--multi-thread-streams'])
-const RCLONE_BOOL_FLAGS = new Set(['-v', '--verbose', '-q', '--quiet', '-P', '--progress', '-n',
-  '--dry-run', '--checksum', '--update', '--ignore-existing', '--ignore-errors', '--fast-list',
-  '--immutable', '--no-traverse'])
+const RCLONE_VALUE_FLAGS = new Set([
+  '--config',
+  '--log-file',
+  '--log-level',
+  '--stats',
+  '--stats-unit',
+  '--transfers',
+  '--checkers',
+  '--bwlimit',
+  '--max-age',
+  '--min-age',
+  '--max-size',
+  '--min-size',
+  '--include',
+  '--exclude',
+  '--filter',
+  '--files-from',
+  '--user-agent',
+  '--header',
+  '--ca-cert',
+  '--client-cert',
+  '--client-key',
+  '--timeout',
+  '--contimeout',
+  '--retries',
+  '--low-level-retries',
+  '--dump',
+  '--drive-chunk-size',
+  '--s3-chunk-size',
+  '--tpslimit',
+  '--tpslimit-burst',
+  '--multi-thread-streams',
+])
+const RCLONE_BOOL_FLAGS = new Set([
+  '-v',
+  '--verbose',
+  '-q',
+  '--quiet',
+  '-P',
+  '--progress',
+  '-n',
+  '--dry-run',
+  '--checksum',
+  '--update',
+  '--ignore-existing',
+  '--ignore-errors',
+  '--fast-list',
+  '--immutable',
+  '--no-traverse',
+])
 
 function rcloneCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   if (isPreview(args) || args.includes('-n')) return false
@@ -1680,8 +2516,14 @@ function rcloneCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     const value = args[index]
     if (typeof value !== 'string') return false
     if (!value.startsWith('-')) break
-    if (RCLONE_BOOL_FLAGS.has(value)) { index++; continue }
-    if (RCLONE_VALUE_FLAGS.has(value)) { index += 2; continue }
+    if (RCLONE_BOOL_FLAGS.has(value)) {
+      index++
+      continue
+    }
+    if (RCLONE_VALUE_FLAGS.has(value)) {
+      index += 2
+      continue
+    }
     return false
   }
   const sub = lowerWord(args[index])
@@ -1692,9 +2534,27 @@ function rcloneCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   return emitRemoteDelete('rclone', `rclone ${sub} ${target}`, options, env)
 }
 
-const VELERO_VALUE_FLAGS = new Set(['-n', '--namespace', '--kubeconfig', '--context', '--server', '--token',
-  '--cert-file', '--key-file', '--ca-cert-file', '--client-cert', '--client-key', '--request-timeout',
-  '-l', '--selector', '--log-level', '-v', '--v', '-o', '--output'])
+const VELERO_VALUE_FLAGS = new Set([
+  '-n',
+  '--namespace',
+  '--kubeconfig',
+  '--context',
+  '--server',
+  '--token',
+  '--cert-file',
+  '--key-file',
+  '--ca-cert-file',
+  '--client-cert',
+  '--client-key',
+  '--request-timeout',
+  '-l',
+  '--selector',
+  '--log-level',
+  '-v',
+  '--v',
+  '-o',
+  '--output',
+])
 const VELERO_BOOL_FLAGS = new Set(['--all', '--force', '--confirm', '--help'])
 
 function veleroCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
@@ -1704,8 +2564,14 @@ function veleroCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     const value = args[index]
     if (typeof value !== 'string') return false
     if (!value.startsWith('-')) break
-    if (VELERO_BOOL_FLAGS.has(value)) { index++; continue }
-    if (VELERO_VALUE_FLAGS.has(value)) { index += 2; continue }
+    if (VELERO_BOOL_FLAGS.has(value)) {
+      index++
+      continue
+    }
+    if (VELERO_VALUE_FLAGS.has(value)) {
+      index += 2
+      continue
+    }
     return false
   }
   const first = lowerWord(args[index])
@@ -1721,38 +2587,90 @@ function veleroCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   return emitRemoteDelete('velero', parts.join(' '), options, env)
 }
 
-// --- secret stores (vault, doppler, infisical) -----------------------------
+// --- 密钥存储（vault、doppler、infisical） -------------------------------------
 
-const VAULT_VALUE_FLAGS = new Set(['-mount', '--mount', '-format', '--format', '-address', '--address',
-  '-namespace', '--namespace', '-token', '--token', '-version', '--version', '-versions', '--versions',
-  '-field', '--field', '-ca-cert', '--ca-cert', '-client-cert', '--client-cert', '-client-key',
-  '--client-key', '-request-timeout', '-output'])
-const VAULT_BOOL_FLAGS = new Set(['-tls-skip-verify', '--tls-skip-verify', '-non-interactive',
-  '--non-interactive', '-help', '--help'])
+const VAULT_VALUE_FLAGS = new Set([
+  '-mount',
+  '--mount',
+  '-format',
+  '--format',
+  '-address',
+  '--address',
+  '-namespace',
+  '--namespace',
+  '-token',
+  '--token',
+  '-version',
+  '--version',
+  '-versions',
+  '--versions',
+  '-field',
+  '--field',
+  '-ca-cert',
+  '--ca-cert',
+  '-client-cert',
+  '--client-cert',
+  '-client-key',
+  '--client-key',
+  '-request-timeout',
+  '-output',
+])
+const VAULT_BOOL_FLAGS = new Set([
+  '-tls-skip-verify',
+  '--tls-skip-verify',
+  '-non-interactive',
+  '--non-interactive',
+  '-help',
+  '--help',
+])
 
 function vaultCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   if (isPreview(args)) return false
   const a0 = typeof args[0] === 'string' ? args[0].toLowerCase() : ''
   const a1 = typeof args[1] === 'string' ? args[1].toLowerCase() : ''
   const a2 = typeof args[2] === 'string' ? args[2].toLowerCase() : ''
-  // D3: `vault kv delete` and `vault delete` are recoverable on a KV v2 mount
-  // (`vault kv undelete`), and the command line cannot prove the backend is v1.
-  // They stay a coverage gap (allow). Only metadata deletion is irreversible.
+  // D3：`vault kv delete` 与 `vault delete` 在 KV v2 挂载上可恢复
+  //（`vault kv undelete`），且命令行无法证明后端是 v1。它们保持为覆盖缺口（放行）。
+  // 只有 metadata 删除是不可逆的。
   if (a0 !== 'kv' || a1 !== 'metadata' || a2 !== 'delete') return false
   const paths = collectNames(args, 3, VAULT_VALUE_FLAGS, VAULT_BOOL_FLAGS)
   if (!paths || !paths.length) return false
   return emitRemoteDelete('vault', `vault kv metadata delete ${paths.join(' ')}`, options, env)
 }
 
-const DOPPLER_VALUE_FLAGS = new Set(['-p', '--project', '-c', '--config', '--token', '--api-host',
-  '--config-file'])
-const DOPPLER_BOOL_FLAGS = new Set(['--yes', '-y', '--no-interactive', '--raw', '--only-names',
-  '--no-check-version', '--silent'])
+const DOPPLER_VALUE_FLAGS = new Set(['-p', '--project', '-c', '--config', '--token', '--api-host', '--config-file'])
+const DOPPLER_BOOL_FLAGS = new Set([
+  '--yes',
+  '-y',
+  '--no-interactive',
+  '--raw',
+  '--only-names',
+  '--no-check-version',
+  '--silent',
+])
 
-const INFISICAL_VALUE_FLAGS = new Set(['-e', '--env', '--projectId', '--project-id', '--path', '--token',
-  '--domain', '--workspaceId', '--workspace-id', '--secretPath'])
-const INFISICAL_BOOL_FLAGS = new Set(['--plain', '--silent', '--raw', '--recursive', '-r', '--yes', '-y',
-  '--no-interactive'])
+const INFISICAL_VALUE_FLAGS = new Set([
+  '-e',
+  '--env',
+  '--projectId',
+  '--project-id',
+  '--path',
+  '--token',
+  '--domain',
+  '--workspaceId',
+  '--workspace-id',
+  '--secretPath',
+])
+const INFISICAL_BOOL_FLAGS = new Set([
+  '--plain',
+  '--silent',
+  '--raw',
+  '--recursive',
+  '-r',
+  '--yes',
+  '-y',
+  '--no-interactive',
+])
 
 function dopplerCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   if (isPreview(args)) return false
@@ -1774,7 +2692,7 @@ function infisicalCommand(args: Argv, options: CommandOptions, env: CommandEnv) 
   return emitRemoteDelete('infisical', `infisical secrets delete ${names.join(' ')}`, options, env)
 }
 
-// --- dispatch --------------------------------------------------------------
+// --- 分发 ---------------------------------------------------------------------
 
 const REMOTE_PROGRAMS: Map<string, RemoteHandler> = new Map([
   ['aws', awsCommand],
@@ -1814,8 +2732,8 @@ const REMOTE_PROGRAMS: Map<string, RemoteHandler> = new Map([
   ['infisical', infisicalCommand],
 ])
 
-/** Model destructive subcommands of remote/cloud tools (F-26…F-32).
- * Returns true when an operation was emitted; false otherwise. */
+/** 为远程/云工具的破坏性子命令建模（F-26…F-32）。
+ * 已发出操作时返回 true，否则返回 false。 */
 export function resolveRemoteCommand(name: string, args: Argv, options: CommandOptions, env: CommandEnv) {
   if (typeof name !== 'string' || !Array.isArray(args)) return false
   const handler = REMOTE_PROGRAMS.get(name.toLowerCase())

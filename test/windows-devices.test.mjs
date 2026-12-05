@@ -5,7 +5,7 @@ import { matchWindowsDevice } from '../dist/src/adapter/windows-devices.js'
 const physical = { Number: 0, BusType: 17, UniqueId: 'synthetic-disk-id', IsOffline: false }
 const inventory = { disks: [physical], partitions: [{ DiskNumber: 0, PartitionNumber: 1, DriveLetter: 'C' }] }
 
-test('Windows physical disk matching requires exact identity and rejects virtual/unknown/offline', () => {
+test('Windows 物理磁盘匹配要求标识精确，并拒绝虚拟/未知/离线设备', () => {
   assert.equal(matchWindowsDevice({ diskNumber: 0 }, inventory).identity, 'host-physical-device')
   assert.equal(matchWindowsDevice({ driveLetter: 'c:' }, inventory).diskNumber, 0)
   assert.equal(matchWindowsDevice({ diskNumber: 1 }, inventory), null)

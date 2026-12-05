@@ -9,7 +9,7 @@ const jwt = [Buffer.from(JSON.stringify({ alg: 'HS256' })).toString('base64url')
 // quality-floor: ignore hardcoded-secret Generated base64 test prose is synthetic and contains no private key.
 const pem = ['-----BEGIN PRIVATE KEY-----', Buffer.from('synthetic fixture only '.repeat(4)).toString('base64'), '-----END PRIVATE KEY-----'].join('\n')
 
-test('recognized credentials are completely masked with their kind and no retained token edges', () => {
+test('已识别的凭据被完全遮罩，带其类别且不保留任何 token 边缘', () => {
   const cases = [
     [token, 'provider'],
     [bearer, 'bearer'],
@@ -26,13 +26,13 @@ test('recognized credentials are completely masked with their kind and no retain
   }
 })
 
-test('variables, documentation placeholders, public material, and entropy survive', () => {
+test('变量、文档占位符、公开材料与熵保持不变', () => {
   for (const text of [`sk-${'x'.repeat(48)}`, `sk-example${'A'.repeat(40)}`, '$env:API_KEY', '${TOKEN}', 'Bearer YOUR_API_TOKEN', 'Bearer ${TOKEN}', 'sk-your_api_key_here', 'a9Q3'.repeat(100), '-----BEGIN PUBLIC KEY-----\nabc\n-----END PUBLIC KEY-----', 'eyJbroken.payload.signaturelongenough']) {
     assert.equal(redactText(text).text, text)
   }
 })
 
-test('mask all matches and preserve binary blocks and block annotations', () => {
+test('遮罩所有匹配，并保留二进制块与块注解', () => {
   const image = { type: 'image', data: token }
   const result = redactContent([{ type: 'text', text: `${token} ${token}`, annotation: 'kept' }, image])
   assert.equal(result[0].text, '[REDACTED:provider] [REDACTED:provider]')
@@ -40,7 +40,7 @@ test('mask all matches and preserve binary blocks and block annotations', () => 
   assert.equal(result[1], image)
 })
 
-test('inline literal transmission is detected; echo docs and dynamic tokens survive', () => {
+test('内联字面量传输被检测；echo 文档与动态 token 保持不变', () => {
   assert.equal(inlineCredentialDecision([{ name: 'curl', args: ['-H', `Authorization: ${bearer}`, 'https://example.org'] }]), true)
   for (const command of [{ name: 'echo', args: [token] }, { name: 'curl', args: ['-H', 'Authorization: Bearer ${TOKEN}', null] }]) {
     assert.equal(inlineCredentialDecision([command]), false)
@@ -58,7 +58,7 @@ function harness() {
   return { ctx, events }
 }
 
-test('post calls next once and preserves block/context and replacement decisions', async () => {
+test('post 恰好调用 next 一次，并保留块/上下文与替换决策', async () => {
   const { ctx, events } = harness()
   const dispose = installRedaction(ctx)
   const post = events.get('tools/post-execute')
@@ -81,7 +81,7 @@ test('post calls next once and preserves block/context and replacement decisions
   assert.equal(events.size, 0)
 })
 
-test('error text containing a credential withholds the whole failed result', async () => {
+test('含凭据的错误文本会扣留整个失败结果', async () => {
   const { ctx, events } = harness()
   installRedaction(ctx)
   const post = events.get('tools/post-execute')
@@ -90,13 +90,13 @@ test('error text containing a credential withholds the whole failed result', asy
   assert.equal(decision.kind, 'block')
   assert.match(decision.feedback[0].text, /withheld/)
   assert.ok(!JSON.stringify(decision).includes(token))
-  // The raw result is not mutated; masking applies to the returned decision.
+  // 原始结果不被修改；遮罩作用于返回的判定。
   assert.equal(result.error.message, token)
   const log = await events.get('tools/ptc-dispatch-log')({}, async () => result.content)
   assert.equal(log[0].text, '[REDACTED:provider]')
 })
 
-test('error info, meta, and unprovable error text also withhold the failed result', async () => {
+test('错误信息、meta 以及不可证明的错误文本同样扣留失败结果', async () => {
   const { ctx, events } = harness()
   installRedaction(ctx)
   const post = events.get('tools/post-execute')
@@ -113,7 +113,7 @@ test('error info, meta, and unprovable error text also withhold the failed resul
   assert.ok(!JSON.stringify(metaHit).includes(token))
 })
 
-test('unsafe block info is replaced with a fixed error identity', async () => {
+test('不安全的块信息被替换为固定错误身份', async () => {
   const { ctx, events } = harness()
   installRedaction(ctx)
   const post = events.get('tools/post-execute')
@@ -127,7 +127,7 @@ test('unsafe block info is replaced with a fixed error identity', async () => {
   assert.deepEqual(unknown.info, { name: 'Guardrails', code: 'REDACTED' })
 })
 
-test('meta that cannot be proven clean withholds the result', async () => {
+test('无法证明干净的 meta 会扣留结果', async () => {
   const { ctx, events } = harness()
   installRedaction(ctx)
   const post = events.get('tools/post-execute')
@@ -140,7 +140,7 @@ test('meta that cannot be proven clean withholds the result', async () => {
   assert.equal(unknown.kind, 'block')
 })
 
-test('a replacement whose candidate meta is unsafe is withheld', async () => {
+test('候选 meta 不安全的替换会被扣留', async () => {
   const { ctx, events } = harness()
   ctx.tools.executable = () => ({
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }], presentationMeta: () => ({ token }) },
@@ -152,7 +152,7 @@ test('a replacement whose candidate meta is unsafe is withheld', async () => {
   assert.ok(!JSON.stringify(decision).includes(token))
 })
 
-test('an unchanged replacement value still withholds an unsafe candidate meta', async () => {
+test('未改变的替换值仍会扣留不安全的候选 meta', async () => {
   const { ctx, events } = harness()
   ctx.tools.executable = () => ({
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }], presentationMeta: () => ({ token }) },
@@ -164,7 +164,7 @@ test('an unchanged replacement value still withholds an unsafe candidate meta', 
   assert.ok(!JSON.stringify(decision).includes(token))
 })
 
-test('a content replacement withholds an unsafe underlying value', async () => {
+test('内容替换会扣留不安全的底层值', async () => {
   const { ctx, events } = harness()
   installRedaction(ctx)
   const post = events.get('tools/post-execute')
@@ -183,7 +183,7 @@ test('a content replacement withholds an unsafe underlying value', async () => {
   assert.equal(withValue.kind, 'block')
 })
 
-test('decision contexts are kept only when the whole message is proven clean', async () => {
+test('仅当整条消息被证明干净时才保留判定上下文', async () => {
   const { ctx, events } = harness()
   installRedaction(ctx)
   const post = events.get('tools/post-execute')
@@ -202,7 +202,7 @@ test('decision contexts are kept only when the whole message is proven clean', a
   assert.equal(same.additionalContexts[0], clean)
 })
 
-test('content redaction covers text-bearing, executable, and name fields only', () => {
+test('内容遮罩仅覆盖含文本、可执行与名称字段', () => {
   const image = { type: 'image', attachment: { name: `file ${token}`, id: 'attach' } }
   const call = { type: 'tool-call', id: 'call', name: token, arguments: token }
   const reasoning = { type: 'reasoning', text: `thinking ${token}`, signature: 'kept' }
@@ -218,7 +218,7 @@ test('content redaction covers text-bearing, executable, and name fields only', 
   assert.equal(result[3].toolName, '[REDACTED:provider]')
 })
 
-test('reasoning and tool-call content are masked; unknown blocks are withheld only when unprovable', async () => {
+test('推理与工具调用内容被遮罩；未知块仅在不可证明时被扣留', async () => {
   const { ctx, events } = harness()
   installRedaction(ctx)
   const post = events.get('tools/post-execute')
@@ -235,7 +235,7 @@ test('reasoning and tool-call content are masked; unknown blocks are withheld on
   assert.equal(unknownClean.kind, 'accept')
 })
 
-test('a safe string replacement projects presentationMeta once and clean results not at all', async () => {
+test('安全的字符串替换会投影一次 presentationMeta，干净结果则完全不投影', async () => {
   const { ctx, events } = harness()
   let calls = 0
   ctx.tools.executable = () => ({
@@ -253,7 +253,7 @@ test('a safe string replacement projects presentationMeta once and clean results
   assert.equal(calls, 0)
 })
 
-test('object replacement values that cannot be masked are withheld without echoing them', async () => {
+test('无法遮罩的对象替换值被扣留且不回显', async () => {
   const { ctx, events } = harness()
   installRedaction(ctx)
   const post = events.get('tools/post-execute')
@@ -266,7 +266,7 @@ test('object replacement values that cannot be masked are withheld without echoi
   assert.equal(value.token, token)
 })
 
-test('result values that cannot be masked are withheld instead of being passed through', async () => {
+test('无法遮罩的结果值被扣留而非透传', async () => {
   const { ctx, events } = harness()
   installRedaction(ctx)
   const post = events.get('tools/post-execute')
@@ -276,7 +276,7 @@ test('result values that cannot be masked are withheld instead of being passed t
   assert.ok(!JSON.stringify(decision).includes(token))
 })
 
-test('a replacement string on a plain string schema is masked in place', async () => {
+test('纯字符串 schema 上的替换字符串被就地遮罩', async () => {
   const { ctx, events } = harness()
   installRedaction(ctx)
   const post = events.get('tools/post-execute')
@@ -286,7 +286,7 @@ test('a replacement string on a plain string schema is masked in place', async (
   assert.ok(!Object.hasOwn(decision, 'content'))
 })
 
-test('replacement strings on constrained or non-plain schemas are withheld', async () => {
+test('受限或非纯 schema 上的替换字符串被扣留', async () => {
   const projectors = [
     () => ({ output: { schema: { type: 'string', enum: [token] }, render: (_args, value) => [{ type: 'text', text: value }] } }),
     () => ({ projectContent: () => [{ type: 'text', text: token }], output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] } }),
@@ -303,7 +303,7 @@ test('replacement strings on constrained or non-plain schemas are withheld', asy
   }
 })
 
-test('traversal bounds admit real tool shapes and withhold only unprovable ones', async () => {
+test('遍历边界接纳真实工具形状，仅扣留不可证明者', async () => {
   const { ctx, events } = harness()
   installRedaction(ctx)
   const post = events.get('tools/post-execute')
@@ -317,18 +317,18 @@ test('traversal bounds admit real tool shapes and withhold only unprovable ones'
   quiet.nested.self = quiet
   assert.equal((await accept(quiet)).kind, 'accept')
   assert.equal((await accept({ a: { b: { c: 'plain' } } })).kind, 'accept')
-  // Real reachable shapes stay inside the raised bounds.
+  // 真实可达形状仍在提升后的边界内。
   assert.equal((await accept(Array.from({ length: 2000 }, () => 'plain'))).kind, 'accept')
   assert.equal((await accept(Object.fromEntries(Array.from({ length: 1100 }, (_, index) => [`k${index}`, 'plain'])))).kind, 'accept')
   let ten = { leaf: 'plain' }
   for (let level = 0; level < 10; level++) ten = { next: ten }
   assert.equal((await accept(ten)).kind, 'accept')
-  // Sharing a reference is not re-flagged when reached shallow first.
+  // 先浅层到达时，共享引用不会被再次标记。
   const shared = { value: 'plain' }
   let tail = shared
   for (let level = 0; level < 5; level++) tail = { next: tail }
   assert.equal((await accept({ shallow: shared, chain: tail })).kind, 'accept')
-  // Beyond the bounds the value cannot be proven clean, so it is withheld.
+  // 超出边界时该值无法被证明干净，因此被扣留。
   let deep = { token }
   const leaf = deep
   for (let level = 0; level < 40; level++) deep = { next: deep }
@@ -347,7 +347,7 @@ test('traversal bounds admit real tool shapes and withhold only unprovable ones'
   }
 })
 
-test('an unchanged replacement value never gains a competing content field', async () => {
+test('未改变的替换值绝不会获得竞争的 content 字段', async () => {
   const { ctx, events } = harness()
   installRedaction(ctx)
   const post = events.get('tools/post-execute')
@@ -357,7 +357,7 @@ test('an unchanged replacement value never gains a competing content field', asy
   assert.ok(!Object.hasOwn(decision, 'content'))
 })
 
-test('tool-supplied result contexts are scanned as whole messages', async () => {
+test('工具提供的结果上下文按整条消息扫描', async () => {
   const { ctx, events } = harness()
   installRedaction(ctx)
   const post = events.get('tools/post-execute')
@@ -370,7 +370,7 @@ test('tool-supplied result contexts are scanned as whole messages', async () => 
   assert.ok(!JSON.stringify(sourced).includes(token))
   const clean = await run([{ role: 'user', content: [{ type: 'text', text: 'plain' }] }])
   assert.equal(clean.kind, 'accept')
-  // A non-text context is allowed when every field is provably clean.
+  // 当每个字段都可证明干净时，非文本上下文被允许。
   const image = await run([{ role: 'user', content: [{ type: 'image', attachment: { name: 'shot.png' } }] }])
   assert.equal(image.kind, 'accept')
   const imageHit = await run([{ role: 'user', content: [{ type: 'image', attachment: { name: `shot ${token}.png` } }] }])
@@ -389,7 +389,7 @@ test('tool-supplied result contexts are scanned as whole messages', async () => 
   assert.ok(!JSON.stringify(failedHit).includes(token))
 })
 
-test('PTC dispatch log deep-masks every string and withholds unprovable blocks', async () => {
+test('PTC 派发日志深度遮罩每个字符串，并扣留不可证明的块', async () => {
   const { ctx, events } = harness()
   installRedaction(ctx)
   const log = events.get('tools/ptc-dispatch-log')
@@ -430,7 +430,7 @@ test('PTC dispatch log deep-masks every string and withholds unprovable blocks',
   assert.deepEqual(await log({}, async () => { throw new Error(token) }), [withheld])
 })
 
-test('a failed result carrying a credential-bearing value is withheld by defense in depth', async () => {
+test('携带凭据值的失败结果通过纵深防御被扣留', async () => {
   const { ctx, events } = harness()
   installRedaction(ctx)
   const post = events.get('tools/post-execute')
@@ -441,13 +441,13 @@ test('a failed result carrying a credential-bearing value is withheld by defense
     assert.match(decision.feedback[0].text, /withheld/)
     assert.ok(!JSON.stringify(decision).includes(token))
   }
-  // An upstream hook injecting a replacement value on a failure is covered too.
+  // 上游钩子在失败时注入替换值的情形也被覆盖。
   const injected = await post({ name: 'failure', arguments: {} }, { isError: true, content: [] }, async () => ({ kind: 'accept', value: token }))
   assert.equal(injected.kind, 'block')
   assert.ok(!JSON.stringify(injected).includes(token))
 })
 
-test('a failed result with a clean value keeps its usual error handling', async () => {
+test('值为干净的失败结果保持其常规错误处理', async () => {
   const { ctx, events } = harness()
   installRedaction(ctx)
   const post = events.get('tools/post-execute')

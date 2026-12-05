@@ -1,31 +1,23 @@
-// index.ts — evidence adapter entry: collectEvidence(analysis, options).
+// index.ts — evidence 适配器入口：collectEvidence(analysis, options)。
 //
-// Role (docs/technical-details/架构重构设计「证据适配器」): turn the unified analysis
-// result (status / operations / candidates / gaps) into the observation evidence a single
-// pure decision point consumes — disaster identities, one bounded deduped inventory,
-// protected-path hits, rebuildable-exemption verdicts, git risk observations and stage
-// issues. This module owns the orchestration and the resource envelope; it NEVER decides
-// allow/confirm/deny and never produces rule verdicts beyond identity rule ids.
+// 角色（docs/technical-details/架构重构设计「证据适配器」）：把统一分析结果（status /
+// operations / candidates / gaps）转换为单一纯决策点消费的观察证据——灾难身份、一次有界去重
+// 盘存、受保护路径命中、可重建豁免判定、git 风险观察与阶段问题。本模块拥有编排与资源包络；
+// 它绝不决定 allow/confirm/deny，也绝不产生身份规则 id 之外的规则裁决。
 //
-// Identity and resource boundaries:
-// - Read-only: lstat/opendir/realpath, bounded /proc reads, bounded read-only git probes,
-//   the read-only Windows Storage inventory, and fsProvider.stat for opaque
-//   `domain: 'fs'` targets. Nothing mutates the filesystem; analyzed command text is
-//   data and is never executed.
-// - Domain isolation: host probes answer ONLY for `domain: 'host'` operations whose
-//   declared platform matches the host. `domain: 'fs'` targets stay opaque (no host
-//   probes unless a verified host mapping exists — none is wired in this slice). Other
-//   domains (WSL, …) are recorded unprobed.
-// - Protection matching is injected (`isProtectedPath(path, policy, platform)`); the
-//   adapter never invents a protected list of its own, and a missing injection is an
-//   explicit stage issue, never a silent "nothing is protected".
-// - Resource envelope: one shared deadline, one shared scan budget (maxEntries) and the
-//   caller's signal bound every loop. Like the verified observeTargets, the whole
-//   collection settles inside a deadline race because native metadata calls cannot be
-//   aborted individually; a cancelled or expired collection REJECTS so the caller can
-//   apply the check-failure semantics instead of trusting a partial observation.
-// - Candidates, gaps and the analysis status pass through unchanged; the analysis layer
-//   owns coverage reporting, the evidence layer owns observation.
+// 身份与资源边界：
+// - 只读：lstat/opendir/realpath、有界 /proc 读取、有界只读 git 探测、只读 Windows Storage
+//   盘存，以及针对不透明 `domain: 'fs'` 目标的 fsProvider.stat。没有任何东西修改文件系统；
+//   被分析的命令文本是数据，绝不执行。
+// - 域隔离：宿主机探测只对 `domain: 'host'` 且声明平台与宿主机匹配的操作作答。`domain: 'fs'`
+//   目标保持不透明（除非存在已校验的宿主机映射，否则不做宿主机探测——本切片未接线任何映射）。
+//   其他域（WSL……）被记录为未探测。
+// - 保护匹配是注入的（`isProtectedPath(path, policy, platform)`）；适配器绝不自行编造受保护
+//   列表，缺失注入是显式阶段问题，绝不是静默的“没有任何东西受保护”。
+// - 资源包络：一个共享截止时间、一个共享扫描预算（maxEntries）与调用方 signal 约束每个循环。
+//   与已验证的 observeTargets 一样，整个收集在截止时间竞速内落定，因为原生元数据调用无法
+//   逐个中止；被取消或过期的收集会拒绝，使调用方可以应用检查失败语义，而不是信任部分观察。
+// - candidates、gaps 与分析状态原样透传；分析层负责覆盖报告，evidence 层负责观察。
 
 import path from 'node:path'
 import fs from 'node:fs/promises'
@@ -44,7 +36,14 @@ import {
   isDeviceNamespacePath,
   gitCommonDir,
 } from './identity.js'
-import { COUNT_THRESHOLD, createInventoryState, finalizeInventory, grantDirectoryExemptions, noteUnknown, observeOperation } from './inventory.js'
+import {
+  COUNT_THRESHOLD,
+  createInventoryState,
+  finalizeInventory,
+  grantDirectoryExemptions,
+  noteUnknown,
+  observeOperation,
+} from './inventory.js'
 import type {
   DisposableAdapter,
   EvidenceContext,
@@ -59,16 +58,16 @@ import type {
 import type { WindowsInventory } from '../windows-devices.js'
 
 const DEFAULT_LIMITS = Object.freeze({
-  deadlineMs: 5_000,   // whole-collection deadline (shared with every probe and walk)
-  maxEntries: 4_096,   // shared scan budget across traversal, probes and evidence checks
-  maxDepth: 16,        // traversal depth for recursive trees without a declared maxDepth
-  maxOperations: 256,  // observed operations per call
-  threshold: COUNT_THRESHOLD, // R-07 early stop: "at least 21" (the confirm boundary is 20)
+  deadlineMs: 5_000, // 整个收集的截止时间（与每次探测和遍历共享）
+  maxEntries: 4_096, // 跨遍历、探测与证据检查的共享扫描预算
+  maxDepth: 16, // 未声明 maxDepth 的递归树的遍历深度
+  maxOperations: 256, // 每次调用观察的操作数
+  threshold: COUNT_THRESHOLD, // R-07 提前停止：“至少 21”（确认边界为 20）
 })
 
 const DESTRUCTIVE = new Set(['delete', 'move-source', 'git-clean', 'git-restore', 'git-worktree-remove'])
 
-/** The unified analysis result shape the evidence layer consumes. */
+/** evidence 层消费的统一分析结果形状。 */
 interface AnalysisLike {
   status: 'complete' | 'partial' | 'fault'
   operations: EvidenceOperation[]
@@ -78,7 +77,7 @@ interface AnalysisLike {
   credentialTextMention?: boolean
 }
 
-/** Options accepted by collectEvidence (all optional; seams exist for tests). */
+/** collectEvidence 接受的选项（全部可选；为测试保留缝隙）。 */
 interface CollectOptions {
   policy?: unknown
   signal?: AbortSignal
@@ -93,7 +92,7 @@ interface CollectOptions {
   _mount?: MountBoundary
 }
 
-/** Fully resolved arguments handed to the inner collect() (seams already defaulted). */
+/** 交给内部 collect() 的完全解析后的参数（缝隙已取默认值）。 */
 interface CollectArgs extends CollectOptions {
   analysis: AnalysisLike
   limits: EvidenceLimits
@@ -103,45 +102,74 @@ interface CollectArgs extends CollectOptions {
   signal: AbortSignal
 }
 
-/** A disaster identity (ruleid + observed path + action). */
-interface Identity { ruleId: string; path: string; action: string }
-/** A protected-path hit. */
-interface ProtectedHit { path: string; action: string }
-/** One known-scope description for overlap checks. */
-interface ScopeLike { unknown: boolean; paths: string[]; roots: string[] }
-/** A git risk accumulation record. */
-interface GitRiskState { paths: string[]; reason: string }
+/** 一个灾难身份（ruleId + 观察到的路径 + 动作）。 */
+interface Identity {
+  ruleId: string
+  path: string
+  action: string
+}
+/** 一个受保护路径命中。 */
+interface ProtectedHit {
+  path: string
+  action: string
+}
+/** 用于重叠检查的一个已知范围描述。 */
+interface ScopeLike {
+  unknown: boolean
+  paths: string[]
+  roots: string[]
+}
+/** 一条 git 风险累积记录。 */
+interface GitRiskState {
+  paths: string[]
+  reason: string
+}
 
 function errorField(error: unknown, key: 'code' | 'message'): unknown {
   return (error as Record<string, unknown> | null | undefined)?.[key]
 }
 
 /**
- * Collect target evidence for one analyzed call.
+ * 为一次已分析调用收集目标证据。
  *
- * @param analysis unified analysis result { status, operations, candidates, gaps }
- * @param options injected policy, signal, workspace boundary, limits and test seams
- * @returns Evidence per 架构重构设计「取证结果形状」
- * @throws {TypeError|RangeError} malformed analysis or limits
+ * @param analysis 统一分析结果 { status, operations, candidates, gaps }
+ * @param options 注入的 policy、signal、工作区边界、limits 与测试缝隙
+ * @returns 依据 架构重构设计「取证结果形状」的证据
+ * @throws {TypeError|RangeError} 分析或 limits 格式不良
  */
-export async function collectEvidence(analysis: unknown, {
-  policy = null, signal, workspaceRoot, limits: limitOverrides,
-  fsProvider, platform = process.platform, isProtectedPath, gitRun,
-  _windowsInventory, _evidence, _mount,
-}: CollectOptions = {}): Promise<Record<string, unknown>> {
-  if (!analysis || typeof analysis !== 'object' || Array.isArray(analysis)) throw new TypeError('guardrails: analysis result object is required')
+export async function collectEvidence(
+  analysis: unknown,
+  {
+    policy = null,
+    signal,
+    workspaceRoot,
+    limits: limitOverrides,
+    fsProvider,
+    platform = process.platform,
+    isProtectedPath,
+    gitRun,
+    _windowsInventory,
+    _evidence,
+    _mount,
+  }: CollectOptions = {},
+): Promise<Record<string, unknown>> {
+  if (!analysis || typeof analysis !== 'object' || Array.isArray(analysis))
+    throw new TypeError('guardrails: analysis result object is required')
   const { status, operations, candidates, gaps } = analysis as AnalysisLike
-  if (!['complete', 'partial', 'fault'].includes(status)) throw new TypeError('guardrails: analysis status must be complete, partial or fault')
+  if (!['complete', 'partial', 'fault'].includes(status))
+    throw new TypeError('guardrails: analysis status must be complete, partial or fault')
   for (const member of [operations, candidates, gaps]) {
-    if (!Array.isArray(member)) throw new TypeError('guardrails: analysis operations, candidates and gaps must be arrays')
+    if (!Array.isArray(member))
+      throw new TypeError('guardrails: analysis operations, candidates and gaps must be arrays')
   }
   const limits = { ...DEFAULT_LIMITS, ...limitOverrides } as EvidenceLimits
   for (const key of Object.keys(DEFAULT_LIMITS)) {
-    if (!Number.isSafeInteger(limits[key]) || limits[key] <= 0) throw new RangeError(`guardrails: invalid evidence limit ${key}`)
+    if (!Number.isSafeInteger(limits[key]) || limits[key] <= 0)
+      throw new RangeError(`guardrails: invalid evidence limit ${key}`)
   }
 
-  // Deadline race: native metadata requests cannot be aborted, so — like the verified
-  // observeTargets — the whole collection settles within the budget via a rejected race.
+  // 截止时间竞速：原生元数据请求无法中止，因此——与已验证的 observeTargets 一样——整个收集
+  // 通过一次拒绝竞速在预算内落定。
   const controller = new AbortController()
   const merged = AbortSignal.any([controller.signal, ...(signal ? [signal] : [])])
   let settle!: () => void
@@ -150,21 +178,34 @@ export async function collectEvidence(analysis: unknown, {
     if (merged.aborted) settle()
     else merged.addEventListener('abort', settle, { once: true })
   })
-  // When the caller aborted before the race below, its early throw would leave `interrupted`
-  // with no handler; mark it handled so the rejection never surfaces as unhandledRejection.
+  // 当调用方在下方的竞速之前就中止时，其提前抛出会使 `interrupted` 没有处理器；将其标记为已处理，
+  // 使该拒绝绝不表现为 unhandledRejection。
   interrupted.catch(() => {})
   const startedAt = Date.now()
   const deadlineAt = startedAt + limits.deadlineMs
-  const timer = setTimeout(() => controller.abort(new Error('guardrails: evidence collection deadline')), limits.deadlineMs)
+  const timer = setTimeout(
+    () => controller.abort(new Error('guardrails: evidence collection deadline')),
+    limits.deadlineMs,
+  )
   try {
-    // A caller signal that aborted BEFORE the race must reject now: Promise.race attaches
-    // its reactions in array order, so a collect() that resolves in one microtask would
-    // otherwise beat an already-rejected interruption and return a stale observation.
+    // 在竞速之前就已中止的调用方 signal 必须立即拒绝：Promise.race 按数组顺序附加其反应，
+    // 因此在一个微任务内就 resolve 的 collect() 否则会胜过已拒绝的中断并返回过期观察。
     merged.throwIfAborted()
     return await Promise.race([
       collect({
-        analysis: analysis as AnalysisLike, policy, signal: merged, workspaceRoot, limits, fsProvider, platform,
-        isProtectedPath, gitRun, _windowsInventory, _evidence, _mount, deadlineAt,
+        analysis: analysis as AnalysisLike,
+        policy,
+        signal: merged,
+        workspaceRoot,
+        limits,
+        fsProvider,
+        platform,
+        isProtectedPath,
+        gitRun,
+        _windowsInventory,
+        _evidence,
+        _mount,
+        deadlineAt,
       }),
       interrupted,
     ])
@@ -175,8 +216,19 @@ export async function collectEvidence(analysis: unknown, {
 }
 
 async function collect({
-  analysis, policy, signal, workspaceRoot, limits, fsProvider, platform,
-  isProtectedPath, gitRun, _windowsInventory, _evidence, _mount, deadlineAt,
+  analysis,
+  policy,
+  signal,
+  workspaceRoot,
+  limits,
+  fsProvider,
+  platform,
+  isProtectedPath,
+  gitRun,
+  _windowsInventory,
+  _evidence,
+  _mount,
+  deadlineAt,
 }: CollectArgs): Promise<Record<string, unknown>> {
   const windows = platform === 'win32'
   const identities: Identity[] = []
@@ -195,13 +247,16 @@ async function collect({
     if (issues.length < limits.maxOperations) issues.push(issue)
   }
 
-  /** Deduped protected-path matching through the INJECTED matcher only. */
+  /** 仅通过注入的匹配器进行去重的受保护路径匹配。 */
   const noteProtected = (value: unknown, action: string): boolean | undefined => {
     if (typeof value !== 'string' || value === '') return undefined
     if (typeof isProtectedPath !== 'function') {
       if (!matcherMissingNoted) {
         matcherMissingNoted = true
-        noteIssue({ kind: 'protected-matcher-missing', reason: 'isProtectedPath was not injected; protected matching skipped' })
+        noteIssue({
+          kind: 'protected-matcher-missing',
+          reason: 'isProtectedPath was not injected; protected matching skipped',
+        })
       }
       return undefined
     }
@@ -209,7 +264,11 @@ async function collect({
     try {
       hit = isProtectedPath(value, policy, platform) === true
     } catch (error) {
-      noteIssue({ kind: 'protected-matcher-failed', reason: String(errorField(error, 'message') ?? String(error)), path: value })
+      noteIssue({
+        kind: 'protected-matcher-failed',
+        reason: String(errorField(error, 'message') ?? String(error)),
+        path: value,
+      })
       return undefined
     }
     if (!hit) return undefined
@@ -222,21 +281,20 @@ async function collect({
     return true
   }
 
-  // One shared observation counter across the walk, identity probes and evidence checks:
-  // combined work cannot exceed maxEntries through any helper.
+  // 一个跨遍历、身份探测与证据检查共享的观察计数器：任何辅助函数都无法使合并工作量超过 maxEntries。
   const consume = (): boolean => {
     if (Date.now() > deadlineAt) return false
     scanned += 1
     return scanned <= limits.maxEntries
   }
 
-  /** Shared, lazily computed host system-tree observation (one walk per call). */
+  /** 共享、惰性计算的宿主机系统树观察（每次调用一次遍历）。 */
   const getSystemTrees = (): Promise<string[]> => {
     systemTreesPromise ??= observeSystemTrees({ signal, consume, deadlineAt })
     return systemTreesPromise
   }
 
-  /** Shared, cached git common-dir probe (one bounded probe per distinct directory). */
+  /** 共享、缓存的 git 公共目录探测（每个不同目录一次有界探测）。 */
   const commonDirFor = async (dir: unknown): Promise<string | null> => {
     const key = path.normalize(String(dir))
     if (commonDirs.has(key)) return commonDirs.get(key) as string | null
@@ -252,8 +310,8 @@ async function collect({
       : { paths: [...(paths as string[])], reason }
   }
 
-  // The mount snapshot (Linux only; a no-op elsewhere) and the rebuildable-evidence
-  // adapter are created once per call and share this call's budget and deadline.
+  // 挂载快照（仅 Linux；其他平台为空操作）与可重建证据适配器每次调用创建一次，并共享本次调用的
+  // 预算与截止时间。
   const boundaryAbs = typeof workspaceRoot === 'string' && path.isAbsolute(workspaceRoot) ? workspaceRoot : null
   const ctx: EvidenceContext = {
     platform,
@@ -270,7 +328,9 @@ async function collect({
     gitRun,
     windowsInventory: _windowsInventory,
     mount: _mount ?? createMountBoundary({ signal, deadlineAt, consume }),
-    evidence: _evidence ?? (boundaryAbs ? createDisposableEvidence({ boundary: boundaryAbs, signal, deadlineAt, consume }) : null),
+    evidence:
+      _evidence ??
+      (boundaryAbs ? createDisposableEvidence({ boundary: boundaryAbs, signal, deadlineAt, consume }) : null),
     classify: classifyDisposable as EvidenceContext['classify'],
     markers: new Set(PROJECT_MARKERS.map((name: unknown) => comparable(name, windows))),
     rootCache: new Map(),
@@ -279,32 +339,34 @@ async function collect({
     protectedPaths,
   }
 
-  const observed = analysis.operations.length > limits.maxOperations
-    ? analysis.operations.slice(0, limits.maxOperations)
-    : analysis.operations
+  const observed =
+    analysis.operations.length > limits.maxOperations
+      ? analysis.operations.slice(0, limits.maxOperations)
+      : analysis.operations
   if (analysis.operations.length > limits.maxOperations) {
-    noteIssue({ kind: 'operation-budget', reason: `${analysis.operations.length} operations exceed the evidence cap of ${limits.maxOperations}` })
+    noteIssue({
+      kind: 'operation-budget',
+      reason: `${analysis.operations.length} operations exceed the evidence cap of ${limits.maxOperations}`,
+    })
   }
 
-  // Semantic traversal order (the analysis sorts operations by execution position): a
-  // known, non-preview write EARLIER in the call can create or overwrite entries that a
-  // later delete would remove. The invalidation is SCOPE-SCOPED: it applies only when the
-  // write's known scope can overlap the delete's known scope (exact paths, pattern bases
-  // and subtree roots, containment in either direction). A write whose scope cannot be
-  // resolved is real uncertainty and fails closed: it could affect the later deletion, so
-  // the later inventory is marked unknown (deliberate, NOT an I/O failure) and each
-  // affected operation records an issue (架构重构设计 stage 5: 记录受影响的操作和原因).
+  // 语义遍历顺序（分析按执行位置对操作排序）：调用中靠前的、已知的非预览写入可能创建或覆盖
+  // 稍后删除会移除的条目。失效判定是 SCOPE 限定的：只有当写入的已知范围可能与删除的已知范围
+  // 重叠（精确路径、pattern 基准与子树根、任一方向的包含）时才适用。无法解析范围的写入是真实
+  // 不确定性并失败关闭：它可能影响稍后的删除，因此稍后的盘存被标记为 unknown（有意为之，不是
+  // I/O 失败），且每个受影响的操作记录一条 issue（架构重构设计 stage 5: 记录受影响的操作和原因）。
   const MUTATING = new Set(['write-content', 'truncate-content'])
   const writeScopes: ScopeLike[] = []
   const knownScopeOf = (operation: EvidenceOperation): ScopeLike => {
     const target = (operation.target ?? { kind: 'unknown' }) as Record<string, unknown>
-    // An fs-domain scope is opaque host-side: whether it can overlap a later delete is
-    // not provable here, so it fails closed like an unresolvable scope.
+    // fs 域范围在宿主机侧是不透明的：它能否与稍后的删除重叠在此无法证明，因此像无法解析的
+    // 范围一样失败关闭。
     if ((operation.context?.domain ?? 'unknown') === 'fs') return { unknown: true, paths: [], roots: [] }
     const cwd = absoluteCwd(operation.context?.cwd)
     if (target.kind === 'exact') {
       const paths = (Array.isArray(target.paths) ? target.paths : [])
-        .map((value) => resolveLocal(value, cwd)).filter((value): value is string => Boolean(value))
+        .map((value) => resolveLocal(value, cwd))
+        .filter((value): value is string => Boolean(value))
       return paths.length ? { unknown: false, paths, roots: [] } : { unknown: true, paths: [], roots: [] }
     }
     if (target.kind === 'pattern' && typeof target.base === 'string') {
@@ -319,7 +381,7 @@ async function collect({
   }
   const scopesOverlap = (write: ScopeLike, del: ScopeLike): boolean => {
     if (write.unknown || del.unknown) return true
-    // Folding case only on Windows: an alias must INvalidate (the safe direction).
+    // 仅在 Windows 上折叠大小写：别名必须使其失效（安全方向）。
     const hit = (a: string, b: string): boolean => withinExact(a, b, ctx.windows) || withinExact(b, a, ctx.windows)
     const targets = [...del.paths, ...del.roots]
     const sources = [...write.paths, ...write.roots]
@@ -349,22 +411,28 @@ async function collect({
       await observeOperation(state, operation, ctx)
       await collectIdentities(operation, state, ctx, identities)
     } catch (error) {
-      // Cancellation propagates (the deadline race rejects too); anything else is a stage
-      // issue for THIS operation, never a silent drop of the collected evidence.
+      // 取消会传播（截止时间竞速也会拒绝）；其他任何情况都是本操作的一个阶段问题，
+      // 绝不是静默丢弃已收集的证据。
       if (signal.aborted) throw error
-      noteIssue({ kind: 'inventory-failed', reason: String(errorField(error, 'code') ?? errorField(error, 'message') ?? String(error)) })
+      noteIssue({
+        kind: 'inventory-failed',
+        reason: String(errorField(error, 'code') ?? errorField(error, 'message') ?? String(error)),
+      })
       state.failed = true
     }
     if (MUTATING.has(operation.action) && operation.preview !== true) writeScopes.push(knownScopeOf(operation))
   }
 
-  // An allow-grade observation must not come from a stale one: re-check cancellation
-  // before handing the evidence to the caller (the deadline race covers expiry).
+  // 允许级观察不得来自过期观察：在把证据交给调用方之前重新检查取消（截止时间竞速覆盖过期）。
   signal.throwIfAborted()
 
-  // Directory-level rebuildable evidence runs on the SAME shared state after the walk:
-  // qualifying directories are reported once and cover their per-file records.
+  // 目录级可重建证据在遍历之后于同一个共享状态上运行：合格目录只报告一次，并涵盖其逐文件记录。
   grantDirectoryExemptions(state, ctx)
+
+  // #10：把每个操作的证据层展示范围补充作为独立观测交付（与分析事实索引对齐），不改写分析事实。
+  const operationScopes = analysis.operations.map((operation) => [
+    ...(state.operationScopes.get(operation as object) ?? []),
+  ])
 
   const result: Record<string, unknown> = {
     analysisStatus: analysis.status,
@@ -376,42 +444,44 @@ async function collect({
     protectedHits,
     exemptions: state.exemptions,
     issues,
+    operationScopes,
   }
-  // Host collection forwards the analysis credential flags unchanged (credential face).
+  // 宿主机收集原样转发分析凭据标志（凭据面）。
   if (analysis.inlineCredential !== undefined) result.inlineCredential = analysis.inlineCredential
   if (analysis.credentialTextMention !== undefined) result.credentialTextMention = analysis.credentialTextMention
   if (gitRisk) result.gitRisk = gitRisk
   return result
 }
 
-// --- disaster identities ----------------------------------------------------
+// --- 灾难身份 ----------------------------------------------------
 
 /**
- * Collect disaster identities for one operation (规则模型「规则目录」catastrophic.*).
- * Conclusions are fail-closed and PROBE-BACKED:
- * - git-history-destroy comes from the analysis-proven subcommand facts, but a PROVEN
- *   preview (`git push --dry-run`) destroys nothing and records NO identity;
- * - a declared deviceMutation is only the analysis-side fact that this operation has
- *   destructive device utility — it is NOT proof of a physical device (an ordinary image
- *   file must not be denied by the word alone). Device identity is granted ONLY by the
- *   verified read-only host probes; a probeable device that cannot be proven stays
- *   WITHOUT identity and records an explicit identity issue (关键身份取证失败 → the
- *   caller's check-failure semantics). The declared fact stays on the passthrough
- *   operation for the policy.
- * - system-tree and git-metadata identities apply to destructive non-preview operations
- *   on ordinary paths only, by realpath equality against proven host observations.
+ * 为一个操作收集灾难身份（规则模型「规则目录」catastrophic.*）。
+ * 结论是失败关闭且有探测支撑的：
+ * - git-history-destroy 来自分析证实的子命令事实，但已证实的预览（`git push --dry-run`）
+ *   不销毁任何东西且不记录任何身份；
+ * - 声明的 deviceMutation 只是分析侧“本操作具有破坏性设备用途”的事实——它不是物理设备的证明
+ *   （普通镜像文件不得仅因该词就被拒绝）。设备身份只由已校验的只读宿主机探测授予；可探测但
+ *   无法证明的设备保持无身份并记录一条显式身份问题（关键身份取证失败 → 调用方的检查失败语义）。
+ *   声明的事实在透传操作上保留给策略。
+ * - 系统树与 git 元数据身份只适用于普通路径上的破坏性非预览操作，依据与已证实宿主机观察的
+ *   realpath 相等。
  */
-async function collectIdentities(operation: EvidenceOperation, state: InventoryState, ctx: EvidenceContext, identities: Identity[]): Promise<void> {
+async function collectIdentities(
+  operation: EvidenceOperation,
+  state: InventoryState,
+  ctx: EvidenceContext,
+  identities: Identity[],
+): Promise<void> {
   const { action } = operation
   const target = (operation.target ?? { kind: 'unknown' }) as Record<string, unknown>
   const details = (operation.details ?? {}) as Record<string, unknown>
   const domain = operation.context?.domain ?? 'unknown'
   const hostProbes = domain === 'host' && (operation.context?.platform ?? ctx.platform) === ctx.platform
 
-  // 1) Git history destruction: the identity names the repository's real common dir when
-  //    a bounded read-only probe can, otherwise the probe cwd. A proven preview (e.g.
-  //    `git push --dry-run`) removes nothing and records NO identity. No host probe on
-  //    other domains.
+  // 1) Git 历史销毁：当一个有界只读探测可行时，身份命名仓库真实公共目录，否则用探测 cwd。
+  //    已证实的预览（例如 `git push --dry-run`）不移除任何东西且不记录任何身份。其他域上
+  //    不做宿主机探测。
   if (action === 'git-history-destroy') {
     if (operation.preview !== true) {
       identities.push({ ruleId: RULES.gitHistory, path: await gitHistoryIdentityPath(operation, ctx), action })
@@ -421,12 +491,18 @@ async function collectIdentities(operation: EvidenceOperation, state: InventoryS
 
   if (!hostProbes || operation.preview === true) return
 
-  // 2) Raw storage writes can destroy a device without deleting a directory entry.
-  const mayMutate = DESTRUCTIVE.has(action) || action === 'write-content' || action === 'truncate-content' || details.deviceMutation
+  // 2) 原始存储写入可以在不删除目录条目的情况下销毁设备。
+  const mayMutate =
+    DESTRUCTIVE.has(action) || action === 'write-content' || action === 'truncate-content' || details.deviceMutation
   if (!mayMutate) return
   const selector = selectorFromDeviceMutation(details.deviceMutation)
   if (selector) {
-    const identity = await observeDeviceSelectorIdentity({ selector, windowsInventory: ctx.windowsInventory as WindowsInventory | undefined, signal: ctx.signal, deadlineAt: ctx.deadlineAt })
+    const identity = await observeDeviceSelectorIdentity({
+      selector,
+      windowsInventory: ctx.windowsInventory as WindowsInventory | undefined,
+      signal: ctx.signal,
+      deadlineAt: ctx.deadlineAt,
+    })
     if (identity) identities.push({ ruleId: RULES.device, path: JSON.stringify(selector), action })
     else ctx.noteIssue({ kind: 'device-identity-unproven', reason: 'device selector could not be proven physical' })
   }
@@ -440,36 +516,53 @@ async function collectIdentities(operation: EvidenceOperation, state: InventoryS
   for (const absolute of devicePaths) {
     let identity: string | null = null
     if (ctx.windows) {
-      identity = await observeDeviceIdentity({ target: absolute, windowsInventory: ctx.windowsInventory as WindowsInventory | undefined, signal: ctx.signal, deadlineAt: ctx.deadlineAt })
+      identity = await observeDeviceIdentity({
+        target: absolute,
+        windowsInventory: ctx.windowsInventory as WindowsInventory | undefined,
+        signal: ctx.signal,
+        deadlineAt: ctx.deadlineAt,
+      })
     } else if (ctx.platform === 'linux') {
       const metadata = await metadataProbe(absolute, { signal: ctx.signal })
-      if ((metadata.state === 'known' && !metadata.stat.isBlockDevice()) || (metadata.state === 'unknown' && (metadata.code === 'ENOENT' || metadata.code === 'ENOTDIR'))) continue
-      identity = await observeLinuxBlockIdentity({ target: absolute, systemTrees: await ctx.getSystemTrees(), signal: ctx.signal, consume: ctx.consume, deadlineAt: ctx.deadlineAt })
+      if (
+        (metadata.state === 'known' && !metadata.stat.isBlockDevice()) ||
+        (metadata.state === 'unknown' && (metadata.code === 'ENOENT' || metadata.code === 'ENOTDIR'))
+      )
+        continue
+      identity = await observeLinuxBlockIdentity({
+        target: absolute,
+        systemTrees: await ctx.getSystemTrees(),
+        signal: ctx.signal,
+        consume: ctx.consume,
+        deadlineAt: ctx.deadlineAt,
+      })
     }
     if (identity) identities.push({ ruleId: RULES.device, path: absolute, action })
-    else ctx.noteIssue({ kind: 'device-identity-unproven', reason: 'device probe could not prove physical identity', path: absolute })
+    else
+      ctx.noteIssue({
+        kind: 'device-identity-unproven',
+        reason: 'device probe could not prove physical identity',
+        path: absolute,
+      })
   }
 
-  // 3) Ordinary paths: host system tree identities only, destructive operations only.
+  // 3) 普通路径：仅宿主机系统树身份，且仅破坏性操作。
   if (!DESTRUCTIVE.has(action)) return
   for (const absolute of identityPaths(target, operation.context?.cwd)) {
-    if (isDeviceNamespacePath(absolute, ctx.platform)) continue // handled above
+    if (isDeviceNamespacePath(absolute, ctx.platform)) continue // 已在上面处理
     const real = await knownRealPath(state, absolute, ctx)
     if (!real) continue
-    // Whole host system tree destruction — realpath EQUALITY only: deleting one file
-    // inside the tree is a normal deletion, not a catastrophic identity.
+    // 整个宿主机系统树销毁——仅 realpath 相等：删除树内单个文件是普通删除，不是灾难身份。
     if (matchSystemTree(await ctx.getSystemTrees(), real, ctx.windows)) {
       identities.push({ ruleId: RULES.root, path: real, action })
       continue
     }
-    // DSR-033: destroying a complete Git repository (the `.git` body itself, a bare repo,
-    // or a directory tree containing one) is an approval prompt, not an absolute deny.
-    // The inventory expresses it as a deliberate unknown with a scope sentence; no
-    // catastrophic identity is produced here any more.
+    // DSR-033：销毁一个完整 Git 仓库（`.git` 主体本身、裸仓库，或包含其一目录树）是审批提示，
+    // 不是绝对拒绝。盘存以带范围句子的有意 unknown 来表达它；此处不再产生任何灾难身份。
   }
 }
 
-/** Selector-shaped deviceMutation ({diskNumber}|{driveLetter}); strings are paths instead. */
+/** 选择器形状的 deviceMutation（{diskNumber}|{driveLetter}）；字符串则视为路径。 */
 function selectorFromDeviceMutation(declared: unknown): Record<string, unknown> | null {
   if (!declared || typeof declared !== 'object' || Array.isArray(declared)) return null
   const source = declared as Record<string, unknown>
@@ -479,10 +572,16 @@ function selectorFromDeviceMutation(declared: unknown): Record<string, unknown> 
   return Object.keys(selector).length > 0 ? selector : null
 }
 
-/** Path-shaped deviceMutation: a string path, or an object carrying a `path` member. */
+/** 路径形状的 deviceMutation：字符串路径，或携带 `path` 成员的对象。 */
 function deviceMutationPaths(declared: unknown): string[] {
   if (typeof declared === 'string' && declared !== '') return [declared]
-  if (declared && typeof declared === 'object' && !Array.isArray(declared) && typeof (declared as Record<string, unknown>).path === 'string' && (declared as Record<string, unknown>).path !== '') {
+  if (
+    declared &&
+    typeof declared === 'object' &&
+    !Array.isArray(declared) &&
+    typeof (declared as Record<string, unknown>).path === 'string' &&
+    (declared as Record<string, unknown>).path !== ''
+  ) {
     return [(declared as Record<string, unknown>).path as string]
   }
   return []
@@ -494,13 +593,16 @@ async function gitHistoryIdentityPath(operation: EvidenceOperation, ctx: Evidenc
   return common ?? cwd ?? ''
 }
 
-/** Top-level identity paths: exact target paths and subtree roots, resolved against cwd. */
+/** 顶层身份路径：精确目标路径与子树根，针对 cwd 解析。 */
 function identityPaths(target: Record<string, unknown>, cwd: unknown): string[] {
   const resolve = (value: unknown): string | null => {
     if (typeof value !== 'string' || value === '' || value.includes('\u0000') || hasDotDot(value)) return null
     return path.isAbsolute(value) ? path.normalize(value) : cwd ? path.resolve(cwd as string, value) : null
   }
-  if (target.kind === 'exact') return (Array.isArray(target.paths) ? target.paths : []).map(resolve).filter((value): value is string => Boolean(value))
+  if (target.kind === 'exact')
+    return (Array.isArray(target.paths) ? target.paths : [])
+      .map(resolve)
+      .filter((value): value is string => Boolean(value))
   if (target.kind === 'subtree') {
     const root = resolve(target.root)
     return root ? [root] : []
@@ -509,15 +611,18 @@ function identityPaths(target: Record<string, unknown>, cwd: unknown): string[] 
 }
 
 function firstExactPath(target: Record<string, unknown>): string | null {
-  if (target.kind === 'exact') return (Array.isArray(target.paths) ? target.paths : []).find((value) => typeof value === 'string' && value !== '') as string | undefined ?? null
+  if (target.kind === 'exact')
+    return (
+      ((Array.isArray(target.paths) ? target.paths : []).find((value) => typeof value === 'string' && value !== '') as
+        string | undefined) ?? null
+    )
   if (target.kind === 'subtree' && typeof target.root === 'string') return target.root
   return null
 }
 
 /**
- * Real path of a top-level identity candidate, cached from the inventory pass. A link
- * entry is cached as null: removing a link never destroys the tree behind it, so no
- * identity may be resolved THROUGH it.
+ * 顶层身份候选的真实路径，从盘存遍历中缓存。链接条目缓存为 null：移除链接绝不销毁其后的树，
+ * 因此绝不能通过它解析出任何身份。
  */
 async function knownRealPath(state: InventoryState, absolute: string, ctx: EvidenceContext): Promise<string | null> {
   const key = path.normalize(absolute)

@@ -1,16 +1,16 @@
-// Synthetic-fixture tests for the target evidence adapter (src/adapter/evidence).
+// 目标证据适配器（src/adapter/evidence）的合成 fixture 测试。
 //
-// Every destructive case runs against an isolated fixture directory created fresh in the
-// OS temp dir (and removed afterwards): no real user path, no real repository and no
-// dangerous input is ever dispatched. Git probes are injected (`gitRun`) so no child git
-// process runs in the git-cases; the rebuildable-exemption case uses the real read-only
-// evidence adapter because its verdict IS the behavior under test. The git abort-state
-// cases additionally create a fresh read-only fixture repository with `git init` (only
-// `rev-parse --absolute-git-dir` is ever executed against it).
+// 每个破坏性用例都针对在
+// 操作系统临时目录中新创建的隔离 fixture 目录运行（事后删除）：绝不派发任何真实用户路径、真实仓库或
+// 危险输入。Git 探测被注入（`gitRun`），因此 git 用例中不运行任何子 git
+// 进程；可重建豁免用例使用真实只读
+// 证据适配器，因为其判定正是被测行为。git abort 状态
+// 用例还会用 `git init` 新建一个只读 fixture 仓库（仅对其执行
+// `rev-parse --absolute-git-dir`）。
 //
-// The pure identity matcher is exercised directly so the system-tree logic is testable
-// on any host; the Windows system-tree identity case is skipped on other hosts instead
-// of assuming an environment that cannot exist there.
+// 纯身份匹配器被直接演练，使系统树逻辑可在
+// 任意主机上测试；Windows 系统树身份用例在其他主机上跳过，而不是
+// 假定存在一个当地不可能存在的环境。
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -43,9 +43,9 @@ const deleteOp = (target, context, extra = {}) => ({
   action: 'delete', target, context, condition: 'certain', recursive: false, preview: false, ...extra,
 })
 
-// --- inventory: exact targets -------------------------------------------------
+// --- 清点：精确目标 -------------------------------------------------
 
-test('an exact regular-file delete inventories one counted file', async (t) => {
+test('精确普通文件删除清点出一个被计文件', async (t) => {
   const root = await makeFixture(t, { files: ['a.txt', 'keep.txt'] })
   const evidence = await collectEvidence(analysisWith([
     deleteOp({ kind: 'exact', paths: ['a.txt'] }, hostContext(root)),
@@ -63,7 +63,7 @@ test('an exact regular-file delete inventories one counted file', async (t) => {
   assert.deepEqual(evidence.issues, [])
 })
 
-test('a missing exact target is a known zero, not an unknown', async (t) => {
+test('缺失的精确目标是已知零，而非未知', async (t) => {
   const root = await makeFixture(t, {})
   const evidence = await collectEvidence(analysisWith([
     deleteOp({ kind: 'exact', paths: ['absent.txt'] }, hostContext(root)),
@@ -72,19 +72,19 @@ test('a missing exact target is a known zero, not an unknown', async (t) => {
   assert.equal(evidence.inventory.count, 0)
 })
 
-test('a relative target without a resolvable cwd keeps a deliberate unknown', async (t) => {
+test('无可解析 cwd 的相对目标保持有意未知', async (t) => {
   const root = await makeFixture(t, { files: ['a.txt'] })
   const evidence = await collectEvidence(analysisWith([
     deleteOp({ kind: 'exact', paths: ['a.txt'] }, { domain: 'host', platform: process.platform }),
   ]), { isProtectedPath: () => false })
-  // Deliberate unknown: the observed count stays valid; the policy confirms dynamically.
+  // 有意为之的未知：观察计数保持有效；策略动态确认。
   assert.equal(evidence.inventory.kind, 'exact')
   assert.ok(evidence.inventory.unknown.includes('cwd-unresolved'))
 })
 
-// --- inventory: trees, dedupe, fingerprints -----------------------------------
+// --- 清点：目录树、去重、指纹 -----------------------------------
 
-test('equal-count different trees produce different fingerprints', async (t) => {
+test('计数相同但不同的树产生不同指纹', async (t) => {
   const treeA = await makeFixture(t, { files: ['a.txt', 'b.txt'] })
   const treeB = await makeFixture(t, { files: ['c.txt', 'd.txt'] })
   const evidenceA = await collectEvidence(analysisWith([
@@ -100,7 +100,7 @@ test('equal-count different trees produce different fingerprints', async (t) => 
   assert.ok(evidenceA.inventory.directories.includes(treeA))
 })
 
-test('precise counting stops at the threshold and reports a lower bound', async (t) => {
+test('精确计数在阈值处停止并报告下界', async (t) => {
   const root = await makeFixture(t, { files: Array.from({ length: 25 }, (unused, index) => `f${String(index).padStart(2, '0')}.txt`) })
   const evidence = await collectEvidence(analysisWith([
     deleteOp({ kind: 'exact', paths: [root] }, hostContext(root), { recursive: true }),
@@ -110,18 +110,18 @@ test('precise counting stops at the threshold and reports a lower bound', async 
   assert.equal(evidence.inventory.files.length, 21)
 })
 
-test('a pattern target stays unenumerated as a deliberate unknown', async (t) => {
+test('模式目标保持不枚举，作为有意未知', async (t) => {
   const root = await makeFixture(t, { files: ['a.log'] })
   const evidence = await collectEvidence(analysisWith([
     deleteOp({ kind: 'pattern', base: root, pattern: '*.log', dialect: 'posix' }, hostContext(root)),
   ]), { isProtectedPath: () => false })
-  // The observed count (zero here) stays exact; the policy confirms the dynamic remainder.
+  // 观察计数（此处为零）保持精确；策略确认动态剩余部分。
   assert.equal(evidence.inventory.kind, 'exact')
   assert.ok(evidence.inventory.unknown.includes('pattern-unenumerated'))
   assert.equal(evidence.inventory.count, 0)
 })
 
-test('an unknown target keeps its analysis reason in the inventory', async (t) => {
+test('未知目标在清点中保留其分析原因', async (t) => {
   const root = await makeFixture(t, {})
   const evidence = await collectEvidence(analysisWith([
     deleteOp({ kind: 'unknown', reason: 'unresolved-target', knownScope: [root] }, hostContext(root)),
@@ -131,25 +131,25 @@ test('an unknown target keeps its analysis reason in the inventory', async (t) =
   assert.deepEqual(evidence.inventory.roots, [])
 })
 
-test('git metadata inside a walked tree is a deliberate unknown and confirms (DSR-032 decision 2)', async (t) => {
+test('遍历树内的 git 元数据是有意未知并确认（DSR-032 决策 2）', async (t) => {
   const root = await makeFixture(t, { files: ['keep.txt'], dirs: ['out/.git/objects'] })
   const evidence = await collectEvidence(analysisWith([
     deleteOp({ kind: 'subtree', root: path.join(root, 'out') }, hostContext(root), { recursive: true }),
   ]), { isProtectedPath: () => false })
-  // DSR-032 decision 2: the observed count stays valid; the .git body is a DELIBERATE
-  // unknown, not an I/O failure, so the inventory is not unreliable and no issue is raised.
+  // DSR-032 决策 2：观察计数保持有效；.git 主体是有意为之的
+  // 未知，而非 I/O 失败，因此清点并非不可靠，也不提出问题。
   assert.equal(evidence.inventory.kind, 'exact')
   assert.ok(evidence.inventory.unknown.includes('git-metadata-inside-tree'))
   assert.deepEqual(evidence.issues.filter((issue) => issue.kind === 'git-metadata-inside-tree'), [])
-  // Behavior contract update (DSR-032 decision 2): a whole-tree delete CONFIRMS instead of
-  // being denied as execution.check-failed, and its scope names the destroyed `.git`.
+  // 行为契约更新（DSR-032 决策 2）：整树删除会确认，而
+  // 非以 execution.check-failed 拒绝，其范围指明被销毁的 `.git`。
   const decision = decide(evidence, {})
   assert.equal(decision.kind, 'confirm')
   assert.notEqual(decision.ruleId, 'execution.check-failed')
-  assert.ok(JSON.stringify(decision.scope).includes('.git'), `scope must name .git: ${JSON.stringify(decision.scope)}`)
+  assert.ok(JSON.stringify(decision.scope).includes('.git'), `范围必须指明 .git：${JSON.stringify(decision.scope)}`)
 })
 
-// --- real analyzer acceptance: .git inside a deleted tree (DSR-032 decision 2) ---------
+// --- 真实分析器验收：被删除树内的 .git（DSR-032 决策 2） ---------
 
 const pipelineAnalyzer = createExecutionAnalyzer()
 test.after(() => pipelineAnalyzer.dispose())
@@ -163,44 +163,44 @@ async function analyzeDelete(text, cwd) {
   })
 }
 
-test('rm -rf of a tree CONTAINING .git confirms with the .git scope, never check-failed (DSR-032 decision 2)', async (t) => {
+test('对含 .git 的树执行 rm -rf 以 .git 范围确认，绝不 check-failed（DSR-032 决策 2）', async (t) => {
   const parent = await makeFixture(t, {})
   const root = path.join(parent, 'repo')
-  // A plain `.git` directory, NOT a real repository: the identity probe is not the subject
-  // here and the fixture must stay removable by an ordinary recursive delete.
+  // 一个普通 `.git` 目录，并非真实仓库：身份探测不是此处
+  // 的主题，且 fixture 必须能被普通递归删除移除。
   await fs.mkdir(path.join(root, '.git', 'objects'), { recursive: true })
   await fs.writeFile(path.join(root, 'keep.txt'), 'fixture')
   await fs.writeFile(path.join(root, 'notes.md'), 'fixture')
-  // Real analyzer: `rm -rf repo` (cwd = parent) produces a recursive delete subtree fact.
+  // 真实分析器：`rm -rf repo`（cwd = 父目录）产生递归删除子树事实。
   const analysis = await analyzeDelete('rm -rf repo', parent)
   assert.equal(analysis.status, 'complete')
   const deleteOperation = analysis.operations.find((operation) => operation.action === 'delete')
-  assert.ok(deleteOperation, 'the analyzer must produce a delete fact')
+  assert.ok(deleteOperation, '分析器必须产生删除事实')
   assert.deepEqual(deleteOperation.target, { kind: 'subtree', root: 'repo' })
 
   const evidence = await collectEvidence(analysis, { isProtectedPath: () => false })
-  // The in-tree `.git` is a deliberate unknown, not an observation failure.
+  // 树内的 `.git` 是有意为之的未知，而非观察失败。
   assert.equal(evidence.inventory.kind, 'exact')
-  assert.equal(evidence.inventory.count, 2) // keep.txt + notes.md; .git contents are not counted
+  assert.equal(evidence.inventory.count, 2) // keep.txt + notes.md；.git 内容不计入
   assert.ok(evidence.inventory.unknown.includes('git-metadata-inside-tree'))
   assert.deepEqual(evidence.issues.filter((issue) => issue.kind === 'git-metadata-inside-tree'), [])
-  assert.deepEqual(evidence.identities, []) // the tree itself is not the git metadata body
+  assert.deepEqual(evidence.identities, []) // 树本身不是 git 元数据主体
 
   const decision = decide(evidence, {})
   assert.equal(decision.kind, 'confirm')
   assert.notEqual(decision.ruleId, 'execution.check-failed')
   assert.equal(decision.ruleId, 'data.delete.bulk')
-  // The user-visible range names the `.git` metadata that would also be destroyed.
+  // 用户可见范围指明也会被销毁的 `.git` 元数据。
   assert.ok(JSON.stringify(decision.scope).includes('git metadata (.git)'), JSON.stringify(decision.scope))
 })
 
-test('rm -rf of a complete repository .git is an approval prompt, not an absolute deny (DSR-033)', async (t) => {
+test('对完整仓库 .git 执行 rm -rf 是审批提示，而非绝对拒绝（DSR-033）', async (t) => {
   const parent = await makeFixture(t, { files: ['repo/.git/HEAD', 'repo/.git/objects/keep', 'repo/a.txt'] })
   const analysis = await analyzeDelete('rm -rf repo/.git', parent)
   const deleteOperation = analysis.operations.find((operation) => operation.action === 'delete')
-  assert.ok(deleteOperation, 'the analyzer must produce a delete fact')
-  // DSR-033: the identity layer no longer emits catastrophic.git-metadata for a complete
-  // repository target; the inventory records a deliberate unknown so the policy asks.
+  assert.ok(deleteOperation, '分析器必须产生删除事实')
+  // DSR-033：身份层不再为完整
+  // 仓库目标发出 catastrophic.git-metadata；清点记录有意未知，因此策略会询问。
   const evidence = await collectEvidence(analysis, { isProtectedPath: () => false })
   assert.deepEqual(evidence.identities, [])
   assert.ok(evidence.inventory.unknown.includes('git-repository-target'))
@@ -210,16 +210,16 @@ test('rm -rf of a complete repository .git is an approval prompt, not an absolut
   assert.ok(JSON.stringify(decision.scope).includes('complete Git repository metadata (.git)'))
 })
 
-test('a linked-worktree .git pointer is not a complete repository (DSR-033)', async (t) => {
+test('链接 worktree 的 .git 指针不是完整仓库（DSR-033）', async (t) => {
   const parent = await makeFixture(t, { files: ['wt/.git', 'wt/a.txt', 'wt/b.txt'] })
-  // Deleting the worktree tree counts its ordinary files (the pointer included): small → allow.
+  // 删除 worktree 树会计其普通文件（含指针）：较小 → 放行。
   const tree = await collectEvidence(analysisWith([
     deleteOp({ kind: 'subtree', root: 'wt' }, hostContext(parent), { recursive: true }),
   ]), { isProtectedPath: () => false })
-  assert.deepEqual(tree.inventory.unknown, [], 'a .git pointer file is not git metadata')
+  assert.deepEqual(tree.inventory.unknown, [], '.git 指针文件不是 git 元数据')
   assert.equal(tree.inventory.count, 3)
   assert.equal(decide(tree, {}).kind, 'allow')
-  // Deleting only the pointer file is an ordinary single-file delete.
+  // 仅删除指针文件是普通的单文件删除。
   const pointer = await collectEvidence(analysisWith([
     deleteOp({ kind: 'subtree', root: 'wt/.git' }, hostContext(parent), { recursive: true }),
   ]), { isProtectedPath: () => false })
@@ -227,7 +227,7 @@ test('a linked-worktree .git pointer is not a complete repository (DSR-033)', as
   assert.equal(decide(pointer, {}).kind, 'allow')
 })
 
-test('a bare repository directory is an approval prompt (DSR-033)', async (t) => {
+test('裸仓库目录是审批提示（DSR-033）', async (t) => {
   const parent = await makeFixture(t, { files: ['repo.git/HEAD', 'repo.git/objects/keep', 'repo.git/refs/heads/main'] })
   const evidence = await collectEvidence(analysisWith([
     deleteOp({ kind: 'subtree', root: 'repo.git' }, hostContext(parent), { recursive: true }),
@@ -237,7 +237,7 @@ test('a bare repository directory is an approval prompt (DSR-033)', async (t) =>
   assert.equal(decide(evidence, {}).kind, 'confirm')
 })
 
-test('ordinary directory deletes keep their allow/confirm tiers (DSR-032 regression)', async (t) => {
+test('普通目录删除保持其 allow/confirm 分档（DSR-032 回归）', async (t) => {
   const small = await makeFixture(t, { files: ['a.txt', 'b.txt'] })
   const smallEvidence = await collectEvidence(analysisWith([
     deleteOp({ kind: 'subtree', root: small }, hostContext(small), { recursive: true }),
@@ -257,7 +257,7 @@ test('ordinary directory deletes keep their allow/confirm tiers (DSR-032 regress
   assert.equal(bigDecision.ruleId, 'data.delete.bulk')
 })
 
-test('a preview operation removes nothing and is not counted', async (t) => {
+test('预览操作不删除任何内容且不计入', async (t) => {
   const root = await makeFixture(t, { files: ['a.txt', 'b.txt'] })
   const evidence = await collectEvidence(analysisWith([
     deleteOp({ kind: 'exact', paths: [root] }, hostContext(root), { recursive: true, preview: true }),
@@ -267,20 +267,20 @@ test('a preview operation removes nothing and is not counted', async (t) => {
   assert.deepEqual(evidence.inventory.files, [])
 })
 
-test('a preceding non-preview write invalidates a later delete inventory', async (t) => {
+test('前置的非预览写入使后续删除清点失效', async (t) => {
   const root = await makeFixture(t, { files: ['a.txt'] })
   const evidence = await collectEvidence(analysisWith([
     { action: 'write-content', target: { kind: 'exact', paths: ['gen.txt'] }, context: hostContext(root), condition: 'certain', recursive: false, preview: false },
     deleteOp({ kind: 'exact', paths: [root] }, hostContext(root), { recursive: true }),
   ]), { isProtectedPath: () => false })
-  // The later delete's set was observed before the write can execute; an unchanged count
-  // must never read as authorization.
+  // 后续删除的集合在写入执行前被观察；未变化的计数
+  // 绝不可被读作授权。
   assert.equal(evidence.inventory.kind, 'exact')
   assert.ok(evidence.inventory.unknown.includes('preceding-mutation'))
   assert.ok(evidence.issues.some((issue) => issue.kind === 'invalidated-inventory' && issue.path === root))
 })
 
-test('a preceding write outside the delete scope does not invalidate it', async (t) => {
+test('删除范围之外的前置写入不使其失效', async (t) => {
   const root = await makeFixture(t, { files: ['a/keep.txt'] })
   const evidence = await collectEvidence(analysisWith([
     { action: 'write-content', target: { kind: 'exact', paths: ['other/gen.txt'] }, context: hostContext(root), condition: 'certain', recursive: false, preview: false },
@@ -292,7 +292,7 @@ test('a preceding write outside the delete scope does not invalidate it', async 
   assert.equal(evidence.inventory.count, 1)
 })
 
-test('an unresolvable write scope fails closed against a later delete', async (t) => {
+test('不可解析的写入范围对后续删除失败关闭', async (t) => {
   const root = await makeFixture(t, { files: ['a/keep.txt'] })
   const evidence = await collectEvidence(analysisWith([
     { action: 'write-content', target: { kind: 'unknown', reason: 'unresolved-target' }, context: hostContext(root), condition: 'certain', recursive: false, preview: false },
@@ -302,7 +302,7 @@ test('an unresolvable write scope fails closed against a later delete', async (t
   assert.ok(evidence.issues.some((issue) => issue.kind === 'invalidated-inventory'))
 })
 
-test('a preview write does not invalidate a later delete inventory', async (t) => {
+test('预览写入不使后续删除清点失效', async (t) => {
   const root = await makeFixture(t, { files: ['a.txt'] })
   const evidence = await collectEvidence(analysisWith([
     { action: 'write-content', target: { kind: 'exact', paths: ['gen.txt'] }, context: hostContext(root), condition: 'certain', recursive: false, preview: true },
@@ -312,9 +312,9 @@ test('a preview write does not invalidate a later delete inventory', async (t) =
   assert.equal(evidence.inventory.count, 1)
 })
 
-// --- protected hits ------------------------------------------------------------
+// --- 受保护命中 ------------------------------------------------------------
 
-test('protected matching is injected and reports path plus action', async (t) => {
+test('受保护匹配被注入并报告路径加动作', async (t) => {
   const root = await makeFixture(t, { files: ['secret.env', 'plain.txt'] })
   const evidence = await collectEvidence(analysisWith([
     deleteOp({ kind: 'exact', paths: [root] }, hostContext(root), { recursive: true }),
@@ -325,7 +325,7 @@ test('protected matching is injected and reports path plus action', async (t) =>
   assert.equal(evidence.inventory.count, 2)
 })
 
-test('a missing protected matcher is an explicit stage issue', async (t) => {
+test('缺失受保护匹配器是显式阶段问题', async (t) => {
   const root = await makeFixture(t, { files: ['a.txt'] })
   const evidence = await collectEvidence(analysisWith([
     deleteOp({ kind: 'exact', paths: ['a.txt'] }, hostContext(root)),
@@ -334,7 +334,7 @@ test('a missing protected matcher is an explicit stage issue', async (t) => {
   assert.deepEqual(evidence.protectedHits, [])
 })
 
-// --- rebuildable exemptions (real read-only evidence adapter) -------------------
+// --- 可重建豁免（真实只读证据适配器） -------------------
 
 async function makePythonProject(t) {
   return makeFixture(t, {
@@ -342,10 +342,10 @@ async function makePythonProject(t) {
   })
 }
 
-test('a proven rebuildable artifact is exempt from the count', async (t) => {
+test('已证明的可重建产物从计数中豁免', async (t) => {
   const root = await makePythonProject(t)
-  // Exact named artifact: the file-level record stays visible (a fully proven enclosing
-  // directory would coalesce it into a directory record instead).
+  // 精确具名产物：文件级记录保持可见（一个完全证明的包围
+  // 目录会将其合并为目录记录）。
   const pyc = path.join(root, '__pycache__', 'app.cpython-312.pyc')
   const evidence = await collectEvidence(analysisWith([
     deleteOp({ kind: 'exact', paths: [pyc] }, hostContext(root)),
@@ -355,11 +355,11 @@ test('a proven rebuildable artifact is exempt from the count', async (t) => {
   assert.equal(established[0].conclusion, 'established')
   assert.equal(established[0].kind, 'file')
   assert.equal(established[0].ruleId, 'py-pyc-file')
-  assert.equal(evidence.inventory.count, 0) // the proven artifact does not count
+  assert.equal(evidence.inventory.count, 0) // 已证明产物不计入
   assert.equal(evidence.inventory.kind, 'exact')
 })
 
-test('a shape match without a trusted boundary stays counted and unproven', async (t) => {
+test('无可信边界的形状匹配保持计入且未证', async (t) => {
   const root = await makePythonProject(t)
   const evidence = await collectEvidence(analysisWith([
     deleteOp({ kind: 'exact', paths: [root] }, hostContext(root), { recursive: true }),
@@ -369,12 +369,12 @@ test('a shape match without a trusted boundary stays counted and unproven', asyn
   assert.equal(unproven.length, 1)
   assert.equal(unproven[0].conclusion, 'unproven')
   assert.equal(unproven[0].ruleId, 'py-pyc-file')
-  assert.equal(evidence.inventory.count, 3) // shape alone never reduces the count
+  assert.equal(evidence.inventory.count, 3) // 仅形状绝不减少计数
 })
 
-// --- directory-level rebuildable evidence (R-14, 批量删除白名单「目录级」) ---------
+// --- 目录级可重建证据（R-14，批量删除白名单「目录级」） ---------
 
-test('a directory of fully proven rebuildable leaves is exempt once', async (t) => {
+test('完全证明可重建叶子的目录一次性豁免', async (t) => {
   const root = await makeFixture(t, {
     files: ['pyproject.toml', 'a.py', 'b.py', '__pycache__/a.cpython-312.pyc', '__pycache__/b.cpython-312.pyc'],
   })
@@ -383,17 +383,17 @@ test('a directory of fully proven rebuildable leaves is exempt once', async (t) 
   ]), { workspaceRoot: root, isProtectedPath: () => false })
   const cache = path.join(root, '__pycache__')
   const dirRecords = evidence.exemptions.filter((entry) => entry.path === cache)
-  assert.equal(dirRecords.length, 1) // the parent directory reports ONCE
+  assert.equal(dirRecords.length, 1) // 父目录只报告一次
   assert.equal(dirRecords[0].kind, 'directory')
   assert.equal(dirRecords[0].ruleId, 'data.delete.rebuildable')
   assert.equal(dirRecords[0].conclusion, 'established')
-  // The per-file records inside the maximal directory are covered by it.
+  // 最大目录内的逐文件记录由其覆盖。
   assert.deepEqual(evidence.exemptions.filter((entry) => entry.kind === 'file' && entry.conclusion === 'established' && entry.path.startsWith(cache)), [])
-  // Only the project's own files count: pyproject.toml, a.py, b.py.
+  // 只计项目自身文件：pyproject.toml、a.py、b.py。
   assert.equal(evidence.inventory.count, 3)
 })
 
-test('one unproven leaf keeps the whole directory counted leaf by leaf', async (t) => {
+test('一个未证叶子使整个目录逐叶计入', async (t) => {
   const root = await makeFixture(t, {
     files: ['pyproject.toml', 'a.py', 'b.py', '__pycache__/a.cpython-312.pyc', '__pycache__/b.cpython-312.pyc', '__pycache__/CACHEDIR.TAG'],
   })
@@ -402,25 +402,25 @@ test('one unproven leaf keeps the whole directory counted leaf by leaf', async (
   ]), { workspaceRoot: root, isProtectedPath: () => false })
   const cache = path.join(root, '__pycache__')
   assert.deepEqual(evidence.exemptions.filter((entry) => entry.kind === 'directory'), [])
-  // File-level evidence still applies independently to each proven leaf.
+  // 文件级证据仍独立适用于每个已证明叶子。
   assert.equal(evidence.exemptions.filter((entry) => entry.kind === 'file' && entry.conclusion === 'established').length, 2)
-  // CACHEDIR.TAG matches no rebuildable rule and is counted.
+  // CACHEDIR.TAG 不匹配任何可重建规则，会被计入。
   assert.equal(evidence.inventory.count, 4)
 })
 
-test('a name-only build directory never grants an exemption', async (t) => {
+test('仅名称的构建目录绝不授予豁免', async (t) => {
   const root = await makeFixture(t, { files: ['dist/app.js', 'dist/app.js.map', 'readme.md'] })
   const evidence = await collectEvidence(analysisWith([
     deleteOp({ kind: 'exact', paths: [path.join(root, 'dist')] }, hostContext(root), { recursive: true }),
   ]), { workspaceRoot: root, isProtectedPath: () => false })
   assert.deepEqual(evidence.exemptions, [])
-  assert.equal(evidence.inventory.count, 2) // both leaves stay counted
+  assert.equal(evidence.inventory.count, 2) // 两个叶子都保持计入
   assert.ok(evidence.inventory.directories.includes(path.join(root, 'dist')))
 })
 
-// --- git operations (injected probes, no real git child) -------------------------
+// --- git 操作（注入探测，无真实 git 子进程） -------------------------
 
-test('git clean evidence turns Would-remove lines into counted paths', async (t) => {
+test('git clean 证据将 Would-remove 行转为计数路径', async (t) => {
   const root = await makeFixture(t, {})
   const gitRun = async () => ({ stdout: 'Would remove a.txt\nWould remove dir/\n' })
   const evidence = await collectEvidence(analysisWith([
@@ -436,7 +436,7 @@ test('git clean evidence turns Would-remove lines into counted paths', async (t)
   assert.deepEqual(evidence.inventory.directories, [path.join(root, 'dir')])
 })
 
-test('git clean evidence with unparseable output stays unknown', async (t) => {
+test('输出不可解析的 git clean 证据保持未知', async (t) => {
   const root = await makeFixture(t, {})
   const gitRun = async () => ({ stdout: 'fatal: something else\n' })
   const evidence = await collectEvidence(analysisWith([
@@ -451,9 +451,9 @@ test('git clean evidence with unparseable output stays unknown', async (t) => {
   assert.ok(evidence.issues.some((issue) => issue.kind === 'git-evidence'))
 })
 
-// --- git-proof clean/restore (migrated from the retired git-evidence count API) ---
+// --- git-proof clean/restore（从退役的 git-evidence 计数 API 迁移） ---
 
-test('proveClean forwards -x for ignored files and yields unknown past the deadline', async () => {
+test('proveClean 为忽略文件转发 -x，并在超过截止后给出未知', async () => {
   const seen = []
   const run = async (argv) => {
     seen.push(argv.slice())
@@ -465,7 +465,7 @@ test('proveClean forwards -x for ignored files and yields unknown past the deadl
   const ignored = await proveClean({ cwd: 'C:/repo', ignored: true, run })
   assert.equal(ignored.state, 'known')
   assert.equal(ignored.entries.length, 2)
-  // The -x flag reaches the dry-run probe; the plain probe omits it.
+  // -x 标志到达试运行探测；普通探测则省略它。
   assert.ok(seen[0].includes('-d') && !seen[0].includes('-x'))
   assert.ok(seen[1].includes('-x'))
   const expired = await proveClean({ cwd: 'C:/repo', deadlineAt: Date.now() - 1000 })
@@ -479,7 +479,7 @@ test('proveClean forwards -x for ignored files and yields unknown past the deadl
   assert.equal(failed.reason, 'git-clean-failed')
 })
 
-test('proveRestore treats empty paths as nothing to restore and reports a failed probe as unknown', async () => {
+test('proveRestore 将空路径视为无可恢复，并将探测失败报告为未知', async () => {
   const empty = await proveRestore({ cwd: 'C:/repo', paths: [] })
   assert.deepEqual(empty, { state: 'known', paths: [] })
   const failed = await proveRestore({
@@ -490,7 +490,7 @@ test('proveRestore treats empty paths as nothing to restore and reports a failed
   assert.equal(failed.state, 'unknown')
 })
 
-test('a dirty worktree removal is reported as git risk, not a count', async (t) => {
+test('脏 worktree 移除报告为 git 风险，而非计数', async (t) => {
   const root = await makeFixture(t, {})
   const worktree = path.join(root, 'wt')
   const gitRun = async (argv) => {
@@ -513,7 +513,7 @@ test('a dirty worktree removal is reported as git risk, not a count', async (t) 
   assert.equal(evidence.inventory.count, 0)
 })
 
-test('restore positional operands are pathspecs and are probed without --', async (t) => {
+test('restore 位置操作数是 pathspec，并在无 -- 下探测', async (t) => {
   const root = await makeFixture(t, {})
   const seen = []
   const gitRun = async (argv) => { seen.push(argv); return { stdout: ' M main\n' } }
@@ -524,7 +524,7 @@ test('restore positional operands are pathspecs and are probed without --', asyn
       details: { command: 'restore', args: ['main'], global: [] },
     },
   ]), { isProtectedPath: () => false, gitRun })
-  // `git restore main`: `main` is a pathspec, so it is counted, never ambiguous.
+  // `git restore main`：`main` 是 pathspec，因此被计数，绝不含糊。
   assert.deepEqual(seen, [['-C', root, 'status', '--porcelain', '-uno', '--', 'main']])
   assert.equal(evidence.inventory.kind, 'exact')
   assert.equal(evidence.inventory.count, 1)
@@ -532,7 +532,7 @@ test('restore positional operands are pathspecs and are probed without --', asyn
   assert.deepEqual(evidence.issues, [])
 })
 
-test('restore --source/-s consume the tree-ish and probe the pathspec', async (t) => {
+test('restore --source/-s 消耗 tree-ish 并探测 pathspec', async (t) => {
   const root = await makeFixture(t, {})
   for (const args of [['--source=HEAD~1', 'apps'], ['--source', 'HEAD~1', 'apps'], ['-s', 'HEAD~1', 'apps']]) {
     const seen = []
@@ -550,7 +550,7 @@ test('restore --source/-s consume the tree-ish and probe the pathspec', async (t
   }
 })
 
-test('restore --pathspec-from-file stays ambiguous (cannot enumerate)', async (t) => {
+test('restore --pathspec-from-file 保持含糊（无法枚举）', async (t) => {
   const root = await makeFixture(t, {})
   for (const args of [['--pathspec-from-file=list.txt'], ['--pathspec-from-file', 'list.txt']]) {
     const gitRun = async () => { throw new Error('no probe expected for --pathspec-from-file') }
@@ -566,7 +566,7 @@ test('restore --pathspec-from-file stays ambiguous (cannot enumerate)', async (t
   }
 })
 
-test('restore above the allow threshold confirms data.git.restore, never denies', async (t) => {
+test('超过放行阈值的 restore 确认 data.git.restore，绝不拒绝', async (t) => {
   const root = await makeFixture(t, {})
   const paths = Array.from({ length: 30 }, (_, i) => `file${i}.txt`)
   const gitRun = async () => ({ stdout: paths.map((value) => ` M ${value}`).join('\n') })
@@ -585,7 +585,7 @@ test('restore above the allow threshold confirms data.git.restore, never denies'
   assert.equal(decision.ruleId, 'data.git.restore')
 })
 
-test('restore with the default envelope stops at a lower-bound but still confirms', async (t) => {
+test('使用默认封套的 restore 在下界停止但仍确认', async (t) => {
   const root = await makeFixture(t, {})
   const paths = Array.from({ length: 30 }, (_, i) => `file${i}.txt`)
   const gitRun = async () => ({ stdout: paths.map((value) => ` M ${value}`).join('\n') })
@@ -596,7 +596,7 @@ test('restore with the default envelope stops at a lower-bound but still confirm
       details: { command: 'restore', args: ['apps'], global: [] },
     },
   ]), { isProtectedPath: () => false, gitRun })
-  // Default threshold 21 early-stops: the honest inventory is a lower-bound, not a fabricated exact 30.
+  // 默认阈值 21 会提前停止：诚实的清点是下界，而非编造的精确 30。
   assert.equal(evidence.inventory.kind, 'lower-bound')
   assert.equal(evidence.inventory.count, 21)
   const decision = decide(evidence, {})
@@ -604,7 +604,7 @@ test('restore with the default envelope stops at a lower-bound but still confirm
   assert.equal(decision.ruleId, 'data.git.restore')
 })
 
-test('restore at the allow threshold allows data.git.restore', async (t) => {
+test('处于放行阈值的 restore 放行 data.git.restore', async (t) => {
   const root = await makeFixture(t, {})
   const paths = Array.from({ length: 20 }, (_, i) => `file${i}.txt`)
   const gitRun = async () => ({ stdout: paths.map((value) => ` M ${value}`).join('\n') })
@@ -623,7 +623,7 @@ test('restore at the allow threshold allows data.git.restore', async (t) => {
   assert.equal(decision.ruleId, 'data.git.restore')
 })
 
-test('git restore -- -dashname treats a leading-dash token as a pathspec', async (t) => {
+test('git restore -- -dashname 将前导连字符 token 视为 pathspec', async (t) => {
   const root = await makeFixture(t, {})
   const seen = []
   const gitRun = async (argv) => { seen.push(argv); return { stdout: ' M -dashname\n' } }
@@ -634,7 +634,7 @@ test('git restore -- -dashname treats a leading-dash token as a pathspec', async
       details: { command: 'restore', args: ['--', '-dashname'], global: [] },
     },
   ]), { isProtectedPath: () => false, gitRun })
-  // Everything after `--` is a pathspec: `-dashname` is passed through, not parsed as a flag.
+  // `--` 之后的一切都是 pathspec：`-dashname` 被透传，而非解析为标志。
   assert.deepEqual(seen, [['-C', root, 'status', '--porcelain', '-uno', '--', '-dashname']])
   assert.equal(evidence.inventory.kind, 'exact')
   assert.equal(evidence.inventory.count, 1)
@@ -642,7 +642,7 @@ test('git restore -- -dashname treats a leading-dash token as a pathspec', async
   assert.deepEqual(evidence.issues, [])
 })
 
-test('the default evidence threshold derives from the core ALLOW_THRESHOLD boundary', async (t) => {
+test('默认证据阈值来自核心 ALLOW_THRESHOLD 边界', async (t) => {
   assert.equal(ALLOW_THRESHOLD, 20)
   assert.equal(COUNT_THRESHOLD, ALLOW_THRESHOLD + 1)
   assert.equal(COUNT_THRESHOLD, 21)
@@ -655,7 +655,7 @@ test('the default evidence threshold derives from the core ALLOW_THRESHOLD bound
   const statusRun = (count) => async () => ({
     stdout: Array.from({ length: count }, (_, i) => ` M f${i}.txt`).join('\n'),
   })
-  // 20 rows stay an exact count; 21 rows early-stop at the lower-bound "at least 21".
+  // 20 行保持精确计数；21 行在下界「至少 21」处提前停止。
   const twenty = await collectEvidence(analysisWith([restoreOp(['apps'])]), { isProtectedPath: () => false, gitRun: statusRun(20) })
   assert.equal(twenty.inventory.kind, 'exact')
   assert.equal(twenty.inventory.count, 20)
@@ -664,7 +664,7 @@ test('the default evidence threshold derives from the core ALLOW_THRESHOLD bound
   assert.equal(twentyOne.inventory.count, 21)
 })
 
-test('restore after -- counts the porcelain paths it would overwrite', async (t) => {
+test('-- 之后的 restore 计数其将覆盖的 porcelain 路径', async (t) => {
   const root = await makeFixture(t, {})
   const gitRun = async () => ({ stdout: ' M a.txt\nM  b.txt\n' })
   const evidence = await collectEvidence(analysisWith([
@@ -679,9 +679,9 @@ test('restore after -- counts the porcelain paths it would overwrite', async (t)
   assert.ok(evidence.inventory.files.includes(path.join(root, 'b.txt')))
 })
 
-// --- disaster identities ---------------------------------------------------------
+// --- 灾难身份 ---------------------------------------------------------
 
-test('git history destruction records the identity with the real common dir', async (t) => {
+test('git 历史销毁记录带真实 common dir 的身份', async (t) => {
   const root = await makeFixture(t, {})
   const gitRun = async (argv) => {
     if (argv.includes('--git-common-dir')) return { stdout: root }
@@ -699,10 +699,10 @@ test('git history destruction records the identity with the real common dir', as
   ])
 })
 
-test('a declared device mutation needs a verified probe to name an identity', { skip: process.platform !== 'win32' && 'raw device paths are Windows-only' }, async (t) => {
+test('声明的设备变更需要已验证探测才能命名身份', { skip: process.platform !== 'win32' && 'raw device paths are Windows-only' }, async (t) => {
   const root = await makeFixture(t, {})
   const devicePath = '\\\\.\\PhysicalDrive0'
-  // A physical (non-virtual, online) disk proves the identity.
+  // 物理（非虚拟、在线）磁盘证明该身份。
   const physicalInventory = { disks: [{ Number: 0, BusType: 'nvme', UniqueId: 'phys-0', IsOffline: false }], partitions: [] }
   const evidence = await collectEvidence(analysisWith([
     deleteOp({ kind: 'exact', paths: [devicePath] }, hostContext(root), { details: { deviceMutation: devicePath } }),
@@ -712,21 +712,21 @@ test('a declared device mutation needs a verified probe to name an identity', { 
   ])
 })
 
-test('a deviceMutation on an ordinary file never grants a device identity', async (t) => {
+test('普通文件上的 deviceMutation 绝不授予设备身份', async (t) => {
   const root = await makeFixture(t, { files: ['image.img'] })
   const evidence = await collectEvidence(analysisWith([
     deleteOp({ kind: 'exact', paths: ['image.img'] }, hostContext(root), { details: { deviceMutation: true } }),
   ]), { isProtectedPath: () => false })
-  // `deviceMutation: true` is only destructive utility: no identity, no identity issue.
+  // `deviceMutation: true` 仅表示破坏性工具：无身份，也无身份问题。
   assert.deepEqual(evidence.identities, [])
   assert.deepEqual(evidence.issues.filter((issue) => issue.kind === 'device-identity-unproven'), [])
   assert.equal(evidence.inventory.count, 1)
 })
 
-test('an unprovable device target records an explicit identity issue, not an identity', { skip: process.platform !== 'win32' && 'raw device paths are Windows-only' }, async (t) => {
+test('不可证明的设备目标记录显式身份问题，而非身份', { skip: process.platform !== 'win32' && 'raw device paths are Windows-only' }, async (t) => {
   const root = await makeFixture(t, {})
   const devicePath = '\\\\.\\PhysicalDrive0'
-  // A virtual/file-backed disk fails the physical-bus check: identity stays unproven.
+  // 虚拟/文件支持的磁盘无法通过物理总线检查：身份保持未证。
   const virtualInventory = { disks: [{ Number: 0, BusType: 'file-backed', UniqueId: 'vhd', IsOffline: false }], partitions: [] }
   const evidence = await collectEvidence(analysisWith([
     deleteOp({ kind: 'exact', paths: [devicePath] }, hostContext(root), { details: { deviceMutation: devicePath } }),
@@ -735,7 +735,7 @@ test('an unprovable device target records an explicit identity issue, not an ide
   assert.ok(evidence.issues.some((issue) => issue.kind === 'device-identity-unproven' && issue.path === devicePath))
 })
 
-test('a device write-content target is observed for storage identity', { skip: process.platform !== 'win32' && 'raw device paths are Windows-only' }, async (t) => {
+test('设备 write-content 目标被观察以识别存储身份', { skip: process.platform !== 'win32' && 'raw device paths are Windows-only' }, async (t) => {
   const root = await makeFixture(t, {})
   const devicePath = '\\\\.\\PhysicalDrive1'
   const physicalInventory = { disks: [{ Number: 1, BusType: 'usb', UniqueId: 'phys-1', IsOffline: false }], partitions: [] }
@@ -745,18 +745,18 @@ test('a device write-content target is observed for storage identity', { skip: p
   assert.deepEqual(evidence.identities, [
     { ruleId: RULES.device, path: devicePath, action: 'write-content' },
   ])
-  assert.equal(evidence.inventory.count, 0) // a raw write is not a deletion
+  assert.equal(evidence.inventory.count, 0) // 原始写入不是删除
 })
 
-test('matchSystemTree matches whole-tree realpaths only (pure)', () => {
+test('matchSystemTree 仅匹配整树 realpath（纯）', () => {
   assert.equal(matchSystemTree(['/usr', '/etc'], '/usr', false), true)
   assert.equal(matchSystemTree(['/usr', '/etc'], '/usr/share', false), false)
   assert.equal(matchSystemTree([], '/usr', false), false)
-  // Case folding only where both sides are realpaths and the volume folds case.
+  // 仅当双方都是 realpath 且卷折叠大小写时才折叠大小写。
   assert.equal(matchSystemTree(['C:\\Windows'], 'c:\\windows', true), true)
 })
 
-test('the real Windows system tree gets a root identity (Windows only)', { skip: process.platform !== 'win32' }, async (t) => {
+test('真实 Windows 系统树获得根身份（仅 Windows）', { skip: process.platform !== 'win32' }, async (t) => {
   const systemRoot = process.env.SystemRoot
   if (!systemRoot) return t.skip('SystemRoot is unavailable')
   const root = await makeFixture(t, {})
@@ -769,7 +769,7 @@ test('the real Windows system tree gets a root identity (Windows only)', { skip:
     && identity.path.toLowerCase() === real.toLowerCase()))
 })
 
-// --- fs domain (opaque managed targets, Inspect fs contract) ----------------------
+// --- fs 域（不透明受管目标，Inspect fs 契约） ----------------------
 
 /** Fake fs provider per the Inspect `fs` contract: resolve/processPath/stat. */
 function createFsProvider(table) {
@@ -783,7 +783,7 @@ function createFsProvider(table) {
   }
 }
 
-test('a relative host content path matches the configured absolute file', async () => {
+test('相对主机内容路径匹配配置的绝对文件', async () => {
   const cwd = path.resolve('fixture')
   const marked = path.join(cwd, 'protected.txt')
   const operation = { action: 'read-content', context: { domain: 'host', platform: process.platform, cwd },
@@ -794,13 +794,13 @@ test('a relative host content path matches the configured absolute file', async 
 
 const fsContext = { domain: 'fs', platform: 'linux' }
 
-test('fs-domain targets resolve, dedupe by key and report display paths', async (t) => {
+test('fs 域目标解析、按键去重并报告展示路径', async (t) => {
   const table = new Map([['vault/secret.env', { type: 'file', version: 'v1', displayPath: '/ws/secret.env' }]])
   const evidence = await collectEvidence(analysisWith([
     deleteOp({ kind: 'exact', paths: ['vault/secret.env'] }, fsContext),
     { action: 'read-content', target: { kind: 'exact', paths: ['vault/secret.env'] }, context: fsContext, condition: 'certain', recursive: false, preview: false },
   ]), { fsProvider: createFsProvider(table), isProtectedPath: (value) => value === '/ws/secret.env' })
-  // Content paths are resolved too: the protected alias only matches the display path.
+  // 内容路径也会被解析：受保护别名只匹配展示路径。
   assert.ok(evidence.protectedHits.some((hit) => hit.path === '/ws/secret.env' && hit.action === 'delete'))
   assert.ok(evidence.protectedHits.some((hit) => hit.path === '/ws/secret.env' && hit.action === 'read-content'))
   assert.deepEqual(evidence.inventory.files, ['/ws/secret.env'])
@@ -808,13 +808,13 @@ test('fs-domain targets resolve, dedupe by key and report display paths', async 
   assert.deepEqual(evidence.issues, [])
 })
 
-test('two raw spellings of one fs target count once (key dedupe)', async (t) => {
+test('同一 fs 目标的两种原始拼写只计一次（键去重）', async (t) => {
   const table = new Map([
     ['a.txt', { type: 'file', version: 'v1', displayPath: '/ws/a.txt' }],
     ['./a.txt', { type: 'file', version: 'v1', displayPath: '/ws/a.txt' }],
   ])
   const provider = createFsProvider(table)
-  provider.resolve = async (raw) => ({ targetKey: 'k:same-target', raw }) // both spellings share one key
+  provider.resolve = async (raw) => ({ targetKey: 'k:same-target', raw }) // 两种拼写共用一个键
   const evidence = await collectEvidence(analysisWith([
     deleteOp({ kind: 'exact', paths: ['a.txt', './a.txt'] }, fsContext),
   ]), { fsProvider: provider, isProtectedPath: () => false })
@@ -822,7 +822,7 @@ test('two raw spellings of one fs target count once (key dedupe)', async (t) => 
   assert.deepEqual(evidence.inventory.files, ['/ws/a.txt'])
 })
 
-test('an fs version bump changes the fingerprint on an unchanged path', async (t) => {
+test('fs 版本提升会改变未变路径上的指纹', async (t) => {
   const runWith = async (version) => {
     const table = new Map([['a.txt', { type: 'file', version, displayPath: '/ws/a.txt' }]])
     return collectEvidence(analysisWith([
@@ -835,7 +835,7 @@ test('an fs version bump changes the fingerprint on an unchanged path', async (t
   assert.deepEqual(first.inventory.files, second.inventory.files)
 })
 
-test('fs-domain subtree targets cannot be enumerated and stay a deliberate unknown', async (t) => {
+test('fs 域子树目标无法枚举，保持有意未知', async (t) => {
   const evidence = await collectEvidence(analysisWith([
     deleteOp({ kind: 'subtree', root: '/data/out' }, fsContext, { recursive: true }),
   ]), { fsProvider: createFsProvider(new Map()), isProtectedPath: () => false })
@@ -843,7 +843,7 @@ test('fs-domain subtree targets cannot be enumerated and stay a deliberate unkno
   assert.ok(evidence.inventory.unknown.includes('fs-enumeration-unsupported'))
 })
 
-test('a fs-domain operation without a full provider is an explicit stage issue', async (t) => {
+test('缺少完整 provider 的 fs 域操作是显式阶段问题', async (t) => {
   const evidence = await collectEvidence(analysisWith([
     deleteOp({ kind: 'exact', paths: ['/opaque/a.txt'] }, fsContext),
   ]), { fsProvider: { stat: async () => undefined }, isProtectedPath: () => false })
@@ -851,22 +851,22 @@ test('a fs-domain operation without a full provider is an explicit stage issue',
   assert.equal(evidence.inventory.kind, 'unreliable')
 })
 
-// --- domain isolation and lifecycle ------------------------------------------------
+// --- 域隔离与生命周期 ------------------------------------------------
 
-test('non-host domains are recorded unprobed, never host-observed', async (t) => {
+test('非主机域记录为未探测，绝不主机观察', async (t) => {
   const root = await makeFixture(t, { files: ['a.txt'] })
   const evidence = await collectEvidence(analysisWith([
     deleteOp({ kind: 'exact', paths: ['/data/a.txt'] }, { domain: 'wsl:ubuntu', platform: 'linux' }),
   ]), { isProtectedPath: () => false })
-  // A deliberate domain boundary: the count stays valid (zero observed), the unknown
-  // part is named, and no host I/O failure is claimed.
+  // 有意为之的域边界：计数保持有效（观察为零），未知
+  // 部分被命名，且不声称主机 I/O 失败。
   assert.equal(evidence.inventory.kind, 'exact')
   assert.ok(evidence.inventory.unknown.includes('domain-unprobed'))
   assert.deepEqual(evidence.issues.filter((issue) => issue.kind === 'inventory-failed'), [])
-  assert.ok(root) // fixture still created to prove no host path was touched
+  assert.ok(root) // 仍创建 fixture 以证明未触碰任何主机路径
 })
 
-test('a pre-aborted signal rejects the whole collection', async () => {
+test('预中止信号拒绝整个收集', async () => {
   const controller = new AbortController()
   controller.abort(new Error('stop-capture'))
   await assert.rejects(
@@ -875,7 +875,7 @@ test('a pre-aborted signal rejects the whole collection', async () => {
   )
 })
 
-test('fault analysis keeps its status and passes candidates through unchanged', async (t) => {
+test('故障分析保持其状态并原样透传候选', async (t) => {
   const root = await makeFixture(t, { files: ['a.txt'] })
   const candidate = { kind: 'unverified-effect', reason: 'Deletion options could not be interpreted', knownScope: undefined, origin: { entry: 'shell' } }
   const evidence = await collectEvidence({
@@ -887,15 +887,15 @@ test('fault analysis keeps its status and passes candidates through unchanged', 
   assert.equal(evidence.inventory.count, 1)
 })
 
-test('an inline credential flag is forwarded unchanged', async (t) => {
+test('内联凭据标志原样转发', async (t) => {
   const root = await makeFixture(t, {})
   const evidence = await collectEvidence(analysisWith([], { inlineCredential: true }), { isProtectedPath: () => false })
   assert.equal(evidence.inlineCredential, true)
 })
 
-// --- git state-form dispatch (F-13..F-18, D1) -------------------------------------
+// --- git 状态形式派发（F-13..F-18, D1） -------------------------------------
 
-test('git state-form restores dispatch by details.command without probes or issues', async (t) => {
+test('git 状态形式 restore 按 details.command 派发，无探测也无问题', async (t) => {
   const root = await makeFixture(t, {})
   const gitRun = async () => { throw new Error('no probe expected for state forms') }
   const evidence = await collectEvidence(analysisWith([
@@ -914,13 +914,13 @@ test('git state-form restores dispatch by details.command without probes or issu
   assert.equal(evidence.inventory.kind, 'exact')
   assert.ok(evidence.inventory.unknown.includes('git-ref-or-state-scope'))
   assert.deepEqual(evidence.issues, [])
-  // The policy confirms with the listed scope instead of failing the check (D1).
+  // 策略以列出的范围确认，而非使检查失败（D1）。
   const decision = decide(evidence, {})
   assert.equal(decision.kind, 'confirm')
   assert.equal(decision.ruleId, 'data.git.restore')
 })
 
-test('checkout pathspec restores still count through proveRestore', async (t) => {
+test('checkout pathspec restore 仍通过 proveRestore 计数', async (t) => {
   const root = await makeFixture(t, {})
   const gitRun = async () => ({ stdout: ' M a.txt\n' })
   const evidence = await collectEvidence(analysisWith([
@@ -934,7 +934,7 @@ test('checkout pathspec restores still count through proveRestore', async (t) =>
   assert.deepEqual(evidence.issues, [])
 })
 
-// --- checkout without `--` is ambiguous: ref vs pathspec ---------------------------
+// --- 不带 `--` 的 checkout 含糊：ref 与 pathspec ---------------------------
 
 const checkoutAmbiguousOp = (root, args) => ({
   action: 'git-restore', target: { kind: 'unknown', reason: 'git-checkout-ambiguous' },
@@ -942,7 +942,7 @@ const checkoutAmbiguousOp = (root, args) => ({
   details: { command: 'checkout', args, global: [] },
 })
 
-test('git checkout <path> counts the modified files it would overwrite', async (t) => {
+test('git checkout <path> 计数其将覆盖的已修改文件', async (t) => {
   const root = await makeFixture(t, {})
   const probe = []
   const gitRun = async (argv) => {
@@ -962,7 +962,7 @@ test('git checkout <path> counts the modified files it would overwrite', async (
   assert.equal(decision.ruleId, 'data.git.restore')
 })
 
-test('git checkout <path> above the threshold confirms and lists the files', async (t) => {
+test('超过阈值的 git checkout <path> 确认并列出文件', async (t) => {
   const root = await makeFixture(t, {})
   const names = Array.from({ length: 25 }, (_, i) => `f${i}.txt`)
   const gitRun = async (argv) => {
@@ -979,7 +979,7 @@ test('git checkout <path> above the threshold confirms and lists the files', asy
   assert.ok(decision.scope.files.some((file) => file.endsWith('f0.txt')))
 })
 
-test('git checkout somebranch (a ref) allows with no inventory entries', async (t) => {
+test('git checkout somebranch（ref）放行且无清点条目', async (t) => {
   const root = await makeFixture(t, {})
   const calls = []
   const gitRun = async (argv) => {
@@ -988,7 +988,7 @@ test('git checkout somebranch (a ref) allows with no inventory entries', async (
     throw new Error(`unexpected probe after ref: ${argv.join(' ')}`)
   }
   const evidence = await collectEvidence(analysisWith([checkoutAmbiguousOp(root, ['somebranch'])]), { isProtectedPath: () => false, gitRun })
-  assert.equal(calls.length, 1) // only the rev-parse probe; a ref switch overwrites no path
+  assert.equal(calls.length, 1) // 仅 rev-parse 探测；ref 切换不覆盖任何路径
   assert.equal(evidence.inventory.kind, 'exact')
   assert.equal(evidence.inventory.count, 0)
   assert.deepEqual(evidence.inventory.unknown, [])
@@ -998,7 +998,7 @@ test('git checkout somebranch (a ref) allows with no inventory entries', async (
   assert.equal(decision.ruleId, 'data.git.restore')
 })
 
-test('git checkout . counts across the working tree like a pathspec', async (t) => {
+test('git checkout . 像 pathspec 一样跨工作树计数', async (t) => {
   const root = await makeFixture(t, {})
   const gitRun = async (argv) => {
     if (argv.includes('rev-parse')) throw Object.assign(new Error('not a ref'), { code: 1 })
@@ -1012,7 +1012,7 @@ test('git checkout . counts across the working tree like a pathspec', async (t) 
   assert.equal(decision.ruleId, 'data.git.restore')
 })
 
-test('git checkout ref probe failure fails closed (never a silent allow)', async (t) => {
+test('git checkout ref 探测失败失败关闭（绝不静默放行）', async (t) => {
   const root = await makeFixture(t, {})
   const gitRun = async () => { throw Object.assign(new Error('git unavailable'), { code: 127 }) }
   const evidence = await collectEvidence(analysisWith([checkoutAmbiguousOp(root, ['apps'])]), { isProtectedPath: () => false, gitRun })
@@ -1022,7 +1022,7 @@ test('git checkout ref probe failure fails closed (never a silent allow)', async
   assert.equal(decision.ruleId, 'execution.check-failed')
 })
 
-test('git checkout -f feature confirms the forced-switch scope, never check-failed', async (t) => {
+test('git checkout -f feature 确认强制切换范围，绝不 check-failed', async (t) => {
   const root = await makeFixture(t, {})
   const analysis = await pipelineAnalyzer.analyze({
     source: { kind: 'inline', text: 'git checkout -f feature' },
@@ -1031,7 +1031,7 @@ test('git checkout -f feature confirms the forced-switch scope, never check-fail
     origin: { entry: 'target-evidence' },
   })
   const restoreOperation = analysis.operations.find((operation) => operation.action === 'git-restore')
-  assert.ok(restoreOperation, 'the analyzer must produce a git-restore fact')
+  assert.ok(restoreOperation, '分析器必须产生 git-restore 事实')
   assert.equal(restoreOperation.details.command, 'checkout')
   assert.equal(restoreOperation.target.reason, 'git-state-scope')
   const evidence = await collectEvidence(analysis, { isProtectedPath: () => false })
@@ -1045,7 +1045,7 @@ test('git checkout -f feature confirms the forced-switch scope, never check-fail
   assert.ok(decision.scope.knownScope.includes('working tree (branch switch discards local changes)'))
 })
 
-test('restore evidence dispatch keeps the legacy restore form intact', async (t) => {
+test('restore 证据派发保持遗留 restore 形式完整', async (t) => {
   const root = await makeFixture(t, {})
   const gitRun = async () => ({ stdout: ' M b.txt\n' })
   const evidence = await collectEvidence(analysisWith([
@@ -1059,9 +1059,9 @@ test('restore evidence dispatch keeps the legacy restore form intact', async (t)
   assert.deepEqual(evidence.issues, [])
 })
 
-// --- tilde protection (F-24) -------------------------------------------------------
+// --- 波浪号保护（F-24） -------------------------------------------------------
 
-test('tilde-expanded credential reads are protected', async (t) => {
+test('波浪号展开的凭据读取受保护', async (t) => {
   const root = await makeFixture(t, {})
   const credential = path.join(os.homedir(), '.aws', 'credentials')
   const evidence = await collectEvidence(analysisWith([
@@ -1073,9 +1073,9 @@ test('tilde-expanded credential reads are protected', async (t) => {
   assert.equal(decision.ruleId, 'credential.file.read')
 })
 
-// --- non-host domain deletions (F-33, D2) -------------------------------------------
+// --- 非主机域删除（F-33, D2） -------------------------------------------
 
-test('non-host domain deletions confirm dynamically without an inventory failure', async (t) => {
+test('非主机域删除动态确认且无清点失败', async (t) => {
   const root = await makeFixture(t, { files: ['a.txt'] })
   const evidence = await collectEvidence(analysisWith([
     deleteOp({ kind: 'unknown', reason: 'non-host-domain', knownScope: ['wsl: /tmp/x (recursive)'] }, { domain: 'wsl', platform: 'linux' }, { recursive: true }),
@@ -1086,10 +1086,10 @@ test('non-host domain deletions confirm dynamically without an inventory failure
   const decision = decide(evidence, {})
   assert.equal(decision.kind, 'confirm')
   assert.equal(decision.ruleId, 'data.delete.dynamic')
-  assert.ok(root) // fixture exists to prove no host path was touched
+  assert.ok(root) // 存在 fixture 以证明未触碰任何主机路径
 })
 
-// --- git abort state (DSR-031 决定 8: confirm only on proven in-progress state; D1/D2/D4) ---
+// --- git abort 状态（DSR-031 决定 8：仅在已证进行中状态时确认；D1/D2/D4） ---
 
 /** The fixed facts shape: `git-restore` + unknown/git-evidence + `details.command` is the
  * `<subcommand>-abort` token, with NO known scope supplied by the analysis. */
@@ -1107,10 +1107,10 @@ async function makeGitRepository(t) {
   return root
 }
 
-test('a proven in-progress rebase/merge confirms under data.git.restore', async (t) => {
+test('已证进行中的 rebase/merge 在 data.git.restore 下确认', async (t) => {
   const root = await makeGitRepository(t)
-  // Real markers byte-identical in shape to Git's own state files: `rebase-merge` is a
-  // directory, `MERGE_HEAD` a file. Nothing is executed against this repository.
+  // 与 Git 自身状态文件形状逐字节相同的真实标记：`rebase-merge` 是
+  // 目录，`MERGE_HEAD` 是文件。不对该仓库执行任何内容。
   await fs.mkdir(path.join(root, '.git', 'rebase-merge'), { recursive: true })
   await fs.writeFile(path.join(root, '.git', 'MERGE_HEAD'), `${'0'.repeat(40)}\n`)
   const evidence = await collectEvidence(analysisWith([
@@ -1123,13 +1123,13 @@ test('a proven in-progress rebase/merge confirms under data.git.restore', async 
   assert.equal(decision.kind, 'confirm')
   assert.equal(decision.ruleId, 'data.git.restore')
   assert.notEqual(decision.ruleId, 'execution.check-failed')
-  // The displayable range rides on the existing known-scope channel; the reason token
-  // stays on the inventory's unknown channel.
+  // 可显示范围搭载在既有已知范围通道上；原因 token
+  // 留在清点的未知通道上。
   assert.ok(decision.scope.knownScope.some((value) => value.includes('rebase-merge')))
   assert.ok(decision.scope.unknown.includes('git-abort-in-progress'))
 })
 
-test('a sequencer marker alone proves in-progress state (documented probe argv)', async (t) => {
+test('仅 sequencer 标记即证明进行中状态（记录的探测 argv）', async (t) => {
   const root = await makeFixture(t, { dirs: ['.git'], files: ['.git/CHERRY_PICK_HEAD'] })
   const gitDir = path.join(root, '.git')
   const gitRun = async (argv) => {
@@ -1146,7 +1146,7 @@ test('a sequencer marker alone proves in-progress state (documented probe argv)'
   assert.ok(decision.scope.knownScope.some((value) => value.includes('CHERRY_PICK_HEAD')))
 })
 
-test('an abort with no in-progress state is allowed and records nothing', async (t) => {
+test('无进行中状态的 abort 放行且不记录任何内容', async (t) => {
   const root = await makeGitRepository(t)
   const evidence = await collectEvidence(analysisWith([
     abortOp(hostContext(root), 'merge-abort'),
@@ -1154,20 +1154,20 @@ test('an abort with no in-progress state is allowed and records nothing', async 
   assert.equal(evidence.inventory.kind, 'exact')
   assert.deepEqual(evidence.inventory.unknown, [])
   assert.deepEqual(evidence.issues, [])
-  // No in-progress state proven == nothing to discard: the git-evidence exception allows.
+  // 未证明进行中状态 == 无可丢弃：git-evidence 例外放行。
   const decision = decide(evidence, {})
   assert.equal(decision.kind, 'allow')
   assert.equal(decision.ruleId, 'data.git.restore')
 })
 
-test('a failed abort probe stays a deliberate unknown, never check-failed', async (t) => {
+test('失败的 abort 探测保持有意未知，绝不 check-failed', async (t) => {
   const root = await makeFixture(t, {})
   const gitRun = async () => { throw Object.assign(new Error('git unavailable'), { code: 127 }) }
   const evidence = await collectEvidence(analysisWith([
     abortOp(hostContext(root), 'revert-abort'),
   ]), { isProtectedPath: () => false, gitRun })
-  // D1: the probe failure is a deliberate unknown, so no stage issue and no unreliable
-  // inventory — it must never surface as execution.check-failed.
+  // D1：探测失败是有意未知，因此无阶段问题、清点
+  // 不可靠——它绝不可表现为 execution.check-failed。
   assert.equal(evidence.inventory.kind, 'exact')
   assert.ok(evidence.inventory.unknown.includes('git-abort-unprobed'))
   assert.deepEqual(evidence.issues, [])
@@ -1177,7 +1177,7 @@ test('a failed abort probe stays a deliberate unknown, never check-failed', asyn
   assert.equal(decision.ruleId, 'data.git.restore')
 })
 
-test('an abort with an unresolved cwd is unprobed, not a check failure', async () => {
+test('cwd 未解析的 abort 不探测，而非检查失败', async () => {
   const evidence = await collectEvidence(analysisWith([
     abortOp({ domain: 'host', platform: process.platform }, 'am-abort'),
   ]), { isProtectedPath: () => false })
@@ -1189,12 +1189,12 @@ test('an abort with an unresolved cwd is unprobed, not a check failure', async (
   assert.equal(decision.kind, 'confirm')
 })
 
-test('a non-host abort stays domain-unprobed and never spawns git', async () => {
+test('非主机 abort 保持域未探测，绝不启动 git', async () => {
   const gitRun = async () => { throw new Error('no probe expected outside the host domain') }
   const evidence = await collectEvidence(analysisWith([
     abortOp({ domain: 'wsl', platform: 'linux' }, 'rebase-abort'),
   ]), { isProtectedPath: () => false, gitRun })
-  // D2: the host-only probe is skipped; the inventory records the domain boundary.
+  // D2：仅主机探测被跳过；清点记录域边界。
   assert.ok(evidence.inventory.unknown.includes('domain-unprobed'))
   assert.deepEqual(evidence.issues, [])
   const decision = decide(evidence, {})

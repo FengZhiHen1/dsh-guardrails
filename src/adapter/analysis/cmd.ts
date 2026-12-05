@@ -1,34 +1,32 @@
-// cmd.js — bounded cmd.exe inline-text analysis (adapter layer, win32 hosts).
+// cmd.js — 受限的 cmd.exe 内联文本分析（adapter 层，win32 主机）。
 //
-// Scope (coverage contract F-09..F-11 and the win32 embedded-shell route): cmd.exe
-// text reaches this module from two entry points — `cmd /c <text>` command facts
-// emitted by the shell layer and embedded shell texts of interpreter inline sources
-// whose dialect is honestly `unknown` on a win32 host. This module only SPLITS the
-// text into segments and TOKENIZES each segment; it never interprets cmd.exe
-// semantics itself. Segments are re-emitted as command facts through env.command,
-// so the shared command catalog (commands.js) stays the single sink recognizer.
+// 范围（覆盖契约 F-09..F-11 与 win32 内嵌 shell 路径）：cmd.exe 文本从两个入口
+// 到达本模块——shell 层产出的 `cmd /c <text>` 命令事实，以及在 win32 主机上方言
+// 诚实为 `unknown` 的解释器内联源所携带的内嵌 shell 文本。本模块只把文本切分为
+// 片段，并对每个片段做词法切分（TOKENIZE），自身从不解释 cmd.exe 语义。片段通过
+// env.command 重新作为命令事实发出，因此共享命令目录（commands.js）始终是唯一的
+// sink 识别器。
 //
-// Anything the lexer cannot prove keeps the existing `cmd-inline` gap and is
-// allowed with a diagnostic (D1/D3: a coverage gap never escalates to a rejection):
-// `%VAR%` expansion, the for/if/goto/set/call keyword family, caret escapes,
-// redirections, unbalanced quotes and over-budget segments.
+// 词法器无法证明的任何内容都保留既有的 `cmd-inline` 覆盖缺口，并带诊断放行
+// （D1/D3：覆盖缺口绝不升级为拒绝）：`%VAR%` 展开、for/if/goto/set/call 关键字族、
+// 脱字符转义、重定向、不配对引号以及超预算片段。
 
 const MAX_CMD_SEGMENTS = 256
 const MAX_CMD_TOKENS = 64
 
-// Segment-level keywords: the statement is control flow or shell state, not a
-// plain command — the whole segment stays a gap. Checked on the first token only.
+// 片段级关键字：该语句是控制流或 shell 状态，而非普通命令——整个片段保留为
+// 覆盖缺口。仅在首个 token 上检查。
 const CMD_KEYWORDS = new Set(['for', 'if', 'goto', 'call', 'set', 'setlocal', 'endlocal', 'shift', 'rem'])
 
-/** Minimal provider environment this module emits into (structural boundary). */
+/** 本模块向其发出的最小 provider 环境（结构边界）。 */
 export interface CmdEnv {
   gap(kind: string, origin?: unknown): void
   command(name: string, args: string[], options: Record<string, unknown>): void
   step?(): void
 }
 
-/** Split cmd text on unquoted `&`, `|` and line breaks into bounded segments.
- * Both sides of `&`/`&&`/`||` and every line execute, so a split is exact. */
+/** 按未加引号的 `&`、`|` 和换行把 cmd 文本切分为有界片段。
+ * `&`/`&&`/`||` 的两侧以及每一行都会执行，因此切分是精确的。 */
 function splitSegments(text: string): string[] | null {
   const segments = []
   let current = ''
@@ -53,8 +51,8 @@ function splitSegments(text: string): string[] | null {
   return segments
 }
 
-/** Tokenize one segment on unquoted whitespace. Returns null for anything the
- * lexer cannot prove (see module header). */
+/** 按未加引号的空白对一个片段做词法切分。词法器无法证明的任何内容返回
+ * null（见模块头部说明）。 */
 function tokenize(segment: string): string[] | null {
   const tokens = []
   let current = ''
@@ -72,23 +70,30 @@ function tokenize(segment: string): string[] | null {
     }
     current += ch
   }
-  if (quoted) return null // unbalanced quotes
+  if (quoted) return null // 引号不配对
   if (current !== '') tokens.push(current)
   if (tokens.length === 0 || tokens.length > MAX_CMD_TOKENS) return null
   for (const token of tokens) {
-    if (/%[^%]*%/u.test(token)) return null // %VAR% expansion is unprovable
+    if (/%[^%]*%/u.test(token)) return null // %VAR% 展开无法证明
   }
   if (CMD_KEYWORDS.has(tokens[0].toLowerCase())) return null
   return tokens
 }
 
-/** Analyze one inline cmd.exe text unit (provider-style entry for the pipeline). */
-export function analyzeCmdInline(unit: { source: { text: unknown }; origin?: unknown; condition?: string }, env: CmdEnv): void {
+/** 分析一个内联 cmd.exe 文本单元（供流水线使用的 provider 风格入口）。 */
+export function analyzeCmdInline(
+  unit: { source: { text: unknown }; origin?: unknown; condition?: string },
+  env: CmdEnv,
+): void {
   resolveCmdText(unit.source.text, { origin: unit.origin, condition: unit.condition }, env)
 }
 
-/** Split and tokenize cmd text, re-emitting each segment as a command fact. */
-export function resolveCmdText(text: unknown, { origin, condition }: { origin?: unknown; condition?: string }, env: CmdEnv): void {
+/** 切分并词法切分 cmd 文本，把每个片段重新作为命令事实发出。 */
+export function resolveCmdText(
+  text: unknown,
+  { origin, condition }: { origin?: unknown; condition?: string },
+  env: CmdEnv,
+): void {
   const segments = typeof text === 'string' ? splitSegments(text) : null
   if (segments === null) {
     env.gap('cmd-inline', origin)
@@ -109,11 +114,14 @@ export function resolveCmdText(text: unknown, { origin, condition }: { origin?: 
     }
     const [name, ...rest] = tokens
     env.command(name, rest, {
-      origin: origin && typeof origin === 'object' ? { ...(origin as Record<string, unknown>), commandIndex: index - 1, commandName: name } : origin,
+      origin:
+        origin && typeof origin === 'object'
+          ? { ...(origin as Record<string, unknown>), commandIndex: index - 1, commandName: name }
+          : origin,
       condition: condition ?? 'certain',
       cmdDialect: true,
-      // cmd.exe does not expand wildcards itself: the invoked program does, so a
-      // wildcard token is marked exactly like an unquoted POSIX glob word.
+      // cmd.exe 自身不展开通配符：由被调用的程序展开，因此通配符 token 的标记
+      // 与未加引号的 POSIX glob 词完全一致。
       patterns: rest.map((value) => /[*?]/u.test(value)),
     })
   }
