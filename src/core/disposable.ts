@@ -1,51 +1,41 @@
-// disposable — conservative, project-bound recognition of tool-generated build
-// output and cache FILES. Pure and synchronous: no filesystem IO, no async, no
-// dependence on file content. The caller (adapter) confirms the project root and
-// trusted boundary, supplies the exact marker file NAMES present at the root,
-// resolves the path, rejects link/mount escapes, keeps protected-file
-// exemptions, and proves source/config regeneration (see
-// src/adapter/disposable-evidence.js). This module only answers "does this
-// root-relative path shape match a known conventional artifact location for a
-// project that declares this marker, and does it avoid archive/dependency
-// prefixes?".
+// disposable — 保守地识别工具生成的构建产物与缓存文件（FILE），且绑定项目边界。
+// 纯函数、同步：无文件系统 IO、无异步、不依赖文件内容。调用方（适配层）确认
+// 项目根与可信边界，提供根处实际存在的标记文件名（NAMES），解析路径、拒绝
+// 链接/挂载逃逸、保留受保护文件豁免，并证明源码/配置可再生成（见
+// src/adapter/disposable-evidence.js）。本模块只回答：“对于声明了该标记的项目，
+// 这个根相对路径形状是否匹配已知的常规产物位置，且是否避开了归档/依赖前缀？”
 //
-// This module returns evidence at FILE granularity. Only regular files count
-// toward the caller's deletion limit, so directory-only matches are useless and
-// are not produced here: a directory path always returns { disposable: false }.
+// 本模块以 FILE 粒度返回证据。只有普通文件才计入调用方的删除限额，因此仅目录
+// 命中毫无用处，这里不产生这种结果：目录路径始终返回 { disposable: false }。
 //
-// Design rules (see docs/technical-details/批量删除白名单.md):
-// - Every rule pairs a project-marker precondition with a strict FILE shape
-//   inside a conventionally documented output location. No subtree is skipped.
-// - Archive/dependency prefixes are NOT exemption domains: a match whose path
-//   is nested under one of EXCLUDED_DISPOSABLE_SEGMENTS (case-insensitive) is
-//   refused. Legitimate Java package segments *inside* target/classes or
-//   target/test-classes are exempt from that ban (they are not archive/prefix
-//   directories). build/dist are NOT banned outright because valid TS output can
-//   live there.
-// - Cargo dependency artifacts are deliberately NOT auto-exempt this round:
-//   they cannot be attributed to their dependency sources without executing or
-//   fully interpreting the toolchain, so they count as ordinary files.
-// - Unrecognized shapes return { disposable: false }.
+// 设计规则（见 docs/technical-details/批量删除白名单.md）：
+// - 每条规则都把项目标记前置条件与常规文档化输出位置内的严格 FILE 形状配对。
+//   不跳过任何子树。
+// - 归档/依赖前缀不是豁免域：路径嵌套在 EXCLUDED_DISPOSABLE_SEGMENTS
+//   （大小写不敏感）之一下面的命中一律拒绝。target/classes 或 target/test-classes
+//   *内部*的合法 Java 包路径段不受该禁令约束（它们不是归档/前缀目录）。
+//   build/dist 不被直接禁止，因为合法的 TS 产物可能位于其中。
+// - Cargo 依赖产物本轮故意不自动豁免：若不执行或完整解释工具链，就无法把它们
+//   归因到依赖来源，因此按普通文件计入。
+// - 无法识别的形状返回 { disposable: false }。
 
-/** A recognized disposable FILE and the rule that matched it. */
+/** 一个已识别为可清理的 FILE，以及命中它的规则。 */
 export interface DisposableMatch {
   disposable: true
   ruleId: string
 }
-/** A path that matches no disposable-file rule (always also the directory shape). */
+/** 未命中任何可清理文件规则的路径（目录形状也始终如此）。 */
 export interface NotDisposable {
   disposable: false
 }
 
 /**
- * Marker file basenames the adapter may collect at a confirmed project root.
- * These serve two purposes: (a) project-boundary detection for root discovery
- * (so a nested Rust/Cargo project does not inherit an outer project's marker),
- * and (b) gating file rules below where a marker actually implies an artifact.
- * A marker being present never grants an exemption by itself — only the file
- * rules do. In particular Cargo.toml gates NO rule this round (Cargo artifacts
- * count normally); it is listed only as a boundary marker. Go/Gradle/PHP
- * toolchains are deliberately absent.
+ * 适配层可在已确认的项目根收集的标记文件名。
+ * 它们有两个用途：(a) 用于根发现的项目边界检测（使嵌套的 Rust/Cargo 项目不会
+ * 继承外层项目的标记）；(b) 为下方文件规则把关，只有当标记确实意味着某产物时
+ * 才生效。标记存在本身从不授予豁免——只有文件规则才授予。尤其是本轮 Cargo.toml
+ * 不为任何规则把关（Cargo 产物正常计数）；它仅作为边界标记列出。Go/Gradle/PHP
+ * 工具链故意不在其中。
  */
 export const PROJECT_MARKERS: readonly string[] = Object.freeze([
   'pyproject.toml',
@@ -61,9 +51,8 @@ export const PROJECT_MARKERS: readonly string[] = Object.freeze([
 ])
 
 /**
- * Directory segment names that are archive/dependency domains, never exemption
- * domains. Compared case-insensitively. Exported for the evidence adapter's
- * boundary/root prefix checks. Immutable.
+ * 属于归档/依赖域、绝非豁免域的目录段名。比较时大小写不敏感。导出供证据适配层
+ * 做边界/根前缀检查。不可变。
  */
 export const EXCLUDED_DISPOSABLE_SEGMENTS: readonly string[] = Object.freeze([
   'backup',
@@ -80,40 +69,39 @@ export const EXCLUDED_DISPOSABLE_SEGMENTS: readonly string[] = Object.freeze([
 
 const EXCLUDED_SET: Set<string> = new Set(EXCLUDED_DISPOSABLE_SEGMENTS)
 
-// --- helpers ---------------------------------------------------------------
+// --- 辅助函数 ---------------------------------------------------------------
 
-// CPython writes bytecode to __pycache__/ for any project with Python sources.
+// 任何含 Python 源码的项目，CPython 都会把字节码写入 __pycache__/。
 const PYTHON_MARKERS: readonly string[] = ['pyproject.toml', 'setup.py', 'setup.cfg', 'tox.ini']
-// pytest persists cross-run state in <rootdir>/.pytest_cache/v/cache/.
+// pytest 将跨运行状态持久化在 <rootdir>/.pytest_cache/v/cache/。
 const PYTEST_MARKERS: readonly string[] = ['pyproject.toml', 'setup.py', 'setup.cfg', 'tox.ini', 'pytest.ini']
-// mypy stores its incremental cache in <project root>/.mypy_cache/<pyver>/.
+// mypy 将增量缓存存放在 <project root>/.mypy_cache/<pyver>/。
 const MYPY_MARKERS: readonly string[] = ['mypy.ini', '.mypy.ini', 'setup.cfg', 'pyproject.toml']
-// Maven compiles to target/{classes,test-classes} (Super POM defaults).
+// Maven 编译输出到 target/{classes,test-classes}（Super POM 默认值）。
 const MAVEN_MARKERS: readonly string[] = ['pom.xml']
-// TypeScript incremental state (<config>.tsbuildinfo) is produced by a
-// tsconfig-driven build, so gate on the presence of tsconfig.json; the
-// .tsbuildinfo suffix is the documented artifact.
+// TypeScript 增量状态（<config>.tsbuildinfo）由 tsconfig 驱动的构建生成，因此以
+// tsconfig.json 是否存在作为门禁；.tsbuildinfo 后缀即文档化的产物。
 const TS_MARKERS: readonly string[] = ['tsconfig.json']
 
 const hasMarker = (set: Set<string>, names: readonly string[]): boolean => names.some((name) => set.has(name))
 
-/** CPython cache tag, e.g. cpython-312 (PEP 3147). */
+/** CPython 缓存标签，例如 cpython-312（PEP 3147）。 */
 const CPythonTag = /^cpython-\d{2,3}$/
-/** Optimization level suffix introduced by PEP 488, e.g. opt-1 / opt-2. */
+/** PEP 488 引入的优化级别后缀，例如 opt-1 / opt-2。 */
 const OptTag = /^opt-[12]$/
-/** A single Python identifier segment used in a module stem. */
+/** 模块主干中使用的单个 Python 标识符段。 */
 const PyIdent = /^[A-Za-z_][A-Za-z0-9_]*$/
-/** A Maven/DEX-style compiled class basename. */
+/** Maven/DEX 风格的已编译类文件名。 */
 const ClassName = /^[^./\\]+\.class$/
-/** A mypy cache leaf, `<module>.data.json` or `<module>.meta.json`. */
+/** mypy 缓存叶子文件，<module>.data.json 或 <module>.meta.json。 */
 const MypyJson = /\.(data|meta)\.json$/
-/** A TypeScript incremental build-info filename (default <config>.tsbuildinfo). */
+/** TypeScript 增量构建信息文件名（默认 <config>.tsbuildinfo）。 */
 const TsBuildInfo = /\.tsbuildinfo$/
 
 /**
- * Split a '/'-separated root-relative path into segments.
- * Returns null when the value is not a safe relative path (empty, absolute,
- * contains a drive/UNC root, or contains a `..` escape segment).
+ * 将以 '/' 分隔的根相对路径拆分为路径段。
+ * 当该值不是安全的相对路径时返回 null（为空、为绝对路径、含盘符/UNC 根，
+ * 或含 `..` 逃逸段）。
  */
 function segments(value: unknown): string[] | null {
   if (typeof value !== 'string' || value === '') return null
@@ -127,10 +115,9 @@ function segments(value: unknown): string[] | null {
 }
 
 /**
- * True when a directory segment in segs[0..limit-1] is an archive/dependency
- * prefix. `limit` bounds how many leading segments are checked. For the Java
- * package tail below target/{classes,test-classes}, callers pass a larger start
- * so package names are not banned.
+ * 当 segs[0..limit-1] 中某个目录段是归档/依赖前缀时返回 true。`limit` 限制检查
+ * 的前导段数量。对于 target/{classes,test-classes} 之下的 Java 包尾部，调用方传入
+ * 更大的 start，以免包名被误禁。
  */
 function hasExcludedPrefix(segs: string[], start: number, limit: number): boolean {
   for (let i = start; i < limit; i += 1) {
@@ -142,20 +129,19 @@ function hasExcludedPrefix(segs: string[], start: number, limit: number): boolea
 const result = (ruleId: string): DisposableMatch => ({ disposable: true, ruleId })
 const NONE: NotDisposable = Object.freeze({ disposable: false })
 
-// --- rule evaluation (files only) ------------------------------------------
+// --- 规则求值（仅文件） ------------------------------------------
 
 /**
- * Python bytecode: __pycache__/<module stem>.cpython-<ver>[.opt-N].pyc.
- * The stem must be a strict dotted Python identifier (e.g. `a.b`), never a
- * name containing shell/path metacharacters. Source-pairing evidence is the
- * adapter's responsibility.
+ * Python 字节码：__pycache__/<module stem>.cpython-<ver>[.opt-N].pyc。
+ * 主干必须是严格的点分 Python 标识符（例如 `a.b`），绝不能含 shell/路径元字符。
+ * 源码配对证据由适配层负责。
  */
 function matchPyc(segs: string[], markers: Set<string>): DisposableMatch | null {
   if (segs.length < 2 || segs[segs.length - 2] !== '__pycache__') return null
   if (!hasMarker(markers, PYTHON_MARKERS)) return null
   const name = segs[segs.length - 1]
   const parts = name.split('.')
-  // <stem> . cpython-<ver> [ . opt-N ] . pyc  => at least 3 parts.
+  // <stem> . cpython-<ver> [ . opt-N ] . pyc  => 至少 3 段。
   if (parts.length < 3) return null
   if (parts[parts.length - 1] !== 'pyc') return null
   let tagIndex = parts.length - 2
@@ -164,15 +150,15 @@ function matchPyc(segs: string[], markers: Set<string>): DisposableMatch | null 
     if (tagIndex < 1) return null
   }
   if (!CPythonTag.test(parts[tagIndex])) return null
-  // The stem is everything before the cache tag; every dotted segment must be a
-  // strict Python identifier (no '-' , '+', spaces, etc.).
+  // 主干是缓存标签之前的全部内容；每个点分段都必须是严格的 Python 标识符
+  //（不含 '-'、'+'、空格等）。
   const stemParts = parts.slice(0, tagIndex)
   if (stemParts.length === 0) return null
   if (!stemParts.every((p) => PyIdent.test(p))) return null
   return result('py-pyc-file')
 }
 
-/** pytest cross-run cache state files under <rootdir>/.pytest_cache/v/cache/. */
+/** <rootdir>/.pytest_cache/v/cache/ 下的 pytest 跨运行缓存状态文件。 */
 function matchPytestCache(segs: string[], markers: Set<string>): DisposableMatch | null {
   if (segs.length !== 4) return null
   if (segs[0] !== '.pytest_cache' || segs[1] !== 'v' || segs[2] !== 'cache') return null
@@ -180,7 +166,7 @@ function matchPytestCache(segs: string[], markers: Set<string>): DisposableMatch
   return ['nodeids', 'lastfailed', 'stepwise'].includes(segs[3]) ? result('pytest-cache-file') : null
 }
 
-/** mypy incremental cache: .mypy_cache/<pyver>/.../<module>.{data,meta}.json */
+/** mypy 增量缓存：.mypy_cache/<pyver>/.../<module>.{data,meta}.json */
 function matchMypyCache(segs: string[], markers: Set<string>): DisposableMatch | null {
   if (segs.length < 3) return null
   if (segs[0] !== '.mypy_cache') return null
@@ -190,11 +176,9 @@ function matchMypyCache(segs: string[], markers: Set<string>): DisposableMatch |
 }
 
 /**
- * Maven compiled classes: target/classes or target/test-classes, any depth,
- * .class files. Java package segments below the anchor are legitimate even if
- * they spell an archive/prefix word, so the exclusion check starts after
- * target/<kind>. Source-pairing evidence (src/main/java|src/test/java) is the
- * adapter's responsibility.
+ * Maven 已编译类：target/classes 或 target/test-classes 下任意深度的 .class 文件。
+ * 锚点之下的 Java 包路径段即使拼出归档/前缀词也是合法的，因此排除检查从
+ * target/<kind> 之后开始。源码配对证据（src/main/java|src/test/java）由适配层负责。
  */
 function matchMavenClass(segs: string[], markers: Set<string>): DisposableMatch | null {
   if (segs.length < 3) return null
@@ -202,13 +186,13 @@ function matchMavenClass(segs: string[], markers: Set<string>): DisposableMatch 
   if (segs[1] !== 'classes' && segs[1] !== 'test-classes') return null
   if (!hasMarker(markers, MAVEN_MARKERS)) return null
   if (!ClassName.test(segs[segs.length - 1])) return null
-  // Only the prefix ABOVE target/ may be an archive/dependency domain; package
-  // segments under target/classes are not banned.
+  // 只有 target/ 之上的前缀才可能是归档/依赖域；target/classes 之下的包路径段不受
+  // 禁令约束。
   if (hasExcludedPrefix(segs, 0, 1)) return null
   return result('maven-class-file')
 }
 
-/** TypeScript incremental build info: <name>.tsbuildinfo */
+/** TypeScript 增量构建信息：<name>.tsbuildinfo */
 function matchTsBuildInfo(segs: string[], markers: Set<string>): DisposableMatch | null {
   if (!hasMarker(markers, TS_MARKERS)) return null
   return TsBuildInfo.test(segs[segs.length - 1]) ? result('ts-buildinfo-file') : null
@@ -223,15 +207,15 @@ const FILE_RULES: Array<(segs: string[], markers: Set<string>) => DisposableMatc
 ]
 
 /**
- * Classify a single root-relative path as a known disposable build/cache FILE.
- * Directory entries are never disposable (they do not count toward limits).
+ * 将单个根相对路径归类为已知的可清理构建/缓存 FILE。
+ * 目录条目永不可清理（不计入限额）。
  *
- * @param input.relativePath  '/' separated, relative to a confirmed project
- *   root (no leading slash/drive, no `..`).
- * @param input.projectMarkers  exact marker file NAMES present at the confirmed
- *   root (basenames such as 'pyproject.toml', 'tsconfig.json').
- * @param input.isDirectory  when true, always returns NONE (dirs are
- *   deduplicated and reported separately by the caller, never exempted).
+ * @param input.relativePath  以 '/' 分隔，相对于已确认的项目根
+ *   （无前导斜杠/盘符，不含 `..`）。
+ * @param input.projectMarkers  已确认根处实际存在的精确标记文件名（NAMES）
+ *   （例如 'pyproject.toml'、'tsconfig.json' 这类文件名）。
+ * @param input.isDirectory  为 true 时始终返回 NONE（目录由调用方去重并单独报告，
+ *   从不豁免）。
  */
 export function classifyDisposable({
   relativePath,
@@ -246,15 +230,14 @@ export function classifyDisposable({
     Array.isArray(projectMarkers) ? projectMarkers.filter((m): m is string => typeof m === 'string') : [],
   )
 
-  // Archive/dependency prefix guard for every rule EXCEPT the Java package tail
-  // under target/classes (which matchMavenClass handles itself). Rules that do
-  // not place an archive-named segment in a directory position are unaffected.
+  // 对每条规则都做归档/依赖前缀守卫，唯独 target/classes 之下的 Java 包尾部例外
+  //（由 matchMavenClass 自行处理）。未把归档名段放在目录位置的规则不受影响。
   const dirLimit = segs.length - 1
   const earlyExcluded = hasExcludedPrefix(segs, 0, dirLimit)
 
   for (const rule of FILE_RULES) {
-    // Maven re-checks the prefix itself (only above target/), so it is allowed
-    // to proceed even if a package segment below target/classes spells a prefix.
+    // Maven 自行复查前缀（仅 target/ 之上），因此即使 target/classes 之下的包路径段
+    // 拼出前缀词，也允许继续。
     if (rule === matchMavenClass) {
       const matched = matchMavenClass(segs, markers)
       if (matched) return matched
