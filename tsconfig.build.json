@@ -1,12 +1,10 @@
 {
   "//": [
-    "Build config for the published bundle. Compiles the whole package (root entry",
-    "index.js plus every src/** TypeScript and JavaScript source) to dist/ with the",
-    "directory structure preserved (dist/index.js, dist/src/...). JavaScript is",
-    "emitted unchanged in behavior via allowJs; type checking of JS is deferred to",
-    "the incremental adoption tracked by tsconfig.json. Runtime assets that tsc",
-    "cannot emit (vendor/shfmt, *.py, *.ps1) are copied by scripts/build.mjs.",
-    "src/client is excluded: it is a browser bundle copied verbatim by the build script."
+    "发布 bundle 的构建配置：把整个包（入口 index.ts 加 src/** 下全部 TypeScript 与",
+    "保留下来的 JavaScript/MJS）编译到 dist/，保持目录结构（dist/index.js、dist/src/...）。",
+    "JavaScript 经 allowJs 按原语义产出；JS 的类型检查由 tsconfig.json 另行跟踪。",
+    "tsc 无法产出的运行时资源（vendor/shfmt、*.py、*.ps1）由 scripts/build.mjs 复制。",
+    "src/client 排除在外：它是浏览器包，由构建脚本按原字节复制。"
   ],
   "extends": "./tsconfig.json",
   "compilerOptions": {

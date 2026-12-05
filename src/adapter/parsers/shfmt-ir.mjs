@@ -12,7 +12,7 @@ function literalParts(parts, quoted = false) {
       value += nested;
     } else if (part.Type === 'Lit') {
       // Backslashes, tilde, braces and glob syntax need expansion; never guess.
-      if (typeof part.Value !== 'string' || /\\/.test(part.Value) || (!quoted && /[*?\[\]~{}]/.test(part.Value))) return null;
+      if (typeof part.Value !== 'string' || /\\/.test(part.Value) || (!quoted && /[*?[\]~{}]/.test(part.Value))) return null;
       value += part.Value;
     } else return null;
   }

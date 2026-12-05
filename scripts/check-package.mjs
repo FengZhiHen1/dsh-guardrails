@@ -1,13 +1,13 @@
-// Package manifest and published-artifact checks.
+// 包清单与发布产物检查。
 //
-// Guards the bundle contract that `pnpm pack`/`pnpm publish` relies on:
-//   1. every `exports` target resolves to a real file (including `*` patterns),
-//   2. the files actually packed match the declared `files` list and exclude
-//      sources that must never ship (spike/, verify/, tmp/, test/, ...),
-//   3. the vendored shfmt binaries match the checksums in their manifest,
-//   4. `typescript` stays a runtime dependency (the AST analyzer loads it).
+// 守护 `pnpm pack`/`pnpm publish` 依赖的 bundle 契约：
+//   1. 每个 `exports` 目标都解析到真实文件（含 `*` 通配）；
+//   2. 实际打包的文件与声明的 `files` 列表一致，且排除绝不应发布的源码
+//      （spike/、verify/、tmp/、test/ …）；
+//   3. vendor 的 shfmt 二进制与其清单里的校验和一致；
+//   4. `typescript` 保持为运行时依赖（AST 分析器会在运行时加载它）。
 //
-// It is a read-only check: `pnpm pack --dry-run` does not write a tarball.
+// 本检查只读：`pnpm pack --dry-run` 不会写出 tarball。
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
@@ -25,7 +25,7 @@ function check(ok, message) {
 
 const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))
 
-// --- 1. exports targets exist -------------------------------------------------
+// --- 1. exports 目标必须存在 -------------------------------------------------
 function expandExport(pattern) {
   const normalized = pattern.replace(/^\.\//, '')
   if (!normalized.includes('*')) return existsSync(path.join(root, normalized)) ? [normalized] : []
@@ -47,7 +47,7 @@ for (const [key, value] of Object.entries(pkg.exports ?? {})) {
   }
 }
 
-// --- 2. packed files match the declared `files` list --------------------------
+// --- 2. 打包文件与声明的 `files` 列表一致 ------------------------------------
 function packFileList() {
   const args = ['pack', '--dry-run', '--json']
   const result = process.env.npm_execpath
@@ -74,8 +74,8 @@ const unexpected = packPaths.filter((filePath) => !matchesDeclared(filePath) && 
 check(unexpected.length === 0, `packed files not covered by package.json "files": ${unexpected.join(', ')}`)
 
 const shfmtManifest = JSON.parse(readFileSync(path.join(root, 'vendor/shfmt/manifest.json'), 'utf8'))
-// The published bundle ships compiled output under dist/ only; runtime assets are
-// copied next to the compiled code by scripts/build.mjs.
+// 发布的 bundle 只在 dist/ 下交付编译产物；运行时资源由 scripts/build.mjs
+// 复制到编译后的代码旁边。
 const requiredInPack = [
   'dist/index.js',
   'dist/src/client/settings.js',
@@ -94,7 +94,7 @@ for (const required of requiredInPack) {
   check(packPaths.includes(required), `required file missing from pack: ${required}`)
 }
 
-// The pack must not leak TypeScript sources, the legacy src/ tree, or the spike/.
+// pack 不得泄漏源码：src/ 下的 TypeScript、spike/ 目录或任何 .ts 文件。
 const leakedSources = packPaths.filter(
   (filePath) => filePath.startsWith('src/') || filePath.startsWith('spike/') || /\.ts$/.test(filePath),
 )
@@ -111,7 +111,7 @@ for (const entry of declared) {
   )
 }
 
-// --- 3. vendor/shfmt checksums match the manifest ----------------------------
+// --- 3. vendor/shfmt 校验和与清单一致 ----------------------------------------
 for (const [platform, binary] of Object.entries(shfmtManifest.binaries)) {
   const binaryPath = path.join(root, 'vendor/shfmt', binary.file)
   if (!existsSync(binaryPath)) {
@@ -122,14 +122,14 @@ for (const [platform, binary] of Object.entries(shfmtManifest.binaries)) {
   check(digest === binary.sha256, `vendor/shfmt checksum mismatch for ${platform} (${binary.file})`)
 }
 
-// --- 4. typescript must remain a runtime dependency --------------------------
+// --- 4. typescript 必须保持为运行时依赖 --------------------------------------
 check(
   typeof pkg.dependencies?.typescript === 'string',
   'typescript must stay in "dependencies" (the AST analyzer requires it at runtime)',
 )
 check(pkg.devDependencies?.typescript === undefined, 'typescript must not be moved to "devDependencies"')
 
-// --- report ------------------------------------------------------------------
+// --- 汇总输出 ----------------------------------------------------------------
 for (const failure of failures) {
   console.error(`FAIL ${failure}`)
 }
