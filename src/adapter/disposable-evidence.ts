@@ -14,13 +14,13 @@
 
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
-import { createGitEnvironment, gitTimeoutRemaining as sharedGitTimeoutRemaining } from './evidence/git-runner.js'
+import {
+  createGitEnvironment,
+  gitTimeoutRemaining as sharedGitTimeoutRemaining,
+  runGitCli,
+} from './evidence/git-runner.js'
 import { EXCLUDED_DISPOSABLE_SEGMENTS } from '../core/disposable.js'
 import type { DisposableAdapter } from './evidence/types.js'
-
-const runFile = promisify(execFile)
 
 // 归档/依赖域路径段永不作为豁免域（大小写不敏感匹配）。名单以 core 的
 // EXCLUDED_DISPOSABLE_SEGMENTS 为唯一权威，此处复用同一冻结列表，避免两处定义漂移。
@@ -272,15 +272,14 @@ export function createDisposableEvidence({
     const timeout = gitTimeoutRemaining()
     let top: string
     try {
-      const { stdout } = await runFile('git', ['-C', projectRoot, 'rev-parse', '--show-toplevel'], {
-        shell: false,
-        windowsHide: true,
-        timeout,
-        maxBuffer: 32768,
-        signal,
-        env: gitEnv(),
-      })
-      top = stdout.trim()
+      top = (
+        await runGitCli(['-C', projectRoot, 'rev-parse', '--show-toplevel'], {
+          timeout,
+          maxBuffer: 32768,
+          signal,
+          env: gitEnv(),
+        })
+      ).trim()
     } catch {
       // 不可用 / 不可读 / 不是真实仓库 => unknown，而非 "non-git"。
       return { kind: 'unknown', reason: 'git-toplevel-unavailable' }
@@ -311,19 +310,15 @@ export function createDisposableEvidence({
     const pathspec = relProject === '' ? '.' : relProject
     let list: string
     try {
-      const { stdout } = await runFile(
-        'git',
+      list = await runGitCli(
         ['--literal-pathspecs', '-C', topAbs, 'ls-files', '-z', '--cached', '--recurse-submodules', '--', pathspec],
         {
-          shell: false,
-          windowsHide: true,
           timeout: gitTimeoutRemaining(),
           maxBuffer: GIT_MAX_BUFFER,
           signal,
           env: gitEnv(),
         },
       )
-      list = stdout
     } catch {
       return { kind: 'unknown', reason: 'git-tracked-unavailable' }
     }

@@ -16,14 +16,10 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { Stats } from 'node:fs'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
-import { createGitEnvironment } from './git-runner.js'
+import { createGitEnvironment, gitTimeoutRemaining, runGitCli } from './git-runner.js'
 import { readChunksToEof } from '../mount-boundary.js'
 import { matchWindowsDevice, observeWindowsDevices, type WindowsInventory } from '../windows-devices.js'
 import { comparable } from './internal.js'
-
-const runFile = promisify(execFile)
 
 /** 注入的 git runner（测试用）。 */
 type GitRun = (argv: string[], options: { timeout: number }) => Promise<{ stdout?: unknown }>
@@ -164,17 +160,12 @@ export async function gitCommonDir({
     if (typeof run === 'function') {
       stdout = (await run(argv, { timeout: 5_000 })).stdout
     } else {
-      ;({ stdout } = await runFile('git', argv, {
-        shell: false,
-        windowsHide: true,
-        timeout: Math.max(
-          1,
-          Math.min(Number.isFinite(deadlineAt) ? (deadlineAt as number) - Date.now() : 5_000, 5_000),
-        ),
+      stdout = await runGitCli(argv, {
+        timeout: gitTimeoutRemaining(deadlineAt, 5_000),
         maxBuffer: 32768,
         signal,
         env: gitEnvironment(),
-      }))
+      })
     }
     const result = await metadataProbe(String(stdout).trim(), { signal })
     return result.state === 'known' && result.stat.isDirectory() ? result.path : null
