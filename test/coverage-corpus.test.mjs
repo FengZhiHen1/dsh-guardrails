@@ -82,6 +82,8 @@ async function assertCase(entry) {
   assert.deepEqual(projectOperations(analysis.operations), entry.expect.operations, `${entry.id}: 操作`)
   assert.deepEqual(projectCandidates(analysis.candidates), entry.expect.candidates, `${entry.id}: 候选`)
   assert.deepEqual(gapKinds(analysis), entry.expect.gaps, `${entry.id}: 缺口`)
+  // #8：每个用例的最终裁决必为合法风险档位（allow/confirm/deny），不因未列期望而漏检。
+  assert.ok(['allow', 'confirm', 'deny'].includes(decision.kind), `${entry.id}: 判定档位合法（${decision.kind}）`)
   if (entry.expect.decision) {
     assert.equal(decision.kind, entry.expect.decision.kind, `${entry.id}: decision.kind`)
     assert.equal(decision.ruleId ?? undefined, entry.expect.decision.ruleId ?? undefined, `${entry.id}: decision.ruleId`)
