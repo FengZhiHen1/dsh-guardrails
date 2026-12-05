@@ -20,6 +20,7 @@
 
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { createGitEnvironment, gitTimeoutRemaining } from './evidence/git-runner.js'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
@@ -101,16 +102,8 @@ function unknown(reason: string): WorktreeVerdict {
  * 净化后的环境：任何继承的 GIT_* 覆盖都不能改写我们要检查的仓库，无终端提示、
  * 无惰性拉取、无系统属性。绝不打印。
  */
-function gitEnv() {
-  const env = { ...process.env }
-  for (const key of Object.keys(env)) {
-    if (key.startsWith('GIT_')) delete env[key]
-  }
-  env.GIT_OPTIONAL_LOCKS = '0'
-  env.GIT_TERMINAL_PROMPT = '0'
-  env.GIT_NO_LAZY_FETCH = '1'
-  env.GIT_ATTR_NOSYSTEM = '1'
-  return env
+function gitEnv(): NodeJS.ProcessEnv {
+  return createGitEnvironment()
 }
 
 /**
@@ -118,10 +111,7 @@ function gitEnv() {
  * 报告 `unknown`）。
  */
 function callTimeout(deadlineAt?: number): number {
-  if (typeof deadlineAt !== 'number') return GIT_TIMEOUT_MS
-  const remaining = deadlineAt - Date.now()
-  if (remaining <= 0) return 0
-  return Math.max(1, Math.min(GIT_TIMEOUT_MS, remaining))
+  return gitTimeoutRemaining(deadlineAt, GIT_TIMEOUT_MS, { zeroWhenExpired: true })
 }
 
 /**

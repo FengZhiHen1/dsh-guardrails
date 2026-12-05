@@ -1,0 +1,36 @@
+// Git 只读探测的共享基础设施（#12）。
+//
+// 所有证据/Git 探测调用点共用同一套环境净化与超时推导，避免在多处重复实现（曾散落于
+// git-evidence / disposable-evidence / evidence/git-proof / evidence/identity / evidence/inventory）。
+// 只读约束：净化继承的 GIT_* 覆盖、禁用终端提示与惰性拉取、禁用系统属性；绝不在日志打印环境。
+// 该模块只提供纯工具，不自行执行命令，也不放宽任何调用点的只读限制。
+
+/** 环境净化选项。 */
+export interface GitEnvironmentOptions {
+  /** 把 pathspec 当字面量（禁止 glob 扩大/缩小查询范围）。默认 false。 */
+  literalPathspec?: boolean
+}
+
+/** 返回一份适合只读 Git 探测的净化环境副本。 */
+export function createGitEnvironment({ literalPathspec = false }: GitEnvironmentOptions = {}): NodeJS.ProcessEnv {
+  const env = { ...process.env }
+  for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key]
+  env.GIT_OPTIONAL_LOCKS = '0'
+  env.GIT_TERMINAL_PROMPT = '0'
+  env.GIT_NO_LAZY_FETCH = '1'
+  env.GIT_ATTR_NOSYSTEM = '1'
+  if (literalPathspec) env.GIT_LITERAL_PATHSPECS = '1'
+  return env
+}
+
+/** 由计划截止时间推导逐调用超时：有界到 `capMs`；`zeroWhenExpired` 为真时过期返回 0，
+ * 否则下限 1ms。无有限 deadline 时直接用 `capMs`。 */
+export function gitTimeoutRemaining(
+  deadlineAt: number | undefined,
+  capMs: number,
+  { zeroWhenExpired = false }: { zeroWhenExpired?: boolean } = {},
+): number {
+  const remaining = typeof deadlineAt === 'number' && Number.isFinite(deadlineAt) ? deadlineAt - Date.now() : capMs
+  if (remaining <= 0) return zeroWhenExpired ? 0 : 1
+  return Math.max(1, Math.min(capMs, remaining))
+}

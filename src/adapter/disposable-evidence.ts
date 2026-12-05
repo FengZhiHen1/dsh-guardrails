@@ -16,6 +16,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { createGitEnvironment, gitTimeoutRemaining as sharedGitTimeoutRemaining } from './evidence/git-runner.js'
 import { EXCLUDED_DISPOSABLE_SEGMENTS } from '../core/disposable.js'
 import type { DisposableAdapter } from './evidence/types.js'
 
@@ -213,25 +214,12 @@ export function createDisposableEvidence({
   // 净化后的环境，使 GIT_* 路径/worktree 覆盖不能改写我们要检查的仓库。
   // 绝不打印环境或配置。
   function gitEnv(): NodeJS.ProcessEnv {
-    const env: NodeJS.ProcessEnv = { ...process.env }
-    for (const key of Object.keys(env)) {
-      if (key.startsWith('GIT_')) delete env[key]
-    }
-    env.GIT_OPTIONAL_LOCKS = '0'
-    env.GIT_TERMINAL_PROMPT = '0'
-    env.GIT_NO_LAZY_FETCH = '1'
-    // 对元数据查询绝不运行项目钩子/过滤器。
-    env.GIT_ATTR_NOSYSTEM = '1'
-    // 把 pathspec 参数当作字面量（绝不当 glob），使包含 `*`、`?` 或 `[...]` 的项目子路径
-    // 无法扩大/缩小 ls-files 结果。
-    env.GIT_LITERAL_PATHSPECS = '1'
-    return env
+    return createGitEnvironment({ literalPathspec: true })
   }
 
   /** 根据剩余计划截止时间重新计算逐调用 git 超时。 */
   function gitTimeoutRemaining(): number {
-    const remaining = typeof deadlineAt === 'number' ? deadlineAt - Date.now() : GIT_TIMEOUT_MS
-    return Math.max(1, Math.min(GIT_TIMEOUT_MS, remaining))
+    return sharedGitTimeoutRemaining(deadlineAt, GIT_TIMEOUT_MS)
   }
 
   /**
