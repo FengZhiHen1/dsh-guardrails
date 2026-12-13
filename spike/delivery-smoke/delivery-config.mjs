@@ -5,7 +5,7 @@
 // - 普通日志里的问题信息只含环境变量名与相对布局，不含绝对目录。
 import { existsSync, realpathSync } from 'node:fs'
 import { createRequire, registerHooks } from 'node:module'
-import { dirname, join, resolve, sep } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 export const REQUIRE = process.env.GR_DELIVERY_REQUIRE === '1'
@@ -64,25 +64,19 @@ export function resolveClientContext({ hostEntry, clientEntry, localeDir }) {
     else {
       entry = join(hostRoot, CLIENT_ENTRY)
       locale = join(hostRoot, 'locale')
-      // 显式 clientEntry：形态畸形记问题；属于其它包记冲突；与推导入口一致则放行。
-      if (clientEntry) {
-        const clientRoot = packageRootOfClient(clientEntry)
-        if (!clientRoot) problems.push('GR_CLIENT_ENTRY 必须精确指向 <pkgRoot>/dist/src/client/settings.js')
-        else if (clientRoot !== hostRoot) conflicts.push('GR_CLIENT_ENTRY 与 GR_DELIVERY_ENTRY 不属于同一个包')
-      }
-      // 显式 localeDir：必须精确等于同包推导的 <pkgRoot>/locale；同父但 basename 错误（或其它目录）记冲突。
-      if (localeDir && resolve(localeDir) !== resolve(locale)) {
-        conflicts.push('GR_LOCALE_DIR 必须指向 <pkgRoot>/locale（与 GR_DELIVERY_ENTRY 同一包）')
-      }
     }
   } else {
     entry = clientEntry
     locale = localeDir
-    const clientRoot = packageRootOfClient(clientEntry)
-    const localeRoot = localeDir && dirname(resolve(localeDir))
-    if (clientRoot && localeRoot && clientRoot !== localeRoot) {
-      conflicts.push('GR_CLIENT_ENTRY 与 GR_LOCALE_DIR 不属于同一个包')
-    }
+  }
+  const clientRoot = packageRootOfClient(clientEntry)
+  if (clientEntry && !clientRoot) problems.push('GR_CLIENT_ENTRY 必须精确指向 <pkgRoot>/dist/src/client/settings.js')
+  if (hostRoot && clientRoot && hostRoot !== clientRoot) {
+    conflicts.push('GR_CLIENT_ENTRY 与 GR_DELIVERY_ENTRY 不属于同一个包')
+  }
+  const root = hostRoot ?? clientRoot
+  if (root && localeDir && resolve(localeDir) !== join(root, 'locale')) {
+    conflicts.push('GR_LOCALE_DIR 必须指向同一包的 <pkgRoot>/locale')
   }
   if (!entry) problems.push('未提供客户端入口（设置 GR_DELIVERY_ENTRY，或 GR_CLIENT_ENTRY）')
   else if (!existsSync(entry)) problems.push('客户端入口不存在（期望 <pkgRoot>/dist/src/client/settings.js）')
