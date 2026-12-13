@@ -199,3 +199,59 @@ export function classifyPluginManagerCall(args: unknown): SelfProtectHit | null 
       return null
   }
 }
+
+/** 从 npm 风格 spec 拆出（name, version？）；非 npm 形式返回 name 为整串、version 为空。 */
+function npmNameAndVersion(spec: string): { name: string; version: string } {
+  const value = spec.trim()
+  if (value.startsWith('@')) {
+    const slash = value.indexOf('/')
+    if (slash < 0) return { name: value, version: '' }
+    const versionAt = value.indexOf('@', slash)
+    return versionAt < 0
+      ? { name: value, version: '' }
+      : { name: value.slice(0, versionAt), version: value.slice(versionAt + 1) }
+  }
+  const at = value.indexOf('@')
+  return at < 0 ? { name: value, version: '' } : { name: value.slice(0, at), version: value.slice(at + 1) }
+}
+
+/**
+ * 一次削弱调用的语义身份快照：动作、真实目标（条目 id / 包名）与（可解析时的）版本/启用标记。
+ * 只取自动作与语义目标，绝不包含展示文案（note/trigger），使最终守卫与预执行批准按真实调用
+ * 语义绑定：目标或版本被改写即视为不同身份。非削弱调用返回 null。
+ */
+export function selfProtectIdentity(args: unknown): string | null {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return null
+  const record = args as Record<string, unknown>
+  const action = typeof record.action === 'string' ? record.action : ''
+  const target = normalizeTarget(record.target)
+  const enabled = record.enabled
+  switch (action) {
+    case 'set_plugin':
+      if (enabled === false && target !== '' && (isGuardrailsEntryId(target) || isGuardrailsBundle(target)))
+        return `set_plugin|${isGuardrailsEntryId(target) ? 'entry' : 'bundle'}:${bareName(target)}|enabled=false`
+      return null
+    case 'set_bundle':
+      if (enabled === false && target !== '' && isGuardrailsBundle(target))
+        return `set_bundle|bundle:${bareName(target)}|enabled=false`
+      return null
+    case 'remove_bundle':
+      if (target !== '' && isGuardrailsBundle(target)) return `remove_bundle|bundle:${bareName(target)}`
+      return null
+    case 'install_bundle': {
+      if (target === '' || !isGuardrailsInstallSpec(target)) return null
+      // install_bundle 的 spec 可能带版本/来源；用解析出的包名 + 版本（若可解析）作为身份。
+      const isNpm =
+        !/^(?:npm:|file:|link:|workspace:|portal:|github:|gitlab:|bitbucket:|gist:|git\+|git:|https?:|ssh:)/i.test(
+          target,
+        )
+      const npmSpec = /^npm:/i.test(target) ? target.slice(4) : target
+      const { name, version } = isNpm
+        ? npmNameAndVersion(npmSpec)
+        : { name: installSpecPackageName(target), version: '' }
+      return `install_bundle|pkg:${bareName(name)}|version:${version}`
+    }
+    default:
+      return null
+  }
+}

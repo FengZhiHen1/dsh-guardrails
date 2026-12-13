@@ -330,11 +330,13 @@ test('生命周期：审批等待期间卸载以取消收尾，绝不派发', as
 
 test('生命周期：下游 block 判定不产生确认通知', async () => {
   const deps = makeDeps({ verdicts: [CONFIRM] })
-  const { pre, post } = mount({ services: { approval: approvalService(['allowed-once']) }, deps })
+  const { pre, post, guard } = mount({ services: { approval: approvalService(['allowed-once']) }, deps })
   const exec = execution()
   await pre(exec, async () => ({ kind: 'allow' }))
+  // 通知凭据只在最终守卫成功消费 allow 时才登记；此处先消费，再令下游 block。
+  assert.equal(guard(exec), undefined, '最终守卫成功消费一次性 allow')
   const merged = await post(exec, { isError: false, content: [] }, async () => ({ kind: 'block' }))
-  assert.equal(merged.additionalContexts, undefined)
+  assert.equal(merged.additionalContexts, undefined, '下游 block 不得产生确认通知')
 })
 
 // ---------------------------------------------------------------------------
@@ -344,7 +346,7 @@ test('生命周期：下游 block 判定不产生确认通知', async () => {
 test('生命周期：自保护经同一机制授予一次并产生同格式通知', async () => {
   const log = []
   const deps = makeDeps()
-  const { pre, post } = mount({ services: { approval: approvalService(['allowed-once', 'allowed-once'], log) }, deps })
+  const { pre, post, guard } = mount({ services: { approval: approvalService(['allowed-once', 'allowed-once'], log) }, deps })
   const exec = execution({ name: 'plugin_manager', args: { action: 'set_plugin', target: 'guardrails', enabled: false } })
   let nexted = 0
   const decision = await pre(exec, async () => {
@@ -353,6 +355,8 @@ test('生命周期：自保护经同一机制授予一次并产生同格式通�
   })
   assert.equal(decision.kind, 'allow')
   assert.equal(nexted, 1)
+  // 通知凭据在最终守卫成功消费一次性自保护授权时才登记。
+  assert.equal(guard(exec), undefined, '最终守卫消费自保护授权并放行')
   const merged = await post(exec, { isError: false, content: [] }, async () => ({ kind: 'accept' }))
   assert.equal(merged.additionalContexts.length, 1)
   assert.match(merged.additionalContexts[0].content[0].text, /rule=selfprotect\.guardrails-disable/)
@@ -368,16 +372,14 @@ test('生命周期：自保护经同一机制授予一次并产生同格式通�
 // ---------------------------------------------------------------------------
 
 test('预算：复查耗时耗尽总预算时拒绝放行（到期不得释放）', async () => {
-  // 注入可控单调时钟：初次预算 100ms；第一次询问后，复查阶段把时钟推进到 150ms（已超总预算）。
-  // 即便复查给出 allow，放行前也必须校验总时限，结果应为拒绝。
+  // 注入可控单调时钟：初次预算 100ms；第一次询问后，把时钟推进到 150ms（已超总预算）。
+  // 复查开始前剩余预算已耗尽：拒绝放行（GUARD_RECHECK_BUDGET）。
   let clock = 0
   const deps = makeDeps({
-    // 首次 CONFIRM；复查 allow（分析不变、证据同指纹）
     verdicts: [CONFIRM, { kind: 'allow' }],
     policies: [{ askTimeoutMs: 100 }],
     now: () => clock,
   })
-  // 第一次询问立即授予，但在授予与复查之间推进时钟。
   const approval = {
     request() {
       clock = 150 // 授予返回时已超过 100ms 总预算
@@ -387,7 +389,7 @@ test('预算：复查耗时耗尽总预算时拒绝放行（到期不得释放�
   const { pre } = mount({ services: { approval }, deps })
   const decision = await pre(execution(), async () => ({ kind: 'allow' }))
   assert.equal(decision.kind, 'deny', '超总预算不得放行')
-  assert.match(decision.reason, /APPROVAL_TIMEOUT/)
+  assert.match(decision.reason, /GUARD_RECHECK_BUDGET|APPROVAL_TIMEOUT/)
 })
 
 test('卸载：复查挂起期间卸载以取消收尾，绝不放行', async () => {
@@ -453,6 +455,78 @@ test('自保护：批准窗口内参数被改写为另一削弱目标时复查�
 })
 
 // ---------------------------------------------------------------------------
+// 通知凭据绑定 completed：未消费 / 成功 / 下游拒绝 / 取消
+// ---------------------------------------------------------------------------
+
+test('通知：批准后未被最终守卫消费则不产生确认通知', async () => {
+  const deps = makeDeps({ verdicts: [CONFIRM] })
+  const { pre, post } = mount({ services: { approval: approvalService(['allowed-once']) }, deps })
+  const exec = execution()
+  assert.equal((await pre(exec, async () => ({ kind: 'allow' }))).kind, 'allow')
+  // 未调用 guard（成功消费），post-execute 不得出现确认通知。
+  const merged = await post(exec, { isError: false, content: [] }, async () => ({ kind: 'accept' }))
+  assert.equal(merged.additionalContexts, undefined, '未经最终守卫消费不得通知')
+})
+
+test('通知：守卫成功消费后下游 accept 才注入恰好一条确认通知', async () => {
+  const deps = makeDeps({ verdicts: [CONFIRM] })
+  const { pre, post, guard } = mount({ services: { approval: approvalService(['allowed-once']) }, deps })
+  const exec = execution()
+  assert.equal((await pre(exec, async () => ({ kind: 'allow' }))).kind, 'allow')
+  assert.equal(guard(exec), undefined)
+  const merged = await post(exec, { isError: false, content: [] }, async () => ({ kind: 'accept' }))
+  assert.equal(merged.additionalContexts.length, 1)
+})
+
+test('通知：守卫消费前因调用信号中止则不产生通知', async () => {
+  const deps = makeDeps({ verdicts: [CONFIRM] })
+  const { guard } = mount({ services: { approval: approvalService(['allowed-once']) }, deps })
+  const ac = new AbortController()
+  const exec = { ...execution(), signal: ac.signal }
+  ac.abort()
+  assert.match(guard(exec).reason, /cancelled/i, '中止的调用由守卫拒绝')
+})
+
+// ---------------------------------------------------------------------------
+// 自保护：授权后改为非削弱调用须消费旧授权防复用
+// ---------------------------------------------------------------------------
+
+test('自保护：授权后改为非削弱调用，最终守卫消费旧授权并拒绝', async () => {
+  const deps = makeDeps()
+  const { pre, guard } = mount({ services: { approval: approvalService(['allowed-once']) }, deps })
+  const exec = execution({ name: 'plugin_manager', args: { action: 'set_plugin', target: 'guardrails', enabled: false } })
+  assert.equal((await pre(exec, async () => ({ kind: 'allow' }))).kind, 'allow')
+  // 批准后把调用改写为只读（非削弱）。守卫须消费旧授权并拒绝，防止旧授权被再次复用。
+  exec.arguments.action = 'list_plugins'
+  assert.match(guard(exec).reason, /GUARD_SCOPE_CHANGED/, '非削弱改写须拒绝')
+  // 再次以原削弱调用分发：旧授权已被消费，不得复用。
+  exec.arguments.action = 'set_plugin'
+  exec.arguments.target = 'guardrails'
+  assert.match(guard(exec).reason, /SELFPROTECT_UNAUTHORIZED/, '旧授权不得复用')
+})
+
+// ---------------------------------------------------------------------------
+// 异步复查可主动中止（永不返回的复查不挂死）
+// ---------------------------------------------------------------------------
+
+test('复查：永不返回的复查在剩余总预算内被中止，不挂死', async () => {
+  const deps = makeDeps({ verdicts: [CONFIRM], policies: [{ askTimeoutMs: 80 }] })
+  // 让第二次取证（复查阶段）永不 resolve：验证 recheck 定时器按剩余预算主动中止，而非挂死。
+  let collects = 0
+  const origCollect = deps.collectEvidence
+  deps.collectEvidence = (analysis, options) => {
+    collects += 1
+    if (collects === 2) return new Promise(() => {})
+    return origCollect(analysis, options)
+  }
+  const { pre } = mount({ services: { approval: approvalService(['allowed-once']) }, deps })
+  const started = Date.now()
+  const decision = await pre(execution(), async () => ({ kind: 'allow' }))
+  assert.ok(Date.now() - started < 2000, '不得挂死')
+  assert.equal(decision.kind, 'deny', '复查超预算应拒绝')
+})
+
+// ---------------------------------------------------------------------------
 // 配置接口：readEffectiveConfig 为必填唯一来源
 // ---------------------------------------------------------------------------
 
@@ -461,4 +535,21 @@ test('接口：缺失 readEffectiveConfig 时安装期即失败（唯一配置�
   const deps = makeDeps()
   delete deps.readEffectiveConfig
   assert.throws(() => installGate(ctx, deps), /readEffectiveConfig/)
+})
+
+test('接口：有效配置不可读时分析路径失败关闭（CONFIG_UNAVAILABLE，绝不放行）', async () => {
+  const deps = makeDeps({ readEffectiveConfig: () => ({ policy: undefined }) })
+  const { pre } = mount({ services: { approval: approvalService(['allowed-once']) }, deps })
+  const decision = await pre(execution(), async () => ({ kind: 'allow' }))
+  assert.equal(decision.kind, 'deny', '无效配置不得放行')
+  assert.match(decision.reason, /CONFIG_UNAVAILABLE/)
+})
+
+test('接口：有效配置不可读时自保护路径失败关闭（不放行削弱调用）', async () => {
+  const deps = makeDeps({ readEffectiveConfig: () => ({ policy: null }) })
+  const { pre } = mount({ services: { approval: approvalService(['allowed-once']) }, deps })
+  const exec = execution({ name: 'plugin_manager', args: { action: 'set_plugin', target: 'guardrails', enabled: false } })
+  const decision = await pre(exec, async () => ({ kind: 'allow' }))
+  assert.equal(decision.kind, 'deny')
+  assert.match(decision.reason, /APPROVAL_FAILED/)
 })

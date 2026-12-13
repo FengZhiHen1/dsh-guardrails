@@ -31,7 +31,7 @@
 import { DEFAULT_ASK_TIMEOUT_MS, ASK_TIMEOUT_MAX } from '../core/rules.js'
 import { CHECK_FAILED_RULE } from '../core/decision.js'
 import { confirmSummary } from './confirm-text.js'
-import { classifyPluginManagerCall, type SelfProtectHit } from './selfprotect.js'
+import { classifyPluginManagerCall, selfProtectIdentity, type SelfProtectHit } from './selfprotect.js'
 import { randomUUID } from 'node:crypto'
 import { planExecution, requiresAnalysis, workspaceRootOf, type DshCtx, type Execution } from './dsh-input.js'
 
@@ -69,6 +69,7 @@ type RecheckSnapshot = { analysis: unknown; evidence: unknown; verdict: Verdict 
  */
 type RecheckOutcome =
   | { kind: 'aborted' }
+  | { kind: 'budget' }
   | { kind: 'changed' }
   | { kind: 'faulted'; decision: Verdict }
   | { kind: 'verdict'; analysis: unknown; evidence: unknown; verdict: Verdict; policy: PolicyLike }
@@ -128,11 +129,13 @@ interface UserQuestionsLike {
   ask?: (options: Record<string, unknown>) => Promise<unknown>
 }
 
-/** 最终守卫消费的已完成决策；`binding` 可选绑定调用身份（如自保护的削弱调用快照）。 */
+/** 最终守卫消费的已完成决策；`binding` 可选绑定调用身份（如自保护的削弱调用快照），
+ * `notice` 表示该 allow 携带一份一次性确认通知，仅在最终守卫成功消费后才转给后执行通知。 */
 interface CompletedDecision {
   kind: string
   reason?: string
   binding?: string
+  notice?: ConfirmedGrant
 }
 
 /** 为后执行通知记录的已确认授予。 */
@@ -231,10 +234,13 @@ export function installGate(
   /**
    * 本次调用的有效配置快照：策略与领域包集合，唯一来源为 `readEffectiveConfig`。分析与判定
    * 消费同一快照，审批后复查再次调用它以取得最新值，使调用期的配置变化（热更新）真正生效。
+   * 返回无效策略（非对象或缺 policy）时抛错，绝不构造 `{}` 兜底；各调用点据此失败关闭。
    */
   function readEffective(): { policy: PolicyLike; domainPacks: readonly string[] } {
     const effective = readEffectiveConfig()
-    const policy = effective && typeof effective === 'object' && effective.policy ? effective.policy : {}
+    const policy = effective && typeof effective === 'object' ? effective.policy : undefined
+    if (!policy || typeof policy !== 'object' || Array.isArray(policy))
+      throw new TypeError('guardrails: readEffectiveConfig returned an invalid policy')
     const domainPacks = Array.isArray(effective?.domainPacks)
       ? effective.domainPacks.filter((id): id is string => typeof id === 'string')
       : []
@@ -729,7 +735,7 @@ export function installGate(
   async function runAuthorization(
     execution: Execution,
     decideFirst: () => Promise<InitialDecision>,
-    recheck: () => Promise<RecheckOutcome>,
+    recheck: (signal: AbortSignal) => Promise<RecheckOutcome>,
   ): Promise<AuthOutcome> {
     let initial: InitialDecision
     try {
@@ -768,7 +774,8 @@ export function installGate(
       const current: AuthStage = stage
       switch (current.stage) {
         case 'released': {
-          if (current.record) confirmationRecords.set(execution, current.record)
+          // 通知凭据不在授权状态登记，而是随返回值交给预执行，绑到 completed；
+          // 只有最终守卫成功消费该 allow 时才转给后执行通知（见 guard/post-execute）。
           return { kind: 'allow', record: current.record }
         }
         case 'refused': {
@@ -808,17 +815,61 @@ export function installGate(
         }
         case 'recheck': {
           const record: ConfirmedGrant = current.record
+          // 异步复查必须可主动中止：用剩余总预算 + 调用/卸载信号约束，向复查传递信号，
+          // 使永不返回的复查能及时收敛，且不残留定时器。此处以初次总预算为上界计算剩余
+          // （热更新只可收紧，故用它作上限安全）；更精确的最新配置判定在复查内部与放行前进行。
+          const remainingForRecheck = initialBudget - (now() - startedAt)
+          if (remainingForRecheck <= 0) {
+            stage = {
+              stage: 'refused',
+              reason: APPROVAL_DENIALS.budget,
+              decision: fault('GUARD_RECHECK_BUDGET', 'the confirmation wait expired before the re-check could run.'),
+            }
+            break
+          }
+          const recheckController = new AbortController()
+          const recheckSignal = AbortSignal.any(
+            [recheckController.signal, lifetime.signal, execution.signal].filter((value): value is AbortSignal =>
+              Boolean(value),
+            ),
+          )
+          let recheckTimer: ReturnType<typeof setTimeout> | undefined
           let outcome: RecheckOutcome
           try {
-            outcome = await recheck()
+            const interrupted = new Promise<RecheckOutcome>((resolve) => {
+              recheckSignal.addEventListener(
+                'abort',
+                () =>
+                  resolve({
+                    kind: lifetime.signal.aborted || execution.signal?.aborted ? 'aborted' : 'budget',
+                  }),
+                { once: true },
+              )
+            })
+            recheckTimer = setTimeout(
+              () => recheckController.abort(new Error('re-check budget expired')),
+              remainingForRecheck,
+            )
+            outcome = await Promise.race([recheck(recheckSignal), interrupted])
           } catch {
             outcome = {
               kind: 'faulted',
               decision: fault('GUARD_RECHECK_FAILED', 'the post-approval re-check failed; invocation refused.'),
             }
+          } finally {
+            if (recheckTimer) clearTimeout(recheckTimer)
+            recheckController.abort()
           }
           if (outcome.kind === 'aborted') {
             stage = { stage: 'refused', reason: APPROVAL_DENIALS.cancelled, decision: cancelledDecision() }
+            break
+          }
+          if (outcome.kind === 'budget') {
+            stage = {
+              stage: 'refused',
+              reason: APPROVAL_DENIALS.budget,
+              decision: fault('GUARD_RECHECK_BUDGET', 'the re-check exceeded the remaining confirmation wait.'),
+            }
             break
           }
           // 复查可能在运行中被卸载/取消：放行判定前再校验一次生命周期与调用信号仍然有效。
@@ -940,8 +991,14 @@ export function installGate(
   async function handleSelfProtect(
     execution: Execution,
     hit: SelfProtectHit,
-  ): Promise<{ kind: 'allow' } | { kind: 'deny'; reason: string }> {
-    const policy = readEffective().policy
+  ): Promise<{ kind: 'allow'; record?: ConfirmedGrant } | { kind: 'deny'; reason: string }> {
+    let policy: PolicyLike
+    try {
+      policy = readEffective().policy
+    } catch {
+      // 有效配置不可读：失败关闭，绝不放行自保护的削弱调用。
+      return { kind: 'deny', reason: APPROVAL_DENIALS.failed }
+    }
     const decideFirst = async (): Promise<InitialDecision> => {
       const verdict: Verdict = {
         kind: 'confirm',
@@ -965,17 +1022,25 @@ export function installGate(
         evidence: undefined,
       }
     }
-    // 自保护没有可分析的目标，但复查必须重新归类当前调用：批准后若同一调用的动作/目标/参数
-    // 已不再是一次削弱操作，或已变为不同的削弱操作，则视为范围变化并拒绝，绝不放行一次已改变意图的调用。
-    const recheck = async (): Promise<RecheckOutcome> => {
-      if (lifetime.signal.aborted || execution.signal?.aborted) return { kind: 'aborted' }
-      const live = classifyPluginManagerCall(execution.arguments)
-      if (!live) return { kind: 'changed' }
-      if (selfProtectFingerprint(live) !== selfProtectFingerprint(hit)) return { kind: 'changed' }
-      return { kind: 'verdict', analysis: undefined, evidence: undefined, verdict: { kind: 'allow' }, policy }
+    // 批准时的真实语义身份：来自当前调用参数（与预执行分类同一来源），只含动作与语义目标。
+    const approvedIdentity = selfProtectIdentity(execution.arguments)
+    // 自保护没有可分析的目标，但复查必须：① 重读当前有效配置（不沿用初始 policy，也不编造 {} 兜底）；
+    // ② 重新归类当前调用，按真实语义身份（动作 + 包/版本）比对，批准后若已不是同一次削弱操作即拒绝。
+    const recheck = async (recheckSignal: AbortSignal): Promise<RecheckOutcome> => {
+      if (recheckSignal.aborted || lifetime.signal.aborted || execution.signal?.aborted) return { kind: 'aborted' }
+      const { policy: livePolicy } = readEffective()
+      const liveIdentity = selfProtectIdentity(execution.arguments)
+      if (liveIdentity === null || liveIdentity !== approvedIdentity) return { kind: 'changed' }
+      return {
+        kind: 'verdict',
+        analysis: undefined,
+        evidence: undefined,
+        verdict: { kind: 'allow' },
+        policy: livePolicy,
+      }
     }
     const outcome = await runAuthorization(execution, decideFirst, recheck)
-    if (outcome.kind === 'allow') return { kind: 'allow' }
+    if (outcome.kind === 'allow') return { kind: 'allow', record: outcome.record ?? undefined }
     return { kind: 'deny', reason: outcome.reason }
   }
 
@@ -1027,8 +1092,18 @@ export function installGate(
   async function analyzeRequired(
     execution: Execution,
     firstPlan: AnalyzedPlan,
-  ): Promise<{ kind: 'allow' } | { kind: 'deny'; decision: Verdict }> {
-    const { policy, domainPacks } = readEffective()
+  ): Promise<{ kind: 'allow'; record?: ConfirmedGrant } | { kind: 'deny'; decision: Verdict }> {
+    let policy: PolicyLike
+    let domainPacks: readonly string[]
+    try {
+      ;({ policy, domainPacks } = readEffective())
+    } catch {
+      // 有效配置不可读：失败关闭，绝不放行。
+      return {
+        kind: 'deny',
+        decision: fault('CONFIG_UNAVAILABLE', 'effective configuration is unavailable; invocation refused.'),
+      }
+    }
     const signal = AbortSignal.any(
       [lifetime.signal, execution.signal].filter((value): value is AbortSignal => Boolean(value)),
     )
@@ -1056,10 +1131,12 @@ export function installGate(
 
     // 批准后完整复查：重新规划（重读 manifest）、重新分析（重读脚本源码）、重新读取最新有效配置、
     // 重新取证、重新裁决。任何一步失败都交由驱动收敛为有界拒绝，绝不静默继续。
-    const recheck = async (): Promise<RecheckOutcome> => {
+    // 复查接收驱动传入的 signal（含剩余总预算与调用/卸载约束），并把它并入分析信号，
+    // 使永不返回的分析/取证能被及时中止。
+    const recheck = async (recheckSignal: AbortSignal): Promise<RecheckOutcome> => {
       const { policy: revisitPolicy, domainPacks: revisitDomainPacks } = readEffective()
       const revisitSignal = AbortSignal.any(
-        [lifetime.signal, execution.signal].filter((value): value is AbortSignal => Boolean(value)),
+        [recheckSignal, lifetime.signal, execution.signal].filter((value): value is AbortSignal => Boolean(value)),
       )
       if (revisitSignal.aborted) return { kind: 'aborted' }
       const revisitPlan = await planExecution(ctx, execution, { parsePatch })
@@ -1088,7 +1165,7 @@ export function installGate(
     }
 
     const outcome = await runAuthorization(execution, decideFirst, recheck)
-    if (outcome.kind === 'allow') return { kind: 'allow' }
+    if (outcome.kind === 'allow') return { kind: 'allow', record: outcome.record ?? undefined }
     return { kind: 'deny', decision: outcome.decision }
   }
 
@@ -1113,8 +1190,10 @@ export function installGate(
             completed.set(execution, { kind: 'deny', reason: denial.reason })
             return { kind: 'deny', reason: denial.reason }
           }
-          // 登记本次调用的一次性授权，并把削弱调用身份快照作为可选绑定，交由最终守卫原子消费。
-          completed.set(execution, { kind: 'allow', binding: selfProtectFingerprint(weaken) })
+          // 登记本次调用的一次性授权，并把削弱调用的真实语义身份作为绑定，交由最终守卫原子消费；
+          // 通知凭据随 completed 携带，只有最终守卫成功消费时才转给后执行通知。
+          const identity = selfProtectIdentity(execution.arguments)
+          completed.set(execution, { kind: 'allow', binding: identity ?? undefined, notice: outcome.record })
           return next()
         }
       }
@@ -1125,7 +1204,7 @@ export function installGate(
         required = true
       }
       if (!required) return next()
-      let decision: { kind: string; decision?: Verdict }
+      let decision: { kind: string; decision?: Verdict; record?: ConfirmedGrant }
       try {
         const plan = await planExecution(ctx, execution, { parsePatch })
         decision =
@@ -1161,7 +1240,9 @@ export function installGate(
         completed.set(execution, { kind: 'deny', reason: denial.reason })
         return { kind: 'deny', reason: denial.reason }
       }
-      completed.set(execution, { kind: 'allow' })
+      // 全部检查通过：登记一次性 allow，并把确认通知凭据随 completed 携带，
+      // 只有最终守卫成功消费该 allow 时才生成后执行通知。
+      completed.set(execution, { kind: 'allow', notice: decision.record })
       return next()
     }),
   )
@@ -1198,10 +1279,11 @@ export function installGate(
   ctx.effect(() =>
     ctx.tools.guard((execution: Execution): unknown => {
       // 自保护：最终守卫独立于预执行分支自行重新归类并原子消费一次性授权，使前置分支无法短路。
-      // 非削弱调用保持既有行为（返回 undefined，交由后续分析判定），不新增拦截面。
       if (execution && execution.name === 'plugin_manager') {
-        const live = classifyPluginManagerCall(execution.arguments)
-        if (live) {
+        const liveIdentity = selfProtectIdentity(execution.arguments)
+        const prior = completed.get(execution)
+        if (liveIdentity !== null) {
+          // 削弱调用：必须有绑定当前语义身份的一次性授权，成功消费后才放行并转交通知。
           if (lifetime.signal.aborted) {
             return {
               reason: renderFaultIfNeeded(fault('ANALYSIS_DISPOSED', 'guardrails was unloaded during approval.'))!
@@ -1211,9 +1293,8 @@ export function installGate(
           if (execution.signal?.aborted) {
             return { reason: renderFaultIfNeeded(fault('ANALYSIS_CANCELLED', 'invocation cancelled.'))!.reason }
           }
-          const grant = completed.get(execution)
           completed.delete(execution)
-          if (!grant || grant.kind !== 'allow' || grant.binding !== selfProtectFingerprint(live)) {
+          if (!prior || prior.kind !== 'allow' || prior.binding !== liveIdentity) {
             return {
               reason: renderFaultIfNeeded(
                 fault(
@@ -1223,7 +1304,21 @@ export function installGate(
               )!.reason,
             }
           }
+          if (prior.notice) confirmationRecords.set(execution, prior.notice)
           return undefined
+        }
+        // 非削弱调用：若此前绑定过一次自保护授权（说明批准的是削弱调用，随后被改写为非削弱），
+        // 必须消费掉旧授权防止复用，并按语义变化拒绝。
+        if (prior && prior.binding !== undefined) {
+          completed.delete(execution)
+          return {
+            reason: renderFaultIfNeeded(
+              fault(
+                'GUARD_SCOPE_CHANGED',
+                'the confirmed self-protection call changed to a non-weakening operation after approval; invocation refused.',
+              ),
+            )!.reason,
+          }
         }
       }
       let required: boolean
@@ -1261,7 +1356,11 @@ export function installGate(
           )!.reason,
         }
       }
-      if (result.kind === 'allow') return undefined
+      if (result.kind === 'allow') {
+        // 成功消费一次性 allow：只有此刻才把确认通知凭据登记给后执行通知。
+        if (result.notice) confirmationRecords.set(execution, result.notice)
+        return undefined
+      }
       return {
         reason: result.reason ?? renderFaultIfNeeded(fault('APPROVAL_CANCELLED', 'no one-time authorization.'))!.reason,
       }
@@ -1269,14 +1368,6 @@ export function installGate(
   )
 
   return { completed, lifetime }
-}
-
-/**
- * 一次自保护命中的调用身份快照：规则 id、动作、目标与参数。用于把预执行批准绑定到当前调用，
- * 并在最终守卫重新归类后比对；参数变化（例如 target 被改写为无关插件）会使指纹不同。
- */
-function selfProtectFingerprint(hit: SelfProtectHit): string {
-  return JSON.stringify([hit.ruleId, hit.action, hit.target, hit.note, hit.trigger])
 }
 
 /** 去除合成故障的 code 前缀，使稳定文本保持单一来源。 */

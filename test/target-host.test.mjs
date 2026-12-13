@@ -1240,6 +1240,8 @@ test('已确认的问答通道 allow 注入一条结构化 post-execute 通知�
   const exec = execution({ name: 'bash', args: { command: 'rm -rf ./build' } })
   const decision = await preExecuteOf(state)(exec, async () => ({ kind: 'allow' }))
   assert.equal(decision.kind, 'allow')
+  // 通知凭据只在最终守卫成功消费一次性 allow 时才登记。
+  assert.equal(guardOf(state)(exec), undefined)
   const post = postExecuteOf(state)
   let nextCalls = 0
   const merged = await post(exec, { isError: false, content: [] }, async () => { nextCalls += 1; return { kind: 'accept' } })
@@ -1278,6 +1280,8 @@ test('已确认的审批通道 allow 在通知中记录 channel=approval-card', 
   const exec = execution({ name: 'bash', args: { command: 'rm -rf ./build' } })
   const decision = await preExecuteOf(state)(exec, async () => ({ kind: 'allow' }))
   assert.equal(decision.kind, 'allow')
+  // 通知凭据只在最终守卫成功消费一次性 allow 时才登记。
+  assert.equal(guardOf(state)(exec), undefined)
   const merged = await postExecuteOf(state)(exec, { isError: false, content: [] }, async () => ({ kind: 'accept' }))
   const text = merged.additionalContexts?.[0]?.content?.[0]?.text ?? ''
   assert.match(text, /^\[Guardrails\] Approved once for this call; this approval is not reusable\./)
@@ -1546,6 +1550,8 @@ test('下游 block 判定不接收确认通知', async () => {
   installGate(ctx, deps)
   const exec = execution({ name: 'bash', args: { command: 'rm -rf ./build' } })
   assert.equal((await preExecuteOf(state)(exec, async () => ({ kind: 'allow' }))).kind, 'allow')
+  // 先由最终守卫成功消费一次性 allow（登记通知），再令下游 block：block 不得接收通知。
+  assert.equal(guardOf(state)(exec), undefined)
   const blocked = { kind: 'block', feedback: [{ type: 'text', text: 'blocked downstream' }] }
   const merged = await postExecuteOf(state)(exec, { isError: false, content: [] }, async () => blocked)
   assert.equal(merged, blocked, 'block 判定原样透传')
