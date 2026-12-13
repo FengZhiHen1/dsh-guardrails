@@ -6,7 +6,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { checkoutRefState, createGitEnvironment, gitTimeoutRemaining, runGitCli } from '../dist/src/adapter/evidence/git-runner.js'
+import { checkoutRefState, createGitEnvironment, gitTimeoutRemaining, runGitCli, runGitProbe } from '../dist/src/adapter/evidence/git-runner.js'
 
 test('createGitEnvironment 净化继承的 GIT_* 并设置只读约束', () => {
   const prev = process.env.GIT_DIR
@@ -115,4 +115,129 @@ test('checkoutRefState 经注入 run 判定 ref/not-ref/unknown/超时（#12）'
     { state: 'unknown', reason: 'deadline' },
   )
   assert.equal(called, false)
+})
+
+// --- runGitProbe：统一有界执行与可注入 runner 契约（#12） -------------------
+
+const PROBE_OPTS = { timeoutCapMs: 10_000, maxBuffer: 1 << 20, env: createGitEnvironment() }
+
+test('runGitProbe：注入 run 提供 stdout，成功归一为字符串', async () => {
+  const ok = await runGitProbe(['x'], {
+    ...PROBE_OPTS,
+    run: async () => ({ stdout: 'hello\n' }),
+  })
+  assert.deepEqual(ok, { ok: true, stdout: 'hello\n' })
+  // 非字符串 stdout 归一为字符串，绝不透传原始值。
+  const coerced = await runGitProbe(['x'], { ...PROBE_OPTS, run: async () => ({ stdout: 42 }) })
+  assert.deepEqual(coerced, { ok: true, stdout: '42' })
+})
+
+test('runGitProbe：注入 run 抛异常→失败并带数字 code（非数字 code 归一为 null）', async () => {
+  const numCode = await runGitProbe(['x'], {
+    ...PROBE_OPTS,
+    run: async () => {
+      throw Object.assign(new Error('boom'), { code: 128 })
+    },
+  })
+  assert.deepEqual(numCode, { ok: false, code: 128, deadline: false })
+  // 字符串 code（如 ETIMEDOUT）不当作数字退出码，保持 null 而非伪造。
+  const strCode = await runGitProbe(['x'], {
+    ...PROBE_OPTS,
+    run: async () => {
+      throw Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' })
+    },
+  })
+  assert.deepEqual(strCode, { ok: false, code: null, deadline: false })
+})
+
+test('runGitProbe：已过期截止时间不启动 run，直接返回 deadline', async () => {
+  let called = false
+  const result = await runGitProbe(['x'], {
+    ...PROBE_OPTS,
+    deadlineAt: Date.now() - 1_000,
+    run: async () => {
+      called = true
+      return { stdout: 'x' }
+    },
+  })
+  assert.deepEqual(result, { ok: false, code: null, deadline: true })
+  assert.equal(called, false)
+})
+
+test('runGitProbe：取消前已 abort 不启动 run，重新抛出 signal.reason', async () => {
+  const controller = new AbortController()
+  const reason = new Error('cancel-before')
+  controller.abort(reason)
+  let called = false
+  await assert.rejects(
+    runGitProbe(['x'], {
+      ...PROBE_OPTS,
+      signal: controller.signal,
+      run: async () => {
+        called = true
+        return { stdout: 'x' }
+      },
+    }),
+    (error) => error === reason,
+  )
+  assert.equal(called, false)
+})
+
+test('runGitProbe：中途取消（run 期间 abort 后抛出）重新抛出 signal.reason，而非当作失败码', async () => {
+  const controller = new AbortController()
+  const reason = new Error('cancel-mid')
+  const result = runGitProbe(['x'], {
+    ...PROBE_OPTS,
+    signal: controller.signal,
+    run: async () => {
+      // 模拟 git 因收到终止信号而拒绝：此时 signal 已 abort。
+      controller.abort(reason)
+      throw Object.assign(new Error('killed'), { code: 143 })
+    },
+  })
+  await assert.rejects(result, (error) => error === reason)
+})
+
+test('runGitProbe：真实路径输出上限触发失败（maxBuffer），绝不读成空结果', async (t) => {
+  if (!hasGit()) {
+    t.skip('git 不可用，跳过真实子进程用例')
+    return
+  }
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gr-git-cap-'))
+  t.after(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
+  execFileSync('git', ['init', '-q'], { cwd: dir })
+  execFileSync('git', ['-c', 'user.email=t@e.invalid', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init'], {
+    cwd: dir,
+  })
+  // 用极小的 maxBuffer 强制超出（单条提交哈希输出远超 8 字节），断言以失败返回而非静默空 stdout。
+  const result = await runGitProbe(['-C', dir, 'log', '--format=%H'], {
+    timeoutCapMs: 10_000,
+    maxBuffer: 8,
+    env: createGitEnvironment(),
+  })
+  assert.equal(result.ok, false, '超出输出上限必须失败关闭')
+  assert.equal(result.deadline, false)
+})
+
+test('createGitEnvironment：Windows GIT_ 大小写不敏感剥离，POSIX 仅精确匹配（#12）', () => {
+  const prevLower = process.env.git_dir
+  const prevMixed = process.env.Git_Dir
+  process.env.git_dir = '/leak-lower'
+  process.env.Git_Dir = '/leak-mixed'
+  try {
+    const env = createGitEnvironment()
+    if (process.platform === 'win32') {
+      // Windows 上 Git 大小写不敏感地读取环境变量：任何大小写变体都必须被剥离。
+      const survivors = Object.keys(env).filter((key) => key.toLowerCase() === 'git_dir')
+      assert.deepEqual(survivors, [], `Windows 上 git_dir 变体必须全部剥离，实际残留 ${survivors}`)
+    } else {
+      // POSIX 环境变量大小写敏感：Git 只认精确的 GIT_DIR，大小写变体不构成改写风险。
+      assert.equal(env.GIT_DIR, undefined)
+    }
+  } finally {
+    if (prevLower === undefined) delete process.env.git_dir
+    else process.env.git_dir = prevLower
+    if (prevMixed === undefined) delete process.env.Git_Dir
+    else process.env.Git_Dir = prevMixed
+  }
 })
