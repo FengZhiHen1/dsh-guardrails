@@ -1140,7 +1140,13 @@ async function observeGitOperation(
   }
   const absolute = path.resolve(cwd, targetPath)
   ctx.noteProtected(absolute, action)
-  const verdict = await proveWorktreeRemove({ cwd, path: targetPath, deadlineAt: ctx.deadlineAt, run: ctx.gitRun })
+  const verdict = await proveWorktreeRemove({
+    cwd,
+    path: targetPath,
+    deadlineAt: ctx.deadlineAt,
+    signal: ctx.signal,
+    run: ctx.gitRun,
+  })
   if (verdict.kind === 'unknown') {
     ctx.noteIssue({ kind: 'git-evidence', reason: verdict.reason ?? 'git-unknown' })
     noteFailure(state, verdict.reason ?? 'git-unknown')
