@@ -164,6 +164,9 @@ interface GateDeps {
    * 失败关闭（不静默过滤、不放行）。 */
   readEffectiveConfig(): { policy: PolicyLike; domainPacks: readonly string[] }
   isProtectedPath(value: string, policy: unknown, platform: string): boolean
+  /** 可选：把原始策略一次性规范化为调用级只读保护匹配视图，供取证逐路径复用（避免热路径
+   * 重复规范化）。缺省时取证回退到逐路径 `isProtectedPath`。 */
+  prepareProtection?(policy: unknown, platform: string): { matches(value: unknown): boolean }
   parsePatch?: (patch: string) => unknown
   diagnose?: (gaps: unknown[]) => unknown
   /** 单调、仅用于测量经过时间的时钟（毫秒）；默认 `performance.now`。注入可控时钟以减少测试脆弱。 */
@@ -230,7 +233,8 @@ export function installGate(
   if (typeof deps.analyzer.dispose !== 'function') {
     throw new TypeError('guardrails: installGate dependency "analyzer.dispose" must be a function')
   }
-  const { analyzer, collectEvidence, decide, renderDecision, readEffectiveConfig, isProtectedPath } = deps
+  const { analyzer, collectEvidence, decide, renderDecision, readEffectiveConfig, isProtectedPath, prepareProtection } =
+    deps
   const parsePatch = typeof deps.parsePatch === 'function' ? deps.parsePatch : undefined
   const diagnose = typeof deps.diagnose === 'function' ? deps.diagnose : undefined
   const now = typeof deps.now === 'function' ? deps.now : () => performance.now()
@@ -1097,6 +1101,7 @@ export function installGate(
       workspaceRoot: workspaceRootOf(ctx, execution),
       fsProvider: ctx.get('fs'),
       isProtectedPath,
+      ...(prepareProtection ? { _prepareProtection: prepareProtection } : {}),
     })
     return { analysis, evidence }
   }

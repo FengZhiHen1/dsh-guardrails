@@ -788,10 +788,38 @@ function matchesBuiltin(rawPath: string, fold: boolean): boolean {
   )
 }
 
-function matchesMarked(rawPath: string, sensitiveFiles: string[], fold: boolean): boolean {
-  if (sensitiveFiles.length === 0) return false
-  const key = fold ? foldKey(rawPath) : strictKey(rawPath)
-  return sensitiveFiles.some((marked) => (fold ? foldKey(marked) : strictKey(marked)) === key)
+/** 一次策略规范化后得到的只读保护匹配视图：平台折叠语义、内置开关与预折叠的标记键集合
+ * 都在此固定，逐路径匹配不再重复规范化配置或重算标记键。 */
+export interface PreparedProtection {
+  /** 该路径在固定策略下是否为受保护文件（内置载体或标记精确路径）。 */
+  matches(rawPath: unknown): boolean
+}
+
+/**
+ * 把原始策略规范化为一次性的只读匹配视图。规范化本身即对外部输入做完整校验（丢弃非法
+ * 敏感文件、报告未知键、保护性默认不变），因此视图可信；调用级构造一次、逐路径复用，
+ * 避免热路径上每次重新解析配置与线性重算标记键。审批后的新一轮观察应重新构造，以取得
+ * 热更新后的策略。
+ */
+export function prepareProtection(rawPolicy: unknown, platform: unknown): PreparedProtection {
+  const policy = normalizePolicy(rawPolicy)
+  const fold = foldsCase(platform)
+  const builtin = policy.builtinSensitiveAsk
+  const markedKeys = new Set(policy.sensitiveFiles.map((marked) => (fold ? foldKey(marked) : strictKey(marked))))
+  return {
+    matches(rawPath: unknown): boolean {
+      if (
+        typeof rawPath !== 'string' ||
+        rawPath.length === 0 ||
+        rawPath.length > PATH_LENGTH_MAX ||
+        rawPath.includes('\0')
+      )
+        return false
+      if (builtin && matchesBuiltin(rawPath, fold)) return true
+      if (markedKeys.size === 0) return false
+      return markedKeys.has(fold ? foldKey(rawPath) : strictKey(rawPath))
+    },
+  }
 }
 
 /**
@@ -801,12 +829,7 @@ function matchesMarked(rawPath: string, sensitiveFiles: string[], fold: boolean)
  * posix/linux/darwin 严格比较，未知值按折叠处理（保护性方向）。
  */
 export function isProtectedPath(rawPath: unknown, rawPolicy: unknown, platform: unknown): boolean {
-  if (typeof rawPath !== 'string' || rawPath.length === 0 || rawPath.length > PATH_LENGTH_MAX || rawPath.includes('\0'))
-    return false
-  const policy = normalizePolicy(rawPolicy)
-  const fold = foldsCase(platform)
-  if (policy.builtinSensitiveAsk && matchesBuiltin(rawPath, fold)) return true
-  return matchesMarked(rawPath, policy.sensitiveFiles, fold)
+  return prepareProtection(rawPolicy, platform).matches(rawPath)
 }
 
 // ---------------------------------------------------------------------------
