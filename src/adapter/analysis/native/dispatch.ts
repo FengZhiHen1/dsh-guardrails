@@ -31,8 +31,8 @@ export interface NativeMatchInput {
 export function matchNativeCommand(input: NativeMatchInput): NativeDispatchOutcome {
   const { registry, condition } = input
   const program = input.program.toLowerCase()
-  // 不同工具对裸 `--` 后的操作数有不同解释，交给对应的语义处理器。
-  if (!registry.handlesProgram(program) || input.args.includes('--')) return { kind: 'unhandled' }
+  // 未覆盖的程序交给既有处理器；覆盖范围内的裸 `--` 形态由注册表的受信任处理器处理。
+  if (!registry.handlesProgram(program)) return { kind: 'unhandled' }
   let outcome
   try {
     outcome = registry.match({
