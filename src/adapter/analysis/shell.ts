@@ -75,6 +75,7 @@
 import path from 'node:path'
 import fs from 'node:fs/promises'
 import { createShellParsers } from '../parsers/index.js'
+import type { ParsedShellCommand, ParsedShellResult } from '../parsers/index.js'
 import { parsePosix } from './shell/posix-parser.js'
 import {
   wrapperName,
@@ -140,22 +141,10 @@ interface ShellUnit {
   scriptArgs?: unknown
 }
 
-/** 共享解析器产出的单条命令的结构视图。 */
-interface ShellCommand {
-  name: string | null
-  args: (string | null)[]
-  words?: unknown
-  redirects?: unknown
-  scope?: string
-  condition?: string
-  pipelineIndex?: unknown
-  pipelineSource?: unknown
-}
+/** 共享解析器产出的单条命令的结构视图（单一权威：解析器包公开类型）。 */
+type ShellCommand = ParsedShellCommand
 
-interface ParsedShell {
-  commands: ShellCommand[]
-  unknown?: unknown[]
-}
+type ParsedShell = ParsedShellResult
 
 type GapFn = (kind: string, origin?: unknown) => void
 type StepFn = (count?: number) => void
@@ -206,7 +195,7 @@ interface ShellAnalyzerLimits {
   maxQueue?: number
 }
 interface ParserPool {
-  parse(kind: string, text: string, options: { signal?: AbortSignal }): Promise<unknown>
+  parse(kind: string, text: string, options: { signal?: AbortSignal }): Promise<ParsedShellResult>
   dispose?(): Promise<void> | void
   ready?(): Promise<void>
   warmup?(): Promise<void>
@@ -355,7 +344,7 @@ export function createShellAnalyzer(options: ShellAnalyzerOptions = {}) {
     try {
       parsed =
         language === 'powershell'
-          ? ((await parsers.parse('powershell', source.text, { signal: env.signal })) as ParsedShell)
+          ? await parsers.parse('powershell', source.text, { signal: env.signal })
           : await parsePosix(source.text, language, parserLimits as Parameters<typeof parsePosix>[2], env.signal)
     } catch (error) {
       // 解析器语法失败 -> 部分分析，由 main 通过 gap 通道分诊。资源/基础设施

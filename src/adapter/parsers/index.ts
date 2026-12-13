@@ -15,6 +15,28 @@ export class ShellParseError extends Error {
 }
 const failure = (code: string, message: string): ShellParseError => new ShellParseError(code, message)
 
+/**
+ * 解析产出的单条命令的结构视图（对外公开、供 analysis 层直接消费）。
+ * 与 shfmt-ir 的命令事实、PowerShell 校验后的应答结构兼容：只要具备 name/args，
+ * 其余字段按方言各自可带（统一直译为 unknown）。
+ */
+export interface ParsedShellCommand {
+  name: string | null
+  args: (string | null)[]
+  scope?: string
+  words?: unknown
+  redirects?: unknown
+  condition?: string
+  pipelineIndex?: unknown
+  pipelineSource?: unknown
+}
+
+/** 解析器产出的归一化结果：命令列表与非确定原因。 */
+export interface ParsedShellResult {
+  commands: ParsedShellCommand[]
+  unknown: string[]
+}
+
 /** 外部进程（真实 spawn 或测试注入）需要的最小结构面。 */
 interface ChildLike {
   stdout: { on(event: 'data', listener: (chunk: Buffer) => void): unknown }
@@ -27,6 +49,31 @@ interface ChildLike {
   on(event: string, listener: (...args: unknown[]) => void): unknown
   once(event: 'close', listener: () => void): unknown
   kill(): unknown
+}
+
+/**
+ * 把 Node 的 `spawn` 适配为内部 `ChildLike`。仅做可证明的结构适配：`stdio: 'pipe'` 下
+ * stdin/stdout/stderr 必然为非空流；若宿主未提供管道则直接抛错，不构造不可用的适配。
+ * 返回对象按 `ChildLike` 声明的成员逐个从真实 ChildProcess 暴露，无需整体断言。
+ */
+function spawnWithPipes(command: string, args: string[], options: Record<string, unknown>): ChildLike {
+  const child = spawn(command, args, options as Parameters<typeof spawn>[2])
+  const { stdin, stdout, stderr } = child
+  if (!stdin || !stdout || !stderr) {
+    throw new ShellParseError('IO', 'spawned process is missing piped stdio')
+  }
+  return {
+    stdout: { on: (event, listener) => stdout.on(event, listener) },
+    stderr: { on: (event, listener) => stderr.on(event, listener) },
+    stdin: {
+      write: (chunk) => stdin.write(chunk),
+      end: (chunk) => stdin.end(chunk),
+      on: (event, listener) => stdin.on(event, listener),
+    },
+    on: (event, listener) => child.on(event, listener),
+    once: (event, listener) => child.once(event, listener),
+    kill: () => child.kill(),
+  }
 }
 
 /** 解析器资源与并发预算；与既有默认值一致。 */
@@ -46,10 +93,8 @@ interface ShellParserOptions extends Partial<ShellParserLimits> {
 }
 
 /** 一次 PowerShell 往返的应答（已过 validateResult 校验）。 */
-interface PwshResult {
+interface PwshResult extends ParsedShellResult {
   reqId: number
-  commands: unknown[]
-  unknown: string[]
   [key: string]: unknown
 }
 
@@ -68,7 +113,7 @@ interface ParseTask {
   source: string
   kill: (() => void) | null
   stopped: ShellParseError | null
-  resolve: (value: unknown) => void
+  resolve: (value: ParsedShellResult) => void
   reject: (error: unknown) => void
   cancel: (error: ShellParseError) => void
   armStartup?: () => void
@@ -109,7 +154,7 @@ export function createShellParsers(options: ShellParserOptions = {}) {
   for (const key of LIMIT_KEYS) {
     if (!Number.isSafeInteger(limits[key]) || limits[key] < 1) throw new TypeError(`Invalid ${key}`)
   }
-  const spawnProcess = options.spawnProcess ?? (spawn as unknown as ShellParserOptions['spawnProcess'])!
+  const spawnProcess = options.spawnProcess ?? spawnWithPipes
   let requestSequence = 0
   let disposal: Promise<void> | null = null
   const children = new Map<ChildLike, Promise<void>>()
@@ -236,9 +281,9 @@ export function createShellParsers(options: ShellParserOptions = {}) {
           const record = asRecord(result)
           if (record?.reqId !== request.reqId || request.child !== child)
             throw failure('PROTOCOL', 'PowerShell response request identity mismatch')
-          validateResult(result)
+          const validated = validateResult(result)
           if (pwshBuffer.length) throw failure('PROTOCOL', 'Extra PowerShell output')
-          request.resolve(result as PwshResult)
+          request.resolve({ ...validated, reqId: request.reqId })
         } catch (error) {
           request.reject(
             error instanceof ShellParseError ? error : failure('PROTOCOL', 'Invalid PowerShell parser response'),
@@ -267,7 +312,7 @@ export function createShellParsers(options: ShellParserOptions = {}) {
     return { child, ready: pwshReady }
   }
 
-  async function parseBash(source: string, task: ParseTask): Promise<unknown> {
+  async function parseBash(source: string, task: ParseTask): Promise<ParsedShellResult> {
     const manifestPath = fileURLToPath(new URL('../../../vendor/shfmt/manifest.json', import.meta.url))
     const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as {
       binaries: Record<string, { file: string; sha256: string } | undefined>
@@ -342,7 +387,7 @@ export function createShellParsers(options: ShellParserOptions = {}) {
       queue.splice(i, 1)
       active++
       running.add(task)
-      let work: Promise<unknown>
+      let work: Promise<ParsedShellResult>
       if (task.dialect === 'bash' || task.dialect === 'posix') {
         work = parseBash(task.source, task)
       } else {
@@ -385,7 +430,11 @@ export function createShellParsers(options: ShellParserOptions = {}) {
 
   return {
     /** 将执行语法解析为字面/动态命令 IR，或显式拒绝。 */
-    async parse(dialect: string, source: string, { signal }: { signal?: AbortSignal } = {}): Promise<unknown> {
+    async parse(
+      dialect: string,
+      source: string,
+      { signal }: { signal?: AbortSignal } = {},
+    ): Promise<ParsedShellResult> {
       if (disposed) throw failure('DISPOSED', 'Shell parsers disposed')
       if (dialect === 'pwsh') dialect = 'powershell'
       if (!['bash', 'powershell', 'posix'].includes(dialect)) throw failure('DIALECT', 'Unsupported shell dialect')
@@ -393,7 +442,7 @@ export function createShellParsers(options: ShellParserOptions = {}) {
         throw failure('INPUT_LIMIT', 'Shell input exceeded budget or is not text')
       if (signal?.aborted) throw failure('CANCELLED', 'Shell parsing cancelled')
       if (queue.length >= limits.maxQueue) throw failure('BUSY', 'Shell parser queue full')
-      return new Promise<unknown>((resolve, reject) => {
+      return new Promise<ParsedShellResult>((resolve, reject) => {
         let settled = false
         let timer: ReturnType<typeof setTimeout> | undefined
         const task = {
@@ -404,8 +453,8 @@ export function createShellParsers(options: ShellParserOptions = {}) {
           resolve: done(resolve),
           reject: done(reject),
         } as ParseTask
-        function done(callback: (value: unknown) => void): (value: unknown) => void {
-          return (value: unknown) => {
+        function done<T>(callback: (value: T) => void): (value: T) => void {
+          return (value: T) => {
             if (settled) return
             settled = true
             clearTimeout(timer)
@@ -483,13 +532,14 @@ export function createShellParsers(options: ShellParserOptions = {}) {
   }
 }
 
-function validateResult(result: unknown): void {
+function validateResult(result: unknown): ParsedShellResult {
   const record = asRecord(result)
   if (record?.error) throw failure('SYNTAX', String(record.error))
   if (!record || !Array.isArray(record.commands) || !Array.isArray(record.unknown))
     throw failure('PROTOCOL', 'Malformed parser result')
-  if ((record.unknown as unknown[]).some((reason) => typeof reason !== 'string'))
-    throw failure('PROTOCOL', 'Malformed parser result')
+  const unknownReasons = record.unknown as unknown[]
+  if (unknownReasons.some((reason) => typeof reason !== 'string')) throw failure('PROTOCOL', 'Malformed parser result')
+  const commands: ParsedShellCommand[] = []
   for (const rawCommand of record.commands as unknown[]) {
     const command = asRecord(rawCommand)
     if (
@@ -499,6 +549,9 @@ function validateResult(result: unknown): void {
       (command.args as unknown[]).some((arg) => arg !== null && typeof arg !== 'string')
     )
       throw failure('PROTOCOL', 'Malformed command')
+    // 走到这里：name 为 string|null、args 为 (string|null)[]；以下为结构化构造。
+    const name = command.name as string | null
+    const args = command.args as (string | null)[]
     if (command.scope !== undefined && typeof command.scope !== 'string')
       throw failure('PROTOCOL', 'Malformed command scope')
     // PowerShell 管道溯源（DSR-031 决定 9）。可选新字段；非 PowerShell 方言会省略它们，
@@ -528,5 +581,7 @@ function validateResult(result: unknown): void {
         }))
     )
       throw failure('PROTOCOL', 'Malformed redirection')
+    commands.push({ ...command, name, args })
   }
+  return { commands, unknown: unknownReasons.filter((reason): reason is string => typeof reason === 'string') }
 }
