@@ -630,16 +630,13 @@ export function confirmSummary(scope: unknown, ruleIds: unknown): { en: string; 
     zh: `需要你确认（仅本次）：该操作（规则 ${ids.join(',')}）。批准只对本次调用有效。`,
     en: `Confirmation needed (this call only): this operation (rule ${ids.join(',')}). The approval applies to this call only.`,
   }
-  // “绝不抛出”契约：从 scope 派生/渲染任一步抛出（异常 toString、getter、Symbol 等）时，
-  // 回退到安全整句，使确认卡片/后执行通知的呈现不会因展示层异常而中断授权流程。
-  let segments: Segment[]
+  // “绝不抛出”契约：从 scope 派生到渲染的任一步抛出（异常 toString、getter、Symbol、
+  // 遮罩器内部异常等）时，用单一保护边界回退到安全整句，使确认卡片/后执行通知的呈现不会
+  // 因展示层异常而中断授权流程。分段渲染只需一个 try：派生与渲染同属一次纯展示计算，
+  // 任一缺口都应得到同一安全回退，无需两处。
   try {
-    segments = scopeSegmentsFromStructure(scope)
-  } catch {
-    return fallback
-  }
-  if (segments.length === 0) return fallback
-  try {
+    const segments = scopeSegmentsFromStructure(scope)
+    if (segments.length === 0) return fallback
     const isDelete = ids.some((id) => DELETE_PREFIXES.some((prefix) => id.startsWith(prefix)))
     if (isDelete) {
       if (ids.includes('data.git.worktree')) {
