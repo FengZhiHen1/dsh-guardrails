@@ -76,7 +76,7 @@ test('无问答 provider 时 never 策略返回 UNAVAILABLE，且不写审批审
         collectEvidence: (analysis) => ({ analysis, inventory: { fingerprint: 'cov-1' } }),
         decide: () => ({ kind: 'confirm', ruleId: 'data.delete.bulk', scope: { count: 1, countKind: 'exact', files: ['./x'] } }),
         renderDecision,
-        readEffectiveConfig: () => ({ policy: normalizePolicy({ askTimeoutMs: 500 }) }),
+        readEffectiveConfig: () => ({ policy: normalizePolicy({ askTimeoutMs: 500 }), domainPacks: [] }),
         isProtectedPath: () => false,
       })
     },

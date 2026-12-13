@@ -94,10 +94,11 @@ interface GateDeps {
   collectEvidence(analysis: unknown, options: Record<string, unknown>): Promise<unknown>
   decide(evidence: unknown, policy: PolicyLike): unknown
   renderDecision(verdict: unknown): unknown
-  /** 读取本次调用生效的完整有效配置快照（策略 + 可选领域包）。这是门禁唯一的配置
-   * 读取缝隙：分析、策略判定与审批后复查都消费同一快照形状；审批后复查会再次调用
-   * 它以取得调用期的最新值（热更新）。必填——缺失即配置不完整，安装期直接报错。 */
-  readEffectiveConfig(): { policy: PolicyLike; domainPacks?: readonly string[] }
+  /** 读取本次调用生效的完整有效配置快照（策略 + 领域包集合）。门禁唯一的配置读取
+   * 缝隙：分析、策略判定与审批后复查都消费同一快照；审批后复查再次调用以取得最新值
+   *（热更新）。必填。快照须含非空策略对象与字符串数组 domainPacks，否则视为无效并
+   * 失败关闭（不静默过滤、不放行）。 */
+  readEffectiveConfig(): { policy: PolicyLike; domainPacks: readonly string[] }
   isProtectedPath(value: string, policy: unknown, platform: string): boolean
   parsePatch?: (patch: string) => unknown
   diagnose?: (gaps: unknown[]) => unknown
@@ -126,9 +127,9 @@ interface GateCtx extends DshCtx {
  *   - collectEvidence(analysis, {policy, signal, workspaceRoot, fsProvider, isProtectedPath}) → evidence
  *   - decide(evidence, policy) → { kind:'allow'|'confirm'|'deny', ruleId?, ruleIds?, reason?, scope?, gaps? }
  *   - renderDecision(verdict) → string（净化后的固定区块文本）
- *   - readEffectiveConfig() → { policy, domainPacks? }：本次调用生效的完整有效配置快照
- *     （策略 + 可选领域包），同步读取、无修改；分析与判定消费同一快照，审批后复查再次
- *     读取以取得最新值。必填。
+ *   - readEffectiveConfig() → { policy, domainPacks }：本次调用生效的完整有效配置快照
+ *     （非空策略对象 + 字符串数组领域包），同步读取、无修改；分析与判定消费同一快照，
+ *     审批后复查再次读取以取得最新值。必填，无效快照失败关闭。
  *   - isProtectedPath(path) → boolean
  *   - parsePatch? (patch: string) → operations[] | Promise<operations[]> —— 官方风格
  *     解析器注入；失败降级为显式故障分析
@@ -174,14 +175,18 @@ export function installGate(
    */
   function readEffective(): { policy: PolicyLike; domainPacks: readonly string[] } {
     const effective = readEffectiveConfig()
-    if (!effective || typeof effective !== 'object' || !effective.policy) {
-      // 违反必填契约：返回的有效配置缺少策略。抛出以让调用方失败关闭，绝不按空策略放行。
-      throw new TypeError('guardrails: readEffectiveConfig must return a policy object')
+    if (!effective || typeof effective !== 'object' || Array.isArray(effective)) {
+      throw new TypeError('guardrails: readEffectiveConfig must return an effective config object')
     }
-    const policy = effective.policy
-    const domainPacks = Array.isArray(effective.domainPacks)
-      ? effective.domainPacks.filter((id): id is string => typeof id === 'string')
-      : []
+    const { policy, domainPacks } = effective
+    // 策略必须是非空普通对象；数组、null、布尔、数字、字符串、函数均不接受。
+    if (typeof policy !== 'object' || policy === null || Array.isArray(policy) || Object.keys(policy).length === 0) {
+      throw new TypeError('guardrails: readEffectiveConfig must return a non-empty policy object')
+    }
+    // 领域包必须是字符串数组；缺失、非数组或含非字符串条目均视为无效快照，不静默过滤。
+    if (!Array.isArray(domainPacks) || !domainPacks.every((id) => typeof id === 'string')) {
+      throw new TypeError('guardrails: readEffectiveConfig must return domainPacks as a string array')
+    }
     return { policy, domainPacks }
   }
 

@@ -93,7 +93,7 @@ function fakeDeps({ policy = { askTimeoutMs: 50, alwaysAsk: true }, verdict = { 
     },
     decide() { return verdict },
     renderDecision,
-    readEffectiveConfig() { return { policy } },
+    readEffectiveConfig() { return { policy, domainPacks: [] } },
     isProtectedPath() { return false },
   }
 }
@@ -223,6 +223,40 @@ test('selfprotect ①：允许一次恰好放行本次 plugin_manager 调用', a
   assert.equal(again.decision.kind, 'allow')
   assert.equal(requests.length, 2)
   assert.ok(state.effects.length >= 1)
+})
+
+test('selfprotect：有效配置快照无效时自保护失败关闭（拒绝，不放行）', async () => {
+  const { ctx, state } = fakeCtx({
+    services: { approval: { config: { policy: 'ask' }, request: async () => 'allowed-once' } },
+  })
+  installGate(ctx, {
+    analyzer: {
+      async analyze() {
+        return { status: 'complete', operations: [], candidates: [], gaps: [] }
+      },
+      dispose() {},
+    },
+    collectEvidence(analysis) {
+      return { analysis, inventory: { fingerprint: 'fp-1' } }
+    },
+    decide() {
+      return { kind: 'allow' }
+    },
+    renderDecision,
+    // 无效快照：domainPacks 非字符串数组。自保护需读策略，应失败关闭而非放行。
+    readEffectiveConfig: () => ({ policy: { askTimeoutMs: 50, alwaysAsk: true }, domainPacks: 'not-an-array' }),
+    isProtectedPath: () => false,
+  })
+  let nexted = false
+  const decision = await preExecuteOf(state)(
+    exec({ args: { action: 'set_plugin', target: 'guardrails', enabled: false } }),
+    async () => {
+      nexted = true
+      return { kind: 'allow' }
+    },
+  )
+  assert.equal(decision.kind, 'deny', '无效快照下自保护必须拒绝')
+  assert.equal(nexted, false, '无效快照下绝不放行弱化调用')
 })
 
 test('selfprotect ①：被拒绝的确认以 0 派发拒绝', async () => {

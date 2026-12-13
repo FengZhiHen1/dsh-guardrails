@@ -182,7 +182,7 @@ function fakeDeps(overrides = {}) {
     readEffectiveConfig() {
       state.readEffectiveCalls += 1
       deps.readEffectiveCalls = state.readEffectiveCalls
-      return { policy: state.policy ?? defaultPolicy }
+      return { policy: state.policy ?? defaultPolicy, domainPacks: [] }
     },
     isProtectedPath() {
       return false
@@ -989,6 +989,7 @@ function scenarioDeps({ analyses, verdicts, fingerprints = ['fp-1', 'fp-1', 'fp-
     deps.readEffectiveCalls = policyRead += 1
     return {
       policy: policies ? policies[Math.min(policyRead - 1, policies.length - 1)] : { askTimeoutMs: 120000 },
+      domainPacks: [],
     }
   }
   deps.approvalLog = []
@@ -1017,6 +1018,66 @@ test('审批后复查重跑 planning、分析、实时策略与证据', async ()
   assert.equal(deps.readEffectiveCalls, 2)
   assert.equal(deps.collectEvidenceCalls.length, 2)
   assert.deepEqual(deps.decideCalls[1].policy, { askTimeoutMs: 120000 })
+})
+
+// ---------------------------------------------------------------------------
+// 无效有效配置快照：不静默过滤、绝不放行（普通 / 审批复查 / 自保护路径）
+// ---------------------------------------------------------------------------
+
+// 各种非法快照：policy 非非空对象，或 domainPacks 非纯字符串数组。
+const INVALID_SNAPSHOTS = [
+  { label: 'policy 为 null', snapshot: { policy: null, domainPacks: [] } },
+  { label: 'policy 为数组', snapshot: { policy: [], domainPacks: [] } },
+  { label: 'policy 为布尔', snapshot: { policy: true, domainPacks: [] } },
+  { label: 'policy 为数字', snapshot: { policy: 42, domainPacks: [] } },
+  { label: 'policy 为空对象', snapshot: { policy: {}, domainPacks: [] } },
+  { label: 'domainPacks 缺失', snapshot: { policy: { askTimeoutMs: 120000 } } },
+  { label: 'domainPacks 非数组', snapshot: { policy: { askTimeoutMs: 120000 }, domainPacks: 'native.pulumi' } },
+  { label: 'domainPacks 含非字符串', snapshot: { policy: { askTimeoutMs: 120000 }, domainPacks: [1, null] } },
+]
+
+for (const { label, snapshot } of INVALID_SNAPSHOTS) {
+  test(`普通分析：无效快照（${label}）拒绝且不放行`, async () => {
+    const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
+    const deps = fakeDeps({ readEffectiveConfig: () => snapshot })
+    installGate(ctx, deps)
+    const exec = execution({ name: 'bash', args: { command: 'rm -rf ./a' } })
+    let nexted = false
+    const decision = await preExecuteOf(state)(exec, async () => {
+      nexted = true
+      return { kind: 'allow' }
+    })
+    assert.equal(decision.kind, 'deny', '无效快照必须拒绝')
+    assert.equal(nexted, false, '无效快照绝不放行执行')
+    assert.deepEqual(deps.decideCalls, [], '无效快照在判定前即失败关闭')
+  })
+}
+
+test('审批后复查：复查时出现无效快照则拒绝（首轮有效、复查无效）', async () => {
+  const { ctx, state } = approvalCtx(['allowed-once'])
+  let read = 0
+  const deps = scenarioDeps({
+    analyses: [{ status: 'complete', operations: [] }],
+    verdicts: [CONFIRM, { kind: 'allow' }],
+  })
+  // 首轮有效，复查（第二次读取）返回无效快照（domainPacks 非数组）。
+  deps.readEffectiveConfig = () => {
+    read += 1
+    deps.readEffectiveCalls = read
+    return read === 1
+      ? { policy: { askTimeoutMs: 120000 }, domainPacks: [] }
+      : { policy: { askTimeoutMs: 120000 }, domainPacks: 'not-an-array' }
+  }
+  installGate(ctx, deps)
+  const exec = execution({ name: 'bash', args: { command: 'rm -rf ./a' } })
+  let nexted = false
+  const decision = await preExecuteOf(state)(exec, async () => {
+    nexted = true
+    return { kind: 'allow' }
+  })
+  assert.equal(read, 2, '复查读到第二次（无效）快照')
+  assert.equal(decision.kind, 'deny', '复查无法取得有效配置时拒绝')
+  assert.equal(nexted, false, '复查失败绝不放行')
 })
 
 test('等待期间脚本内容改变了已分析操作时复查拒绝', async () => {
