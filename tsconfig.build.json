@@ -1,21 +1,19 @@
 {
   "//": [
-    "发布 bundle 的构建配置：把整个包（入口 index.ts 加 src/** 下全部 TypeScript 与",
-    "保留下来的 JavaScript/MJS）编译到 dist/，保持目录结构（dist/index.js、dist/src/...）。",
-    "JavaScript 经 allowJs 按原语义产出；JS 的类型检查由 tsconfig.json 另行跟踪。",
+    "发布 bundle 的构建配置：把整个包（入口 index.ts 加 src/** 下全部 TypeScript）编译到",
+    "dist/，保持目录结构（dist/index.js、dist/src/...）。",
+    "自有生产源码均为 TypeScript，不再需要 allowJs。",
     "tsc 无法产出的运行时资源（vendor/shfmt、*.py、*.ps1）由 scripts/build.mjs 复制。",
-    "src/client 排除在外：它是浏览器包，由构建脚本按原字节复制。"
+    "src/client 排除在外：它是浏览器包（含唯一保留的 settings.js），由构建脚本按原字节复制。"
   ],
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "noEmit": false,
-    "allowJs": true,
-    "checkJs": false,
     "declaration": false,
     "outDir": "dist",
     "rootDir": ".",
     "sourceMap": true
   },
-  "include": ["index.ts", "src/**/*.js", "src/**/*.mjs", "src/**/*.ts"],
+  "include": ["index.ts", "src/**/*.ts"],
   "exclude": ["node_modules", "dist", "tmp", "spike", "test", "verify", "reports", "src/client"]
 }
