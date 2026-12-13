@@ -506,7 +506,6 @@ test('GT-14 (real): 官方可选 apply_patch 定义注册、通过门禁并真�
   assert.ok(observed.some(entry => entry.name === 'apply_patch'), '官方 apply_patch 执行通过门禁')
 })
 
-// 批量删除确认后授予，主体恰好派发一次且只询问一次。
 test('批量删除授予一次后恰好派发一次主体', { skip: gateSkip }, async t => {
   const root = await harness.fixtureRoot(t, 'grant-once')
   const dir = await harness.writeTree(root, 'delete-me', 21)
@@ -522,45 +521,35 @@ test('批量删除授予一次后恰好派发一次主体', { skip: gateSkip }, 
   assert.equal(approvalRequests.length, 1, '恰好询问一次')
 })
 
-// 可控审批闸门：每个请求按 toolName 记录并挂起，由测试逐项放行或拒绝；
-// 带安全超时，缺回调时不会永久挂住。
-function approvalGate({ expected = 1, safetyMs = 10000 } = {}) {
-  const entered = []
+// 以审批请求到达为同步点，避免依赖解析耗时或工具调用顺序。
+function approvalGate(expected = 1) {
+  const ready = Promise.withResolvers()
   const waiters = []
-  let resolveAllEntered
-  const allEntered = new Promise(resolve => { resolveAllEntered = resolve })
-  const approval = (request) => {
-    entered.push(request)
-    if (entered.length >= expected) resolveAllEntered()
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('approval gate safety timeout')), safetyMs)
-      waiters.push({ toolName: request.toolName, settle: (outcome) => { clearTimeout(timer); resolve(outcome) } })
-    })
+  return {
+    entered: ready.promise,
+    approval({ toolName }) {
+      const { promise, resolve } = Promise.withResolvers()
+      waiters.push({ toolName, resolve })
+      if (waiters.length === expected) ready.resolve(waiters)
+      return promise
+    },
   }
-  /** 等全部请求进入后，按 toolName 精确放行/拒绝（不依赖到达顺序）。 */
-  const decide = async (map) => {
-    await allEntered
-    for (const waiter of waiters) waiter.settle(map[waiter.toolName])
-    return entered.map(request => request.toolName)
-  }
-  return { approval, decide, entered }
 }
 
-// 等候审批期间取消调用：拒绝且零派发。
 test('等候审批期间取消调用：拒绝且零派发', { skip: gateSkip, timeout: 30000 }, async t => {
   const root = await harness.fixtureRoot(t, 'cancel-while-asking')
   const dir = await harness.writeTree(root, 'delete-me', 21)
+  const gate = approvalGate()
   const { ctx, approvalRequests } = await harness.mount(t, {
     label: 'gate', workingDirectory: root, gate: gateOrThrow(),
-    // 永不自行结算的审批；由 abort 驱动取消。测试超时是最后的兜底。
-    approval: () => new Promise(() => {}),
+    approval: gate.approval,
   })
   const counter = { calls: 0 }
   harness.registerCounting(ctx, 'pwsh', counter)
   const controller = new AbortController()
   const pendingResult = harness.runTool(ctx, harness.makeAgent(root, ctx).agent, 'pwsh',
     { command: `Remove-Item -LiteralPath ${harness.psLiteral(dir)} -Recurse -Force` }, controller.signal)
-  while (approvalRequests.length < 1) await new Promise(resolve => setTimeout(resolve, 5))
+  await gate.entered
   assert.equal(approvalRequests.length, 1, '取消前审批已被请求')
   controller.abort()
   const result = await pendingResult
@@ -569,21 +558,20 @@ test('等候审批期间取消调用：拒绝且零派发', { skip: gateSkip, ti
   assert.match(result.error?.message ?? '', /APPROVAL_CANCELLED|CANCEL/i, `拒绝指明取消：${result.error?.message}`)
 })
 
-// 等候审批期间卸载插件：在途调用随生命周期中止并零派发。
 // 仅断言在途调用的中止结果；卸载后不再有门禁保护，故不在此断言后续调用的安全性。
 test('等候审批期间卸载插件：在途调用被中止且零派发', { skip: gateSkip, timeout: 30000 }, async t => {
   const root = await harness.fixtureRoot(t, 'unmount-while-asking')
   const dir = await harness.writeTree(root, 'delete-me', 21)
+  const gate = approvalGate()
   const { ctx, approvalRequests } = await harness.mount(t, {
     label: 'gate', workingDirectory: root, gate: gateOrThrow(),
-    // 永不自行结算的审批；由卸载驱动中止。测试超时是最后的兜底。
-    approval: () => new Promise(() => {}),
+    approval: gate.approval,
   })
   const counter = { calls: 0 }
   harness.registerCounting(ctx, 'pwsh', counter)
   const pendingResult = harness.runTool(ctx, harness.makeAgent(root, ctx).agent, 'pwsh',
     { command: `Remove-Item -LiteralPath ${harness.psLiteral(dir)} -Recurse -Force` })
-  while (approvalRequests.length < 1) await new Promise(resolve => setTimeout(resolve, 5))
+  await gate.entered
   assert.equal(approvalRequests.length, 1, '卸载前审批已被请求')
   ctx.fiber.dispose()
   const result = await pendingResult
@@ -591,16 +579,13 @@ test('等候审批期间卸载插件：在途调用被中止且零派发', { ski
   assert.equal(counter.calls, 0, '被中止的调用绝不派发主体')
 })
 
-// 并发审批隔离：两个不同工具的在途调用都需要审批；两个请求都进入后，
-// 按 toolName 精确授予其一、拒绝另一，证明各调用按自身身份独立判定与派发，
-// 而不是靠到达顺序或共享总数。
 test('并发在途调用按工具身份分别审批与派发', { skip: gateSkip, timeout: 30000 }, async t => {
   const root = await harness.fixtureRoot(t, 'concurrent-approval')
   const pwshDir = await harness.writeTree(root, 'pwsh-bulk', 21)
   const patchFiles = []
   for (let i = 0; i < 21; i += 1) patchFiles.push(join(root, `p${i}.txt`))
   for (const file of patchFiles) await writeFile(file, 'x')
-  const gate = approvalGate({ expected: 2 })
+  const gate = approvalGate(2)
   const { ctx } = await harness.mount(t, {
     label: 'gate', workingDirectory: root, gate: gateOrThrow(), approval: gate.approval,
   })
@@ -615,9 +600,9 @@ test('并发在途调用按工具身份分别审批与派发', { skip: gateSkip,
   const patchCall = harness.runTool(ctx, agent, 'apply_patch',
     { input: harness.patchText(patchFiles.map(path => ({ kind: 'delete', path }))) })
 
-  // 两个请求都进入后按 toolName 精确决定：pwsh 授予一次，apply_patch 拒绝。
-  const asked = await gate.decide({ pwsh: 'allowed-once', apply_patch: 'rejected' })
-  assert.deepEqual([...asked].sort(), ['apply_patch', 'pwsh'], '两个工具各自发起了审批请求')
+  const waiters = await gate.entered
+  for (const { toolName, resolve } of waiters) resolve(toolName === 'pwsh' ? 'allowed-once' : 'rejected')
+  assert.deepEqual(waiters.map(({ toolName }) => toolName).sort(), ['apply_patch', 'pwsh'], '两个工具各自发起了审批请求')
 
   const [pwshResult, patchResult] = await Promise.all([pwshCall, patchCall])
   assert.equal(pwshResult.isError, false, pwshResult.error?.message)
