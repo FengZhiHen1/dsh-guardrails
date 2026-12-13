@@ -37,6 +37,8 @@ test('gitCommonDir：解析出的目录返回真实路径', async (t) => {
 test('gitCommonDir：空结果 / 探测失败 / 过期截止均返回 null（绝不成为身份）', async () => {
   // 空/空白输出：rev-parse 未报错但答案无法校验 => null。
   assert.equal(await gitCommonDir({ cwd: '/r', run: async () => ({ stdout: '   \n' }) }), null)
+  // 明确请求绝对路径后，不能把异常返回的相对路径解析到宿主进程工作目录。
+  assert.equal(await gitCommonDir({ cwd: '/r', run: async () => ({ stdout: '.\n' }) }), null)
   // 探测失败（例如非仓库、Git 不可用）：异常被映射为 null。
   assert.equal(
     await gitCommonDir({

@@ -1,19 +1,18 @@
-// Self-protection feasibility probe (Issue #9 phase A) — read-only, in-process.
+// 自我保护可行性探针 —— 只读、进程内。
 //
-// This is a manual reproduction aid for docs/verification/2026-12-04-selfprotect-feasibility.md.
-// It is NOT part of the test suite (tools/ is excluded from `pnpm test`, lint and
-// format). It starts no DSH instance, writes no profile, and touches only managed
-// mkdtemp fixtures that it removes at exit. Run it with DSH_RUNTIME_PATH pointing at
-// the installed DSH runtime package.json:
+// 这是 docs/verification/2026-12-04-selfprotect-feasibility.md 的手工复现辅助脚本。
+// 它不属于测试套件（tools/ 已从 `pnpm test`、lint 与 format 中排除）。
+// 它不启动 DSH 实例、不写 profile，只触碰退出时自行删除的托管 mkdtemp fixture。
+// 用指向已安装 DSH 运行时 package.json 的 DSH_RUNTIME_PATH 运行：
 //
 //   $env:DSH_RUNTIME_PATH = '<launcher>/versions/0.2.2-rc.2/node_modules/@deepseek-ai/dsh/package.json'
 //   node tools/selfprotect-feasibility/probe.mjs
 //
-// E1: tools/pre-execute carries the ToolExecution fields (name, callId, arguments, agent).
-// E2: fs/write-intent fires with actor === the ToolExecution and a throwing listener blocks
-//     the write; a non-ctx.fs direct write (the shell black box) emits no intent.
-// E6: the real ApprovalService returns one closed outcome string with no user identity.
-// E8: approveEscalation returns immediately (no approval call) when requestedMode === effectiveMode.
+// E1: tools/pre-execute 携带 ToolExecution 字段（name、callId、arguments、agent）。
+// E2: fs/write-intent 触发时 actor === 该 ToolExecution，抛错的监听器会阻断写入；
+//     非 ctx.fs 的直接写入（shell 黑盒）不发出 intent。
+// E6: 真实 ApprovalService 返回单个封闭的结果字符串，不含用户身份。
+// E8: requestedMode === effectiveMode 时 approveEscalation 立即返回（不调用审批）。
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { existsSync, realpathSync, statSync, readFileSync, writeFileSync } from 'node:fs'
@@ -26,13 +25,13 @@ if (!anchor) {
   process.exit(0)
 }
 
-/** Resolve a require anchored inside the runtime's real package tree. */
+/** 解析一个锚定在运行时真实包树内部的 require。 */
 function anchorRequire(value) {
   const candidates = []
   try {
     if (statSync(value).isFile()) candidates.push(value)
   } catch {
-    // Not a file path; try the directory shapes below.
+    // 不是文件路径；尝试下面的目录形态。
   }
   candidates.push(
     join(value, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'),
@@ -43,7 +42,7 @@ function anchorRequire(value) {
     try {
       return createRequire(realpathSync(candidate))
     } catch {
-      // Try the next candidate shape.
+      // 尝试下一个候选形态。
     }
   }
   throw new Error(`DSH_RUNTIME_PATH is not a usable runtime anchor: ${value}`)
@@ -64,7 +63,7 @@ const record = (id, detail) => {
   console.log(`PASS ${id}: ${detail}`)
 }
 
-// A minimal node:test-like `t` so the harness can register its disposers.
+// 最小化的类 node:test `t`，使 harness 能注册其清理器。
 const afters = []
 const t = { after: (fn) => afters.push(fn) }
 
@@ -76,14 +75,14 @@ async function e1ToolExecutionFields() {
   const { agent, session } = harness.makeAgent(root, ctx)
   const res = await harness.runTool(ctx, agent, 'read', { file_path: join(root, 'missing.txt') })
   const execution = log[0]?.execution
-  assert.ok(execution, 'tools/pre-execute observed the call')
+  assert.ok(execution, 'tools/pre-execute 观察到了该调用')
   assert.equal(execution.name, 'read')
   assert.equal(typeof execution.callId, 'string')
   assert.equal(typeof execution.arguments, 'object')
-  assert.ok(execution.agent, 'execution.agent is present')
+  assert.ok(execution.agent, 'execution.agent 存在')
   const agentSessionId = execution.agent.session?.id ?? execution.agent.id
-  assert.equal(agentSessionId, session.id, 'agent identity is the SessionId')
-  assert.equal(execution.parent, undefined, 'a root call has no parent token')
+  assert.equal(agentSessionId, session.id, 'agent 身份即 SessionId')
+  assert.equal(execution.parent, undefined, '根调用没有 parent 令牌')
   assert.equal(typeof execution.rootCallId, 'string')
   assert.equal(res.isError, false)
   record('E1', `name=read callId=string arguments=object agent.sessionId=${agentSessionId} parent=undefined rootCallId=string`)
@@ -110,7 +109,7 @@ async function mountWriteTool() {
 }
 
 async function e2FsWriteIntent() {
-  // E2a: an intent fires and its actor is the write ToolExecution; the write is allowed.
+  // E2a: 发出 intent，其 actor 为 write ToolExecution；写入被放行。
   const a = await mountWriteTool()
   const intents = []
   a.ctx.on('fs/write-intent', (target, actor, next) => {
@@ -120,13 +119,13 @@ async function e2FsWriteIntent() {
   const agentA = harness.makeAgent(a.root, a.ctx).agent
   const targetA = join(a.root, 'e2a.txt')
   const resA = await harness.runTool(a.ctx, agentA, 'write', { file_path: targetA, content: 'hello' })
-  assert.equal(intents.length, 1, 'fs/write-intent fired once')
-  assert.equal(intents[0].actor?.name, 'write', 'actor is the write ToolExecution')
-  assert.ok(intents[0].actor?.agent, 'actor carries the calling agent')
+  assert.equal(intents.length, 1, 'fs/write-intent 触发一次')
+  assert.equal(intents[0].actor?.name, 'write', 'actor 即 write ToolExecution')
+  assert.ok(intents[0].actor?.agent, 'actor 携带调用方 agent')
   assert.equal(resA.isError, false)
   assert.equal(readFileSync(targetA, 'utf8'), 'hello')
 
-  // E2b: a throwing listener rejects the write before it lands.
+  // E2b: 抛错的监听器在写入落地前拒绝它。
   const b = await mountWriteTool()
   b.ctx.on('fs/write-intent', () => {
     throw new Error('policy denied: selfprotect probe')
@@ -134,10 +133,10 @@ async function e2FsWriteIntent() {
   const agentB = harness.makeAgent(b.root, b.ctx).agent
   const targetB = join(b.root, 'e2b.txt')
   const resB = await harness.runTool(b.ctx, agentB, 'write', { file_path: targetB, content: 'hello' })
-  assert.equal(resB.isError, true, 'a throwing fs/write-intent listener blocks the write')
-  assert.equal(existsSync(targetB), false, 'the blocked write never landed')
+  assert.equal(resB.isError, true, '抛错的 fs/write-intent 监听器阻断写入')
+  assert.equal(existsSync(targetB), false, '被阻断的写入从未落地')
 
-  // E2c: a direct node fs write (stand-in for the shell black box) emits no intent.
+  // E2c: 直接的 node fs 写入（代替 shell 黑盒）不发出 intent。
   const c = await harness.mount(t, { label: 'e2c' })
   const direct = []
   c.ctx.on('fs/write-intent', (target, actor, next) => {
@@ -162,7 +161,7 @@ async function e2FsWriteIntent() {
   const targetC = join(c.root, 'e2c.txt')
   const resC = await harness.runTool(c.ctx, agentC, 'shellish', { file_path: targetC, content: 'x' })
   assert.equal(resC.isError, false)
-  assert.equal(direct.length, 0, 'a non-ctx.fs direct write emits no fs/write-intent (shell gap)')
+  assert.equal(direct.length, 0, '非 ctx.fs 的直接写入不发出 fs/write-intent（shell 缺口）')
   assert.equal(existsSync(targetC), true)
 
   record('E2', `write-intent actor=exec; throwing listener blocks (isError=true, file absent); direct node-fs write emits 0 intents (shell black box)`)
@@ -173,8 +172,8 @@ async function e6ApprovalOutcome() {
   const session = harness.realSession('e6-session')
   const agent = { session, ctx }
   const outcome = await ctx.approval.request({ agent, toolName: 'plugin_manager', reason: 'probe escalation' })
-  assert.equal(typeof outcome, 'string', 'ApprovalOutcome is a primitive enum string')
-  assert.ok(['allowed-once', 'rejected', 'cancelled', 'unavailable'].includes(outcome), `closed set: ${outcome}`)
+  assert.equal(typeof outcome, 'string', 'ApprovalOutcome 是原始枚举字符串')
+  assert.ok(['allowed-once', 'rejected', 'cancelled', 'unavailable'].includes(outcome), `封闭集合：${outcome}`)
   record('E6', `real ApprovalService (policy=never) returned outcome=${JSON.stringify(outcome)}; no user identity in the return value`)
 }
 
@@ -194,25 +193,25 @@ async function e8EscalationShortCircuit() {
     return { approver, calls }
   }
 
-  // requestedMode === effectiveMode -> returns immediately, no approval call.
+  // requestedMode === effectiveMode -> 立即返回，不调用审批。
   const same = makeApprover('allowed-once')
   const granted = await sandbox.approveEscalation(
     { requestedMode: 'danger-full-access', effectiveMode: 'danger-full-access', justification: 'probe', subject: 'probe' },
     { approver: same.approver, agent: { id: 'agent' }, callId: 'call', toolName: 'plugin_manager' },
   )
   assert.equal(granted, 'danger-full-access')
-  assert.equal(same.calls.count, 0, 'equal modes short-circuit without asking for approval')
+  assert.equal(same.calls.count, 0, '相同模式短路，不请求审批')
 
-  // Strictly wider mode -> approval is requested once.
+  // 严格更宽的模式 -> 请求一次审批。
   const wider = makeApprover('allowed-once')
   const grantedWide = await sandbox.approveEscalation(
     { requestedMode: 'danger-full-access', effectiveMode: 'workspace-write', justification: 'probe', subject: 'probe' },
     { approver: wider.approver, agent: { id: 'agent' }, callId: 'call', toolName: 'plugin_manager' },
   )
   assert.equal(grantedWide, 'danger-full-access')
-  assert.equal(wider.calls.count, 1, 'a strictly wider mode asks for approval once')
+  assert.equal(wider.calls.count, 1, '严格更宽的模式请求一次审批')
 
-  // A rejected approval throws before execution.
+  // 被拒绝的审批在执行前抛错。
   await assert.rejects(
     sandbox.approveEscalation(
       { requestedMode: 'danger-full-access', effectiveMode: 'workspace-write', justification: 'probe', subject: 'probe' },
@@ -238,7 +237,7 @@ try {
     try {
       await fn()
     } catch {
-      // Fixture cleanup is best effort.
+      // fixture 清理尽力而为。
     }
   }
 }

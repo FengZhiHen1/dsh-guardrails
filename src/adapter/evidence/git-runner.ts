@@ -101,6 +101,9 @@ export async function runGitProbe(
     const result = typeof run === 'function' ? await run(argv, options) : { stdout: await runGitCli(argv, options) }
     // 取消后即使注入 run 已解析成功，也按取消处理，绝不采纳其输出。
     if (signal?.aborted) throw signal.reason ?? new Error('guardrails: git probe cancelled')
+    if (typeof deadlineAt === 'number' && Date.now() >= deadlineAt) {
+      return { ok: false, code: null, deadline: true }
+    }
     const stdout = result.stdout
     // 注入的执行器可能忽略缓冲上限。异常输出不得冒充已验证的空结果。
     if (typeof stdout !== 'string' || Buffer.byteLength(stdout) > maxBuffer) {
@@ -109,8 +112,8 @@ export async function runGitProbe(
     return { ok: true, stdout }
   } catch (error) {
     if (signal?.aborted) throw signal.reason ?? error
-    const err = error as { code?: unknown }
-    return { ok: false, code: typeof err.code === 'number' ? err.code : null, deadline: false }
+    const code = error && typeof error === 'object' && 'code' in error ? error.code : null
+    return { ok: false, code: typeof code === 'number' ? code : null, deadline: false }
   }
 }
 
@@ -144,7 +147,7 @@ export async function checkoutRefState({
     maxBuffer: CHECKOUT_MAX_BUFFER,
     env: createGitEnvironment(),
   })
-  if (result.ok) return (result.stdout ?? '').trim() !== '' ? { state: 'ref' } : { state: 'not-ref' }
+  if (result.ok) return result.stdout.trim() !== '' ? { state: 'ref' } : { state: 'not-ref' }
   if (result.deadline) return { state: 'unknown', reason: 'deadline' }
   if (result.code === 1) return { state: 'not-ref' }
   return {

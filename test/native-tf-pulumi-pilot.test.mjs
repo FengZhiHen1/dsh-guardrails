@@ -1,10 +1,9 @@
-// Terraform/Pulumi pilot 等价性（Issue #6 阶段 1）。对同一 argv，
-// 新原生注册表必须产出与 commands-remote.js 中现有分析器
+// Terraform/Pulumi pilot 等价性。对同一 argv，
+// 原生注册表必须产出与 commands-remote.js 中现有分析器
 // 相同的结构化操作事实。简单的字面量形态由
 // 声明式识别；动态/复杂形态委托给现有处理器。
-// （阶段 2 将该注册表接入为生产前门；本文件保留
-// 阶段 1 的事实等价校验。派发层集成等价性见
-// native-tf-pulumi-dispatch.test.mjs。）
+// 本文件校验事实等价性；派发层集成等价性见
+// native-tf-pulumi-dispatch.test.mjs。
 
 import assert from 'node:assert/strict'
 import test from 'node:test'

@@ -1,4 +1,4 @@
-// Issue #9 阶段 B 的进程内测试：对
+// 进程内测试：针对
 // `plugin_manager` 工具向量的最小自我保护。裸 Node、合成且无害：伪造的 Cordis
 // 上下文、注入的伪造分析管道，以及合成工具调用。不启动 DSH
 // 实例、不写 profile、不运行真实工具主体。
@@ -121,8 +121,8 @@ function exec({ name = 'plugin_manager', args, signal } = {}) {
   }
 }
 
-/** Install the gate and return a runner that invokes the pre-execute listener and
- * reports whether the downstream `next()` (dispatch path) was reached. */
+/** 安装门禁并返回一个 runner，它调用 pre-execute 监听器并
+ * 报告是否触达了下游 `next()`（派发路径）。 */
 function mount(opts = {}) {
   const { ctx, state } = fakeCtx(opts)
   const deps = fakeDeps(opts)

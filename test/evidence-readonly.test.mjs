@@ -1,4 +1,4 @@
-// #11/#10：固化“分析事实只读”契约——取证与判定都不得改写分析结果。
+// 固化“分析事实只读”契约——取证与判定都不得改写分析结果。
 // 做法：深冻结分析结果后运行 collectEvidence 与 decide；严格模式下任何原地写入都会抛错。
 
 import assert from 'node:assert/strict'
@@ -15,7 +15,7 @@ function deepFreeze(value, seen = new Set()) {
   return Object.freeze(value)
 }
 
-test('取证与判定不改写分析事实（#11/#10 只读契约）', async () => {
+test('取证与判定不改写分析事实（只读契约）', async () => {
   const analyzer = createExecutionAnalyzer()
   try {
     const analysis = await analyzer.analyze({
@@ -30,7 +30,7 @@ test('取证与判定不改写分析事实（#11/#10 只读契约）', async () 
 
     const evidence = await collectEvidence(analysis, {})
     assert.equal(JSON.stringify(analysis), before, '取证不得改写分析事实')
-    // #11：证据快照的裁决证据部分为只读（冻结），下游误改会立即失败。
+    // 证据快照的裁决证据部分为只读（冻结），下游误改会立即失败。
     assert.ok(Object.isFrozen(evidence.inventory), '证据盘存快照应冻结')
     assert.ok(Object.isFrozen(evidence.identities), '身份集合应冻结')
     assert.ok(Object.isFrozen(evidence.operationScopes), '逐操作观测应冻结')

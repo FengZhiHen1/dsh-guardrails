@@ -180,7 +180,7 @@ const AWS_DELETIONS = new Map([
   ['kinesis delete-stream', { flags: ['--stream-name'], label: 'kinesis delete-stream' }],
   ['cloudtrail delete-trail', { flags: ['--name'], label: 'cloudtrail delete-trail' }],
   ['ecr batch-delete-image', { flags: ['--repository-name'], label: 'ecr batch-delete-image' }],
-  // DSR-032 第二轮：批量分析/日志删除。
+  // 批量分析/日志删除。
   ['glue batch-delete-table', { flags: ['--tables-to-delete'], label: 'glue batch-delete-table' }],
   ['glue batch-delete-partition', { flags: ['--partitions-to-delete'], label: 'glue batch-delete-partition' }],
   ['logs delete-log-stream', { flags: ['--log-stream-name'], label: 'logs delete-log-stream' }],
@@ -421,7 +421,7 @@ const GCLOUD_DELETIONS = new Set([
   'dataproc clusters delete',
   'spanner instances delete',
   'redis instances delete',
-  // DSR-032 第二轮：存储/Artifact Registry/IAM/DNS/Bigtable 长尾。
+  // 存储/Artifact Registry/IAM/DNS/Bigtable 长尾。
   'storage rm',
   'storage objects delete',
   'firestore databases delete',
@@ -834,7 +834,7 @@ function azCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
 /**
  * 不可逆的 SQL 语句：对所有 shell 客户端能命名的 schema 级对象使用 `DROP <object>`
  *（table/database/schema，外加 Snowflake 等仓库方言的 warehouse/user/role/stage/
- * function/…）、`TRUNCATE`，以及不带 WHERE 子句的 `DELETE`（DSR-032 第二轮）。
+ * function/…）、`TRUNCATE`，以及不带 WHERE 子句的 `DELETE`。
  * 多词对象种类排在前面，使 `DROP MATERIALIZED VIEW` 不被读成 `DROP MATERIAL`。
  */
 const SQL_DESTRUCTIVE_DDL =
@@ -995,9 +995,7 @@ function redisCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   if (typeof command !== 'string') return false
   const upper = command.toUpperCase()
   if (upper !== 'FLUSHALL' && upper !== 'FLUSHDB') {
-    // `SHUTDOWN NOSAVE` 退出时不写 RDB 或 AOF：上次保存以来的数据会丢失。
-    // 普通的 `SHUTDOWN` 先保存，保持放行
-    //（DSR-032 第二轮）。
+    // `SHUTDOWN NOSAVE` 跳过退出时的快照，尚未持久化的数据可能丢失。
     if (upper !== 'SHUTDOWN') return false
     const nosave = args
       .slice(commandIndex + 1)
@@ -1262,8 +1260,7 @@ const KUBECTL_APPLY_BOOLEAN_FLAGS = new Set([
 
 /** `kubectl apply --prune` 删除此前已应用、但不在新清单集合中的对象，而
  * `kubectl apply --force` 会删除并重建它更新的每个对象（delete-recreate）。两者都是
- * 删除事实，其范围陈述该标志与清单目标；`--dry-run` 保持为预览
- *（DSR-032 决定 9 与第二轮）。 */
+ * 删除事实，范围包含对应的标志和清单目标。`--dry-run` 仍记为预览。 */
 function kubectlApply(rest: Argv, options: CommandOptions, env: CommandEnv) {
   let prune = false
   let force = false
@@ -1538,10 +1535,8 @@ const COMPOSE_GLOBAL_BOOL_FLAGS = new Set([
   '--dry-run',
 ])
 
-/** `docker compose down` / `docker-compose down` 只移除容器，除非它携带卷开关：
- * `-v`、`--volumes`，或包含 `v` 的 `down` 短标志聚簇（`-vt`）会连同命名卷及其
- * 数据一起移除。普通的 `down`、`ps`、`up` 及其他每个子命令保持放行
- *（DSR-032 第二轮）。 */
+/** `docker compose down` 和 `docker-compose down` 带有 `-v`、`--volumes` 或组合短选项
+ *（如 `-vt`）时，还会移除项目声明的命名卷及其数据。这里只识别删除卷的操作。 */
 function composeDownVolumes(args: Argv, program: string, options: CommandOptions, env: CommandEnv) {
   let index = 0
   while (index < args.length) {
@@ -1776,9 +1771,8 @@ function scpOperands(args: Argv) {
 }
 
 /**
- * `scp` 在上传方向读取其本地源；该读取是 `read-content` 事实，接下来发生什么由
- * 调用方的凭据规则决定。`-i` 身份文件是普通的认证输入，没有向外传输，因此它什么都
- * 不产生（第一轮曾把它建模为读取；CSN 豁免相同形式）。
+ * `scp` 上传的本地源文件产生 `read-content` 事实，供凭据规则检查。
+ * `-i` 指定的身份文件只用于认证，不计入上传内容。
  */
 function scpCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   if (isPreview(args)) return false
@@ -1921,7 +1915,7 @@ function supabaseCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   if (first === 'db' && second === 'reset') return emitRemoteDelete('supabase', 'supabase db reset', options, env)
   if (first === 'migration' && second === 'down')
     return emitRemoteDelete('supabase', 'supabase migration down', options, env)
-  // DSR-032 第二轮：`supabase storage rm` 删除存储对象。
+  // `supabase storage rm` 删除存储对象。
   if (first === 'storage' && second === 'rm') {
     const names = collectNames(args, 2, SUPABASE_VALUE_FLAGS, SUPABASE_BOOL_FLAGS)
     if (!names || !names.length) return false
@@ -1961,7 +1955,7 @@ function databricksCommand(args: Argv, options: CommandOptions, env: CommandEnv)
   if (first === 'bundle' && second === 'destroy') {
     return emitRemoteDelete('databricks', 'databricks bundle destroy', options, env)
   }
-  // DSR-032 第二轮：`databricks fs rm` 删除 DBFS / Unity Catalog Volume 数据。
+  // `databricks fs rm` 删除 DBFS / Unity Catalog Volume 数据。
   if (first === 'fs' && second === 'rm') {
     const tail = rest.slice(2)
     const names = collectNames(tail, 0, DATABRICKS_FS_VALUE_FLAGS, DATABRICKS_FS_BOOL_FLAGS)
@@ -1995,7 +1989,7 @@ function snowsqlCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   return true
 }
 
-// --- bq / pulumi / mc（DSR-032 第二轮） ---------------------------------------
+// --- bq / pulumi / mc ---------------------------------------
 
 const BQ_VALUE_FLAGS = new Set([
   '-p',

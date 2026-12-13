@@ -1,9 +1,7 @@
 // git-evidence — 只读、有界地观察 `git worktree remove` 命令是否可以继续执行。
-// 核心模块（src/core/git-intent.js）对命令行进行分类并产生 `git-worktree-remove` 操作；
-// 本适配器将该操作转换为决策。它绝不修改仓库：每次探测都是试运行（`worktree list`、
-// `rev-parse`、`symbolic-ref`、`status`）。
+// 对 `git-worktree-remove` 操作，只查询工作树登记、分支和文件状态。探测结果供策略层裁决。
 //
-// 设计规则（见 tmp/guardrails-v4-contract.md §Git evidence 与 DSR-020）：
+// 工作树移除的取证约束（DSR-020）：
 // - 任何含糊情况都是 `unknown`，调用方必须把 `unknown` 视为拒绝。
 //   失败、超时、截断或无法解析的探测绝不产生计数。
 // - worktree 移除是最严格的检查。用户规则优先于文件计数规则：对非忽略条目零容忍

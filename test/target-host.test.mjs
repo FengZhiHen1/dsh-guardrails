@@ -136,9 +136,9 @@ function postExecuteOf(state) {
   return entry.listener
 }
 
-/** Default fake pipeline members; each test overrides what it observes.
- * All members are `this`-free closures: the gate destructures and calls them
- * unbound, exactly like the lead's entry wires the real injected functions. */
+/** 默认的伪管线成员；各测试覆盖其观察的那部分。
+ * 所有成员都是无 `this` 的闭包：门禁解构后以未绑定方式调用它们，
+ * 与入口装配真实注入函数的方式一致。 */
 function fakeDeps(overrides = {}) {
   const analyzer = {
     analyzeCalls: 0,
@@ -1714,7 +1714,7 @@ test('永不回答的问答通道等待超时为 APPROVAL_TIMEOUT', async () => 
 })
 
 // ---------------------------------------------------------------------------
-// Issue #5：审批后复检比较结构化 scope，绝不
+// 审批后复检比较结构化 scope，绝不
 // 比较渲染的（仅展示）Scope 行。若门禁一旦回退到
 // 解析展示文本来做授权绑定，这两个用例会失败。
 // ---------------------------------------------------------------------------

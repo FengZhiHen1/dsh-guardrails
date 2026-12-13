@@ -163,8 +163,11 @@ export async function gitCommonDir({
   })
   // 失败/超时/无法解析的异常输出：无仓库、Git 不可用或预算耗尽，一律 null，绝不成为身份。
   if (!probe.ok) return null
-  const result = await metadataProbe((probe.stdout ?? '').trim(), { signal })
-  return result.state === 'known' && result.stat.isDirectory() ? result.path : null
+  const directory = probe.stdout.trim()
+  if (!path.isAbsolute(directory)) return null
+  const result = await metadataProbe(directory, { signal })
+  signal?.throwIfAborted()
+  return withinDeadline(deadlineAt) && result.state === 'known' && result.stat.isDirectory() ? result.path : null
 }
 
 /** Windows 设备命名空间路径指向物理磁盘或卷，而非某个条目。 */

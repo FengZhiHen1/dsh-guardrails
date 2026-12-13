@@ -1,4 +1,4 @@
-// #11：identity-observation 抽离模块的确定性单测（git-history 分支的预览/非预览与域判定，
+// identity-observation 模块的确定性单测（git-history 分支的预览/非预览与域判定，
 // 以及 DESTRUCTIVE 集合）。commonDirFor 注入桩，无真实 I/O。
 
 import assert from 'node:assert/strict'

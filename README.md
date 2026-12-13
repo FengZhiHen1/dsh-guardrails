@@ -8,9 +8,9 @@ dsh-guardrails 拦截灾难性操作、对敏感文件与高风险执行请求�
 
 ## 安装与配置
 
-目标宿主为 DSH `0.2.2-rc.2`，Node.js 基线为 `24.9.0`。在 DSH 的插件页添加已通过验收的 Bundle，确认 `guardrails` 行处于启用状态。包来源、运行条件和发布门禁见 [部署](docs/technical-details/部署.md)。
+目标宿主为 DSH `0.2.2-rc.2`，Node.js 基线为 `24.9.0`。在 DSH 的插件页添加已通过验收的 Bundle，确认 `guardrails` 行处于启用状态。包来源、运行条件和发布门禁见 [部署](https://github.com/FengZhiHen1/dsh-guardrails/blob/main/docs/technical-details/部署.md)。
 
-在插件行的配置页填写需要保护的绝对文件路径、选择内置敏感文件名单，并设置确认等待时间。设置页的「宿主审批关闭时仍弹确认」开关对应 `alwaysAsk`。规则级配置及默认值见 [规则模型](docs/technical-details/规则模型.md)。
+在插件行的配置页填写需要保护的绝对文件路径、选择内置敏感文件名单，并设置确认等待时间。设置页的「宿主审批关闭时仍弹确认」开关对应 `alwaysAsk`。规则级配置及默认值见 [规则模型](https://github.com/FengZhiHen1/dsh-guardrails/blob/main/docs/technical-details/规则模型.md)。
 
 | 配置项 | 默认 | 作用 |
 |---|---|---|
@@ -30,10 +30,10 @@ dsh-guardrails 拦截灾难性操作、对敏感文件与高风险执行请求�
 
 ## 覆盖边界
 
-防护范围由 DSH 当前启用的工具、语言分析能力和目标身份取证决定。命令派发前的文件系统观察是一份快照。结构化值、错误与元数据的遮罩范围见 [需求](docs/需求.md) 和 [测试体系](docs/technical-details/工程结构与测试体系.md)。
+防护范围由 DSH 当前启用的工具、语言分析能力和目标身份取证决定。命令派发前的文件系统观察是一份快照。结构化值、错误与元数据的遮罩范围见 [需求](https://github.com/FengZhiHen1/dsh-guardrails/blob/main/docs/需求.md) 和 [测试体系](https://github.com/FengZhiHen1/dsh-guardrails/blob/main/docs/technical-details/工程结构与测试体系.md)。
 
 ## 开发与验证
 
-在插件目录安装依赖后运行 `pnpm verify`，检查源码语法和自动化用例。设置 `DSH_RUNTIME_PATH` 为目标 DSH 包的 `package.json` 可启用隔离运行时测试。设计、平台边界和证据记录的入口见 [文档索引](docs/README.md)。
+在插件目录安装依赖后运行 `pnpm verify`，检查源码语法和自动化用例。设置 `DSH_RUNTIME_PATH` 为目标 DSH 包的 `package.json` 可启用隔离运行时测试。设计、平台边界和证据记录的入口见 [文档索引](https://github.com/FengZhiHen1/dsh-guardrails/blob/main/docs/README.md)。
 
 采用 [MIT License](LICENSE)。

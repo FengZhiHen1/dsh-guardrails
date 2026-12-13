@@ -204,6 +204,8 @@ test('runGitProbe：注入 run 抛异常→失败并带数字 code（非数字 c
     },
   })
   assert.deepEqual(strCode, { ok: false, code: null, deadline: false })
+  const noErrorObject = await runGitProbe(['x'], { ...PROBE_OPTS, run: () => Promise.reject(null) })
+  assert.deepEqual(noErrorObject, { ok: false, code: null, deadline: false })
 })
 
 test('runGitProbe：短预算下注入 run 收到被裁剪的有界 timeout', async () => {
@@ -218,6 +220,20 @@ test('runGitProbe：短预算下注入 run 收到被裁剪的有界 timeout', as
   })
   assert.ok(seen, 'run 必须被调用')
   assert.ok(seen.timeout > 0 && seen.timeout <= 300, `timeout 必须被裁剪到剩余预算内，实际 ${seen.timeout}`)
+})
+
+test('runGitProbe 丢弃恰在计划截止时才返回的输出', async (t) => {
+  let now = 1_000
+  t.mock.method(Date, 'now', () => now)
+  const result = await runGitProbe(['x'], {
+    ...PROBE_OPTS,
+    deadlineAt: 1_100,
+    run: async () => {
+      now = 1_100
+      return { stdout: 'late' }
+    },
+  })
+  assert.deepEqual(result, { ok: false, code: null, deadline: true })
 })
 
 test('runGitProbe：已过期截止时间不启动 run，直接返回 deadline', async () => {
