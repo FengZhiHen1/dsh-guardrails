@@ -19,16 +19,18 @@ try {
   runtime = { cordis, tools, prompt, approval, native, session, projections }
 } catch (error) { if (anchor || error.code !== 'MODULE_NOT_FOUND') throw error }
 
-async function setup(t, policy = 'never') {
+async function setup(t, policy = 'never', { withApproval = true } = {}) {
   const ctx = new runtime.cordis.Context()
   t.after(() => ctx.fiber.dispose())
   await ctx.plugin(runtime.prompt.default)
   await ctx.plugin(runtime.tools.default)
   // 0.2.2 通过挂载的 executor 执行（而非 tools-service 的 `mode`）。
   await ctx.plugin(runtime.native)
-  // 0.2.2 ApprovalService 为其持久审计投影注入 `sessionProjections`。
-  await ctx.plugin(runtime.projections.default)
-  await ctx.plugin(runtime.approval.default, { policy })
+  if (withApproval) {
+    // 0.2.2 ApprovalService 为其持久审计投影注入 `sessionProjections`。
+    await ctx.plugin(runtime.projections.default)
+    await ctx.plugin(runtime.approval.default, { policy })
+  }
   return ctx
 }
 
@@ -160,117 +162,95 @@ test('真实 ToolRuntime：非削弱 plugin_manager（只读）不被自保护�
   assert.equal(executed.count, 1)
 })
 
-// ---------------------------------------------------------------------------
-// #9/#16：经【生产 apply 入口】+ 真实 Cordis/ToolRuntime 的 plugin_manager 自保护。
-// 应答者为合成 approval 缝隙（仅模拟通道结果，绝不当作真人身份）；plugin_manager
-// 为合成无害实现（execute 仅计数，绝不执行真实插件管理动作）。
-// ---------------------------------------------------------------------------
-
-/**
- * 挂载生产入口 `apply`（真实 Cordis / ToolRuntime），并注入一个可控的合成
- * approval 缝隙。request 决定每次确认的结果（'allowed-once' | 'rejected' |
- * 'cancelled' | 函数）。绝不挂载真实 ApprovalService，也无真人身份。
- */
-async function mountProductionEntry(t, { request } = {}) {
-  const ctx = new runtime.cordis.Context()
-  t.after(() => ctx.fiber.dispose())
-  await ctx.plugin(runtime.prompt.default)
-  await ctx.plugin(runtime.tools.default)
-  await ctx.plugin(runtime.native)
+// 生产包入口 dist/index.js 的 apply + 真实 Cordis/ToolRuntime，配合合成 approval（仅模拟通道结果）
+// 与合成 plugin_manager（execute 仅计数）。不挂真实 ApprovalService，也不代表任何真人身份。
+async function mountEntry(t, { outcomes } = {}) {
+  const ctx = await setup(t, 'never', { withApproval: false })
   const requests = []
-  ctx.provide('approval', {
-    async request(options) {
-      requests.push(options)
-      if (typeof request === 'function') return request(options)
-      return request ?? 'rejected'
-    },
-  })
-  // 生产入口：从已构建的包入口 dist/index.js 加载真实 apply（与交付一致的门禁装配）。
-  await ctx.plugin({ name: 'guardrails-entry-mount', inject: entry.inject ?? ['tools'], apply: entry.apply })
+  if (outcomes) {
+    const pending = [...outcomes]
+    ctx.provide('approval', {
+      async request(options) {
+        requests.push(options)
+        return pending.length > 1 ? pending.shift() : (pending[0] ?? 'rejected')
+      },
+    })
+  }
+  await ctx.plugin(entry)
   return { ctx, requests }
 }
 
-function makeAgentFor(ctx) {
-  const session = { id: `entry-${Math.random().toString(36).slice(2)}`, header: { cwd: process.cwd() }, append() {} }
-  return { session, ctx }
+function fixedAgent(ctx) {
+  return { session: { id: 'guardrails-entry-session', header: { cwd: process.cwd() }, append() {} }, ctx }
 }
 
-function runPluginManager(ctx, agent, args, id, signal = new AbortController().signal) {
+function runPluginManager(ctx, agent, args, id) {
   return ctx.tools.execute({
-    signal,
+    signal: new AbortController().signal,
     agent,
     calls: [{ type: 'tool-call', id, name: 'plugin_manager', arguments: JSON.stringify(args) }],
   })
 }
 
-test('生产入口：只读 plugin_manager 通过自保护并恰好派发一次，无需确认', { skip: !runtime && 'Set DSH_RUNTIME_PATH' }, async t => {
-  // 覆盖实际包入口：dist/index.js 导出的宿主插件契约。
+test('生产入口：只读 plugin_manager 通过自保护并派发一次，无需确认', { skip: !runtime && 'Set DSH_RUNTIME_PATH' }, async t => {
   assert.equal(typeof entry.apply, 'function', '包入口导出 apply')
   assert.equal(entry.name, 'dsh-guardrails', '包入口导出 name')
   assert.deepEqual(entry.inject, ['tools'], '包入口导出 inject')
-  const { ctx, requests } = await mountProductionEntry(t)
+  const { ctx, requests } = await mountEntry(t)
   const executed = { count: 0 }
   registerPluginManager(ctx, executed)
-  const response = await runPluginManager(ctx, makeAgentFor(ctx), { action: 'list_plugins' }, 'ro-1')
-  const result = response.results[0].result
+  const result = (await runPluginManager(ctx, fixedAgent(ctx), { action: 'list_plugins' }, 'ro-1')).results[0].result
   assert.equal(result.isError, false, result.error?.message)
   assert.equal(executed.count, 1, '只读调用派发一次')
   assert.equal(requests.length, 0, '只读调用无需确认')
 })
 
-test('生产入口：削弱 plugin_manager 无应答通道时失败关闭、零派发', { skip: !runtime && 'Set DSH_RUNTIME_PATH' }, async t => {
-  // 不提供 approval 缝隙：没有人类通道。
-  const ctx = new runtime.cordis.Context()
-  t.after(() => ctx.fiber.dispose())
-  await ctx.plugin(runtime.prompt.default)
-  await ctx.plugin(runtime.tools.default)
-  await ctx.plugin(runtime.native)
-  await ctx.plugin({ name: 'guardrails-entry-mount', inject: entry.inject ?? ['tools'], apply: entry.apply })
+test('生产入口：削弱 plugin_manager 无应答通道时以 APPROVAL_UNAVAILABLE 拒绝、零派发', { skip: !runtime && 'Set DSH_RUNTIME_PATH' }, async t => {
+  const { ctx } = await mountEntry(t)
   const executed = { count: 0 }
   registerPluginManager(ctx, executed)
-  const response = await runPluginManager(ctx, makeAgentFor(ctx), { action: 'set_plugin', target: 'guardrails', enabled: false }, 'nohit-1')
-  const result = response.results[0].result
-  assert.equal(result.isError, true, '无人类通道的削弱调用必须被拒')
-  assert.match(result.error.message, /APPROVAL_UNAVAILABLE|APPROVAL_POLICY_NEVER/)
+  const result = (await runPluginManager(ctx, fixedAgent(ctx), { action: 'set_plugin', target: 'guardrails', enabled: false }, 'nohit-1')).results[0].result
+  assert.equal(result.isError, true, '无应答通道的削弱调用被拒')
+  assert.match(result.error.message, /^APPROVAL_UNAVAILABLE/)
   assert.equal(executed.count, 0, '被拒的削弱调用绝不派发主体')
 })
 
-test('生产入口：削弱 plugin_manager 允许一次时恰好派发一次，第二次调用再询问', { skip: !runtime && 'Set DSH_RUNTIME_PATH' }, async t => {
-  const { ctx, requests } = await mountProductionEntry(t, { request: 'allowed-once' })
+test('生产入口：削弱 plugin_manager 允许一次后派发一次，第二次相同调用被拒（授权不复用）', { skip: !runtime && 'Set DSH_RUNTIME_PATH' }, async t => {
+  const { ctx, requests } = await mountEntry(t, { outcomes: ['allowed-once', 'rejected'] })
   const executed = { count: 0 }
   registerPluginManager(ctx, executed)
-  const agent = makeAgentFor(ctx)
-  const weighArgs = { action: 'set_plugin', target: 'guardrails', enabled: false }
-  const first = (await runPluginManager(ctx, agent, weighArgs, 'once-1')).results[0].result
+  const agent = fixedAgent(ctx)
+  const weaken = { action: 'set_plugin', target: 'guardrails', enabled: false }
+  const first = (await runPluginManager(ctx, agent, weaken, 'once-1')).results[0].result
   assert.equal(first.isError, false, first.error?.message)
-  assert.equal(executed.count, 1, '允许一次后恰好派发一次')
+  assert.equal(executed.count, 1, '允许一次后派发一次')
   assert.equal(requests.length, 1, '恰好请求一次确认')
   assert.equal(requests[0].toolName, 'plugin_manager')
-  // 一次性授权不跨调用复用：第二次相同削弱调用会再次询问。
-  const second = (await runPluginManager(ctx, agent, weighArgs, 'once-2')).results[0].result
-  assert.equal(second.isError, false, second.error?.message)
-  assert.equal(executed.count, 2, '第二次允许一次后再次派发')
-  assert.equal(requests.length, 2, '新调用再次请求确认')
+  const second = (await runPluginManager(ctx, agent, weaken, 'once-2')).results[0].result
+  assert.equal(second.isError, true, '第二次相同调用不得复用第一次放行')
+  assert.match(second.error.message, /^APPROVAL_REJECTED/)
+  assert.equal(executed.count, 1, '第二次被拒绝不派发主体')
+  assert.equal(requests.length, 2, '第二次重新请求确认')
 })
 
 test('生产入口：削弱 plugin_manager 被拒绝时零派发', { skip: !runtime && 'Set DSH_RUNTIME_PATH' }, async t => {
-  const { ctx, requests } = await mountProductionEntry(t, { request: 'rejected' })
+  const { ctx, requests } = await mountEntry(t, { outcomes: ['rejected'] })
   const executed = { count: 0 }
   registerPluginManager(ctx, executed)
-  const result = (await runPluginManager(ctx, makeAgentFor(ctx), { action: 'remove_bundle', target: 'dsh-guardrails' }, 'rej-1')).results[0].result
+  const result = (await runPluginManager(ctx, fixedAgent(ctx), { action: 'remove_bundle', target: 'dsh-guardrails' }, 'rej-1')).results[0].result
   assert.equal(result.isError, true, '被拒绝的削弱调用被拒')
-  assert.match(result.error.message, /APPROVAL_REJECTED/)
+  assert.match(result.error.message, /^APPROVAL_REJECTED/)
   assert.equal(executed.count, 0, '被拒绝绝不派发主体')
   assert.equal(requests.length, 1, '恰好请求一次确认')
 })
 
 test('生产入口：削弱 plugin_manager 被取消时零派发', { skip: !runtime && 'Set DSH_RUNTIME_PATH' }, async t => {
-  const { ctx, requests } = await mountProductionEntry(t, { request: 'cancelled' })
+  const { ctx, requests } = await mountEntry(t, { outcomes: ['cancelled'] })
   const executed = { count: 0 }
   registerPluginManager(ctx, executed)
-  const result = (await runPluginManager(ctx, makeAgentFor(ctx), { action: 'install_bundle', target: 'dsh-guardrails' }, 'cancel-1')).results[0].result
+  const result = (await runPluginManager(ctx, fixedAgent(ctx), { action: 'install_bundle', target: 'dsh-guardrails' }, 'cancel-1')).results[0].result
   assert.equal(result.isError, true, '被取消的削弱调用被拒')
-  assert.match(result.error.message, /APPROVAL_CANCELLED/)
+  assert.match(result.error.message, /^APPROVAL_CANCELLED/)
   assert.equal(executed.count, 0, '被取消绝不派发主体')
   assert.equal(requests.length, 1, '恰好请求一次确认')
 })
