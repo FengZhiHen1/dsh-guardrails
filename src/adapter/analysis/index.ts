@@ -20,6 +20,8 @@ import type { ExecutionContext } from '../context.js'
 interface Limits {
   [key: string]: number
   timeoutMs: number
+  /** 单次分析允许在预算之外等待持久 helper 冷启动的累计上限（冷启动预算）。 */
+  startupTimeoutMs: number
   maxSourceBytes: number
   maxInputBytes: number
   maxTotalBytes: number
@@ -143,6 +145,10 @@ export interface AnalyzeCallOptions {
 // 临时上限在发布测量尚未就绪期间让分析保持有界。
 const DEFAULT_LIMITS: Limits = Object.freeze({
   timeoutMs: 8_000,
+  // 单次分析内累计的冷启动等待上限，与解析器 startupTimeoutMs 取同值（10s）：一次
+  // 分析最多在预算之外再等一次慢冷启动。由此「一次分析总时间 ≤ timeoutMs + 10s」，
+  // 冷启动再慢或 helper 反复退出也不会让分析无限延长。
+  startupTimeoutMs: 10_000,
   maxSourceBytes: 512 * 1024,
   maxInputBytes: 512 * 1024,
   maxTotalBytes: 2 * 1024 * 1024,
@@ -334,7 +340,11 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
     let release: (() => void) | undefined
     let unit: Frame | undefined
 
-    /** 暂停预算计时；返回的恢复函数把等待时长补回截止，使该等待不消耗分析预算。 */
+    // 本次分析已累计在预算之外花费的冷启动等待；受 startupTimeoutMs 封顶，
+    // 保证一次分析的总时长为 timeoutMs + startupTimeoutMs（有界）。
+    let startupSpent = 0
+
+    /** 暂停预算计时；返回的恢复函数把（受冷启动预算封顶的）等待时长补回截止。 */
     function pauseBudget(): () => void {
       if (budgetTimer) {
         clearTimeout(budgetTimer)
@@ -343,27 +353,42 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
       const started = performance.now()
       return () => {
         const waited = performance.now() - started
-        if (waited > 0) {
-          deadline += waited
-          deadlineMs += waited
+        const remaining = Math.max(0, limits.startupTimeoutMs - startupSpent)
+        const credited = Math.min(waited, remaining)
+        startupSpent += credited
+        if (credited > 0) {
+          deadline += credited
+          deadlineMs += credited
         }
         if (!budget.signal.aborted) budgetTimer = setTimeout(expire, Math.max(0, deadline - performance.now()))
       }
     }
 
     // 冷启动不计入分析预算：仅当单元实际需要尚未就绪的持久 PowerShell helper 时，在预算
-    // 之外等待其就绪（有界于解析器 startupTimeoutMs）。真正挂死时该等待拒绝并 fail-closed。
+    // 之外等待其就绪。等待受两重约束：单次及累计冷启动预算（startupTimeoutMs，超出后不再
+    // 暂停，冷启动转入紧预算并按 deadline 收口），以及调用方/生命周期的取消。取消必须及时
+    // 生效——不能让一个分析卡在冷启动等待里无视取消、长期占用队列槽与预算。
     let startupFailed = false
     async function awaitShellReady(language: string | undefined): Promise<void> {
       if (!shellReady || (language !== 'powershell' && language !== 'pwsh')) return
-      if (budget.signal.aborted) return
+      if (signal.aborted) return
+      // 累计冷启动预算已耗尽：不再暂停，交由常规 deadline/取消收口。
+      if (startupSpent >= limits.startupTimeoutMs) return
       const resume = pauseBudget()
+      let onAbort = () => {}
+      const aborted = new Promise<never>((_resolve, reject) => {
+        onAbort = () => reject(signal.reason ?? new Error('Analysis aborted during startup'))
+        signal.addEventListener('abort', onAbort, { once: true })
+      })
       try {
-        await shellReady()
+        await Promise.race([shellReady(), aborted])
       } catch (error) {
+        // 取消/生命周期中止不是冷启动失败：不标记 startupFailed，也不吞掉取消。
+        if (signal.aborted) throw error
         startupFailed = true
         throw error
       } finally {
+        signal.removeEventListener('abort', onAbort)
         resume()
       }
     }

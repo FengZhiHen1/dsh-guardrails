@@ -101,6 +101,7 @@ import {
 const DEFAULT_LIMITS = Object.freeze({ maxCommands: 4096, maxChildren: 64 })
 const DEFAULT_PARSER_LIMITS = Object.freeze({
   timeoutMs: 5000,
+  startupTimeoutMs: 10000,
   maxInputBytes: 262144,
   maxOutputBytes: 8388608,
   maxConcurrent: 2,

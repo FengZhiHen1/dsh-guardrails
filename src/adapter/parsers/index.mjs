@@ -22,9 +22,13 @@ export function createShellParsers(options = {}) {
   // 256 KiB 输入与 8 MiB 输出覆盖工具命令，同时限制 AST 扩张。
   // timeoutMs 只约束 helper 就绪之后的一次往返；startupTimeoutMs 单独约束一次性
   // 冷启动（进程启动 + 初始化），使慢冷启动不会消耗或触发单次解析预算。
+  // startupTimeoutMs 取 10s：CI 观测到的首个 pwsh 冷启动约 8s（filesystem 语料首例
+  // 实测 ~8.0s），本地热机约 0.5s；10s 覆盖观测值并留余量。它不是可随意放宽的资源
+  // 上限——单次分析内累计的冷启动等待也受同值封顶（见 analysis/index.ts），保证
+  // 「一次分析总时间 = 分析预算 + 有界冷启动预算」，冷启动再慢也不会无限延长。
   const limits = {
     timeoutMs: 5000,
-    startupTimeoutMs: 30000,
+    startupTimeoutMs: 10000,
     maxInputBytes: 262144,
     maxOutputBytes: 8388608,
     maxConcurrent: 2,
@@ -271,14 +275,19 @@ export function createShellParsers(options = {}) {
         work = new Promise((resolve, reject) => {
           const { child, ready } = ensurePwsh()
           const reqId = ++requestSequence
+          // 取消语义区分两个阶段：
+          //  - 已持有在途请求：终止共享 helper（其应答状态已不可信），由所有等待方 fail-closed。
+          //  - 仍在等待就绪：只拒绝本任务，不拆共享 helper，避免一个取消把其他等待就绪的
+          //    任务一并打断（否则它们会被迫重启冷启动，放大总时长）。
           task.kill = () => {
-            if (pwsh === child && (!pwshRequest || pwshRequest.reqId === reqId))
+            if (pwsh === child && pwshRequest?.reqId === reqId)
               stopPwsh(task.stopped ?? failure('CANCELLED', 'PowerShell request cancelled'))
+            else reject(task.stopped ?? failure('CANCELLED', 'PowerShell request cancelled'))
           }
           ready.then(
             () => {
-              if (pwsh !== child) return reject(task.stopped ?? failure('EXIT', 'PowerShell parser exited'))
               if (task.stopped) return reject(task.stopped)
+              if (pwsh !== child) return reject(task.stopped ?? failure('EXIT', 'PowerShell parser exited'))
               // 就绪后才开始单次往返计时：冷启动时间不进入该预算。
               task.armRoundTrip?.()
               pwshRequest = { resolve, reject, reqId, child, stderrBytes: 0 }

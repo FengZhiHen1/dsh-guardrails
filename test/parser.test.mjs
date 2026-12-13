@@ -182,7 +182,7 @@ test('有界输出与进行中中止会关闭 helper', async () => {
 
 /** 假 PowerShell helper：startupDelay 到点前既不发送就绪行、也不读取或应答请求；
  *  到点后先发 `{"ready":true}` 就绪行，再应答（含启动前缓冲的）请求。 */
-function fakeHelper({ startupDelayMs = 0, ready = true, respond = true } = {}) {
+function fakeHelper({ startupDelayMs = 0, ready = true, respond = true, answerDelayMs = 0 } = {}) {
   return () => {
     const child = new EventEmitter();
     child.stdout = new PassThrough();
@@ -190,7 +190,10 @@ function fakeHelper({ startupDelayMs = 0, ready = true, respond = true } = {}) {
     let live = false; // 仅 startupDelay 到点、发出就绪行之后才应答请求
     const pending = [];
     const answer = (request) => {
-      if (respond) child.stdout.write(JSON.stringify({ reqId: request.reqId, commands: [{ name: 'Write-Output', args: ['ok'] }], unknown: [] }) + '\n');
+      if (!respond) return;
+      const emit = () => child.stdout.write(JSON.stringify({ reqId: request.reqId, commands: [{ name: 'Write-Output', args: ['ok'] }], unknown: [] }) + '\n');
+      // answerDelayMs 模拟就绪后的慢往返，使「在途请求」有可取消的时间窗口。
+      if (answerDelayMs) setTimeout(emit, answerDelayMs); else emit();
     };
     child.stdin = new Writable({ write(chunk, _encoding, callback) {
       const request = JSON.parse(chunk.toString());
@@ -231,4 +234,52 @@ test('helper 永不就绪时在 startupTimeout 内 fail-closed 而不挂死', as
   const started = performance.now();
   await assert.rejects(parser.parse('powershell', 'Write-Output ok'), { code: 'STARTUP_TIMEOUT' });
   assert.ok(performance.now() - started < 2000, '必须在有界 startupTimeout 内失败，不挂死');
+});
+
+// --- 冷启动等待期间的取消与共享 helper 隔离 -----------------------------------
+
+/** 记录 spawn 次数、可配置冷启动延迟的假 helper；用于验证取消不误杀共享 helper。 */
+function countingHelper(config = {}, spawnCounter = { count: 0 }) {
+  return () => {
+    spawnCounter.count++;
+    return fakeHelper(config)();
+  };
+}
+
+test('就绪等待期间取消一个请求，不拆除正在共享冷启动的 helper', async (t) => {
+  const spawnCounter = { count: 0 };
+  const parser = createShellParsers({
+    timeoutMs: 5000,
+    startupTimeoutMs: 5000,
+    spawnProcess: countingHelper({ startupDelayMs: 200 }, spawnCounter),
+  });
+  t.after(() => parser.dispose());
+  const ac = new AbortController();
+  const first = parser.parse('powershell', 'a', { signal: ac.signal });
+  // 第二个请求在首个仍处冷启动等待时排队，随后应复用同一 helper 成功完成。
+  const second = parser.parse('powershell', 'b');
+  setTimeout(() => ac.abort(), 50);
+  await assert.rejects(first, { code: 'CANCELLED' });
+  const result = await second;
+  assert.equal(result.commands[0].args[0], 'ok');
+  // 取消等待中的请求不得终止共享 helper：整个流程只应 spawn 一次。
+  assert.equal(spawnCounter.count, 1, '取消就绪等待不得触发 helper 重启');
+});
+
+test('在途请求被取消时终止 helper，后续请求重新冷启动并成功', async (t) => {
+  const spawnCounter = { count: 0 };
+  const parser = createShellParsers({
+    timeoutMs: 5000,
+    startupTimeoutMs: 5000,
+    spawnProcess: countingHelper({ startupDelayMs: 10, answerDelayMs: 400 }, spawnCounter),
+  });
+  t.after(() => parser.dispose());
+  const ac = new AbortController();
+  const first = parser.parse('powershell', 'a', { signal: ac.signal });
+  setTimeout(() => ac.abort(), 80); // 已在途（就绪后 400ms 才应答），此时取消
+  await assert.rejects(first, { code: 'CANCELLED' });
+  const result = await parser.parse('powershell', 'b');
+  assert.equal(result.commands[0].args[0], 'ok');
+  // 在途取消应终止旧 helper，下一次请求触发新冷启动（spawn 计数 +1）。
+  assert.ok(spawnCounter.count >= 2, '在途取消后应重建 helper');
 });

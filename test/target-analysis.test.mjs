@@ -518,16 +518,21 @@ test('常规用法保持放行，零候选且零有效操作', async (t) => {
 /** 假 PowerShell helper：startupDelay 到点前既不发送就绪行、也不读取或应答请求；
  *  到点后先发 `{"ready":true}` 就绪行，再应答（含启动前缓冲的）请求。 */
 function fakeShell() {
-  return ({ startupDelayMs = 0, ready = true } = {}) => () => {
+  return ({ startupDelayMs = 0, ready = true, answerDelayMs = 0 } = {}) => () => {
     const child = new EventEmitter()
     child.stdout = new PassThrough()
     child.stderr = new PassThrough()
     let live = false // 仅 startupDelay 到点、发出就绪行之后才应答请求
     const pending = []
-    const answer = (request) =>
-      child.stdout.write(
-        JSON.stringify({ reqId: request.reqId, commands: [{ name: 'Write-Output', args: ['ok'] }], unknown: [] }) + '\n',
-      )
+    // answerDelayMs 模拟就绪后的慢往返，使「在途请求」有可取消的时间窗口。
+    const answer = (request) => {
+      const emit = () =>
+        child.stdout.write(
+          JSON.stringify({ reqId: request.reqId, commands: [{ name: 'Write-Output', args: ['ok'] }], unknown: [] }) + '\n',
+        )
+      if (answerDelayMs) setTimeout(emit, answerDelayMs)
+      else emit()
+    }
     child.stdin = new Writable({
       write(chunk, _encoding, callback) {
         const request = JSON.parse(chunk.toString())
@@ -585,4 +590,56 @@ test('helper 永不就绪时分析在 startupTimeout 内 fail-closed', async (t)
   assert.equal(result.status, 'fault')
   assert.ok(result.gaps.some((entry) => entry.kind === 'analysis-startup'))
   assert.ok(performance.now() - started < 3000, '必须有界 fail-closed，不挂死')
+})
+
+test('冷启动等待期间取消及时生效，不等待整个冷启动结束', async (t) => {
+  // 冷启动 1500ms；80ms 时取消。若取消未在等待期被观察，分析会拖到 1500ms 之后才收尾。
+  const shell = createShellAnalyzer({
+    limits: { spawnProcess: fakeShell()({ startupDelayMs: 1500 }), timeoutMs: 5000, startupTimeoutMs: 30000 },
+  })
+  const analyzer = createExecutionAnalyzer({ limits: { timeoutMs: 5000 }, shell })
+  t.after(() => analyzer.dispose())
+  const ac = new AbortController()
+  const started = performance.now()
+  const pending = analyzer.analyze(
+    { source: { kind: 'inline', text: 'Write-Output ok' }, language: 'powershell', context },
+    { signal: ac.signal },
+  )
+  setTimeout(() => ac.abort(), 80)
+  await assert.rejects(pending)
+  const elapsed = performance.now() - started
+  assert.ok(elapsed < 800, `取消应在冷启动结束前生效，实际耗时 ${Math.round(elapsed)}ms`)
+})
+
+test('分析器接受并校验 startupTimeoutMs（冷启动预算），与解析器共用同一上限', async () => {
+  // startupTimeoutMs 是本次新增的分析级上限：默认存在、为正、且拒绝非法值。它不是
+  // 可随意放宽的资源开关——validator 与其它上限同规则，非正/非整数即拒绝。
+  const analyzer = createExecutionAnalyzer()
+  assert.doesNotThrow(() => analyzer.dispose())
+  assert.throws(() => createExecutionAnalyzer({ limits: { startupTimeoutMs: 0 } }), RangeError)
+  assert.throws(() => createExecutionAnalyzer({ limits: { startupTimeoutMs: -1 } }), RangeError)
+  assert.throws(() => createExecutionAnalyzer({ limits: { startupTimeoutMs: 1.5 } }), RangeError)
+})
+
+test('取消在冷启动等待中的分析不误标为 analysis-startup 故障', async (t) => {
+  const shell = createShellAnalyzer({
+    limits: { spawnProcess: fakeShell()({ startupDelayMs: 800 }), timeoutMs: 5000, startupTimeoutMs: 30000 },
+  })
+  const analyzer = createExecutionAnalyzer({ limits: { timeoutMs: 5000 }, shell })
+  t.after(() => analyzer.dispose())
+  const ac = new AbortController()
+  const pending = analyzer.analyze(
+    { source: { kind: 'inline', text: 'Write-Output ok' }, language: 'powershell', context },
+    { signal: ac.signal },
+  )
+  setTimeout(() => ac.abort(), 60)
+  // 取消应向上抛出（AbortError），而不是返回 status:fault + analysis-startup。
+  let faulted = false
+  try {
+    const result = await pending
+    faulted = result.status === 'fault' && result.gaps.some((entry) => entry.kind === 'analysis-startup')
+  } catch {
+    faulted = false // 抛出取消是预期行为
+  }
+  assert.equal(faulted, false, '取消不是启动故障，不应产出 analysis-startup fault')
 })
