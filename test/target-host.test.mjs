@@ -184,6 +184,9 @@ function fakeDeps(overrides = {}) {
       deps.readPolicyCalls = state.readPolicyCalls
       return state.policy ?? defaultPolicy
     },
+    readEffectiveConfig() {
+      return { policy: deps.readPolicy() }
+    },
     isProtectedPath() {
       return false
     },

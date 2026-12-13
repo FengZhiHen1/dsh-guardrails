@@ -77,6 +77,7 @@ test('无问答 provider 时 never 策略返回 UNAVAILABLE，且不写审批审
         decide: () => ({ kind: 'confirm', ruleId: 'data.delete.bulk', scope: { count: 1, countKind: 'exact', files: ['./x'] } }),
         renderDecision,
         readPolicy: () => normalizePolicy({ askTimeoutMs: 500 }),
+        readEffectiveConfig: () => ({ policy: normalizePolicy({ askTimeoutMs: 500 }) }),
         isProtectedPath: () => false,
       })
     },
@@ -100,4 +101,61 @@ test('无问答 provider 时 never 策略返回 UNAVAILABLE，且不写审批审
   const types = session.snapshotEvents().map(event => event.type)
   assert.ok(!types.includes('approval/asked'), 'never 策略绕过审批 seam（无询问）')
   assert.ok(!types.includes('approval/decided'), 'never 策略绕过审批 seam（无判定）')
+})
+
+/** 以合成依赖装配门禁（配置经 readEffectiveConfig 提供），并用真实 ToolRuntime 派发。 */
+async function mountSyntheticGate(t, policy = { askTimeoutMs: 500 }) {
+  const ctx = await setup(t, 'never')
+  await ctx.plugin({
+    name: 'guardrails-selfprotect-mount',
+    inject: ['tools'],
+    apply(inner) {
+      installGate(inner, {
+        analyzer: { async analyze() { return { status: 'complete', operations: [] } }, dispose() {} },
+        collectEvidence: (analysis) => ({ analysis, inventory: { fingerprint: 'cov-sp' } }),
+        decide: () => ({ kind: 'allow' }),
+        renderDecision,
+        readEffectiveConfig: () => ({ policy, domainPacks: [] }),
+        isProtectedPath: () => false,
+      })
+    },
+  })
+  return ctx
+}
+
+function registerPluginManager(ctx, executed) {
+  ctx.tools.register({
+    name: 'plugin_manager',
+    description: 'Synthetic plugin_manager fixture; never performs a real management action.',
+    parameters: { type: 'object', properties: { action: { type: 'string' }, target: { type: 'string' }, enabled: { type: 'boolean' } }, required: ['action'] },
+    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+    execute: async () => { executed.count += 1; return 'noop' },
+  })
+}
+
+test('真实 ToolRuntime：削弱自身的 plugin_manager 无审批通道时失败关闭（不发生真实管理动作）', { skip: !runtime && 'Set DSH_RUNTIME_PATH' }, async t => {
+  const ctx = await mountSyntheticGate(t)
+  const executed = { count: 0 }
+  registerPluginManager(ctx, executed)
+  const response = await ctx.tools.execute({
+    signal: new AbortController().signal,
+    calls: [{ type: 'tool-call', id: 'sp-weaken', name: 'plugin_manager', arguments: JSON.stringify({ action: 'set_plugin', target: 'guardrails', enabled: false }) }],
+  })
+  const result = response.results[0].result
+  assert.equal(result.isError, true, '无人类通道的削弱调用必须被拒')
+  assert.match(result.error.message, /APPROVAL_UNAVAILABLE|APPROVAL_POLICY_NEVER/)
+  assert.equal(executed.count, 0, '被拒的削弱调用绝不真正执行')
+})
+
+test('真实 ToolRuntime：非削弱 plugin_manager（只读）不被自保护拦截，正常派发', { skip: !runtime && 'Set DSH_RUNTIME_PATH' }, async t => {
+  const ctx = await mountSyntheticGate(t)
+  const executed = { count: 0 }
+  registerPluginManager(ctx, executed)
+  const response = await ctx.tools.execute({
+    signal: new AbortController().signal,
+    calls: [{ type: 'tool-call', id: 'sp-list', name: 'plugin_manager', arguments: JSON.stringify({ action: 'list_plugins' }) }],
+  })
+  const result = response.results[0].result
+  assert.equal(result.isError, false, '只读调用不属于拦截面')
+  assert.equal(executed.count, 1)
 })

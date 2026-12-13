@@ -148,10 +148,11 @@ function makeDeps({
       return verdict
     },
     renderDecision: (verdict) => `[GUARDRAILS] ${String(verdict.kind).toUpperCase()} ${verdict.ruleId ?? ''}\n${verdict.reason ?? ''}`.trim(),
-    readPolicyCalls: 0,
-    readPolicy() {
-      deps.readPolicyCalls = policyRead += 1
-      return policies[Math.min(policyRead - 1, policies.length - 1)]
+    readEffectiveConfigCalls: 0,
+    // 唯一配置来源：按读取次序返回 policies 快照，热更新场景据此观察复查时读到的最新值。
+    readEffectiveConfig() {
+      deps.readEffectiveConfigCalls = policyRead += 1
+      return { policy: policies[Math.min(policyRead - 1, policies.length - 1)], domainPacks: [] }
     },
     isProtectedPath() {
       return false
@@ -286,9 +287,9 @@ test('生命周期：复查读取最新有效配置（readEffectiveConfig 调用
 // 重新确认 + M1：再询问预算取复查时最新配置
 // ---------------------------------------------------------------------------
 
-test('M1：再询问等待预算取复查时最新配置，而非首次配置', async () => {
-  // 首次配置预算极小（40ms）；复查时配置把上限提高到 60s。再询问的应答在 200ms 后到达：
-  // 复查预算取最新有效配置并按 elapsed 扣减，配置在等待期间调大不应误超时。
+test('预算：热更新只可收紧，中途调大预算不延长总等待（再确认仍受初次预算封顶）', async () => {
+  // 初次配置预算 40ms，复查时配置把上限提高到 60s；应答在 200ms 后才到。总等待仍以初次预算
+  // 封顶，因此绝不能借调大的配置延长到 60s——再确认在初次预算内超时拒绝。
   const deps = makeDeps({
     verdicts: [CONFIRM, { kind: 'confirm', ruleId: 'credential.file.read', scope: { files: ['s'] } }],
     policies: [{ askTimeoutMs: 40 }, { askTimeoutMs: 60000 }],
@@ -296,8 +297,8 @@ test('M1：再询问等待预算取复查时最新配置，而非首次配置', 
   const second = () => new Promise((resolve) => setTimeout(() => resolve('allowed-once'), 200))
   const { pre } = mount({ services: { approval: approvalService(['allowed-once', second]) }, deps })
   const decision = await pre(execution(), async () => ({ kind: 'allow' }))
-  assert.equal(decision.kind, 'allow')
-  assert.equal(deps.decideCalls.length, 3, '首次判定 + 两轮复查')
+  assert.equal(decision.kind, 'deny', '调大预算不得延长总等待')
+  assert.match(decision.reason, /APPROVAL_TIMEOUT/)
 })
 
 test('生命周期：再确认在最新预算内重新询问并在第二次授予后放行', async () => {
@@ -363,17 +364,101 @@ test('生命周期：自保护经同一机制授予一次并产生同格式通�
 })
 
 // ---------------------------------------------------------------------------
-// M2：缺失 readEffectiveConfig 不再静默
+// 预算封顶与到期不得放行
 // ---------------------------------------------------------------------------
 
-test('M2：缺失 readEffectiveConfig 时安装期告警一次，提供时不告警', () => {
-  const without = fakeCtx({})
-  installGate(without.ctx, makeDeps())
-  const missing = without.state.warnings.filter((message) => /readEffectiveConfig/.test(message))
-  assert.equal(missing.length, 1, '缺失依赖在安装期告警一次')
+test('预算：复查耗时耗尽总预算时拒绝放行（到期不得释放）', async () => {
+  // 注入可控单调时钟：初次预算 100ms；第一次询问后，复查阶段把时钟推进到 150ms（已超总预算）。
+  // 即便复查给出 allow，放行前也必须校验总时限，结果应为拒绝。
+  let clock = 0
+  const deps = makeDeps({
+    // 首次 CONFIRM；复查 allow（分析不变、证据同指纹）
+    verdicts: [CONFIRM, { kind: 'allow' }],
+    policies: [{ askTimeoutMs: 100 }],
+    now: () => clock,
+  })
+  // 第一次询问立即授予，但在授予与复查之间推进时钟。
+  const approval = {
+    request() {
+      clock = 150 // 授予返回时已超过 100ms 总预算
+      return Promise.resolve('allowed-once')
+    },
+  }
+  const { pre } = mount({ services: { approval }, deps })
+  const decision = await pre(execution(), async () => ({ kind: 'allow' }))
+  assert.equal(decision.kind, 'deny', '超总预算不得放行')
+  assert.match(decision.reason, /APPROVAL_TIMEOUT/)
+})
 
-  const withConfig = fakeCtx({})
-  installGate(withConfig.ctx, makeDeps({ readEffectiveConfig: () => ({ policy: { askTimeoutMs: 120000 } }) }))
-  const provided = withConfig.state.warnings.filter((message) => /readEffectiveConfig/.test(message))
-  assert.equal(provided.length, 0, '提供依赖时不告警')
+test('卸载：复查挂起期间卸载以取消收尾，绝不放行', async () => {
+  let reads = 0
+  let disposeAll = () => {}
+  const deps = makeDeps({
+    verdicts: [CONFIRM, { kind: 'allow' }],
+    // 复查开始时（第二次读取有效配置）触发卸载；此后即便复查给出 allow 也须被生命周期校验拦下。
+    readEffectiveConfig() {
+      reads += 1
+      if (reads === 2) disposeAll()
+      return { policy: { askTimeoutMs: 120000 }, domainPacks: [] }
+    },
+  })
+  const { state, pre } = mount({ services: { approval: approvalService(['allowed-once']) }, deps })
+  disposeAll = () => state.effects.forEach((disposer) => disposer())
+  const decision = await pre(execution(), async () => ({ kind: 'allow' }))
+  assert.equal(decision.kind, 'deny', '复查期间卸载不得放行')
+  assert.match(decision.reason, /cancelled/i)
+})
+
+// ---------------------------------------------------------------------------
+// 自保护：最终守卫独立消费授权、重新归类并防止前置短路
+// ---------------------------------------------------------------------------
+test('自保护：批准后最终守卫按同一身份消费一次并放行，二次分发被拒', async () => {
+  const deps = makeDeps()
+  const { pre, guard } = mount({ services: { approval: approvalService(['allowed-once']) }, deps })
+  const exec = execution({ name: 'plugin_manager', args: { action: 'set_plugin', target: 'guardrails', enabled: false } })
+  assert.equal((await pre(exec, async () => ({ kind: 'allow' }))).kind, 'allow')
+  assert.equal(guard(exec), undefined, '同一调用身份放行')
+  assert.match(guard(exec).reason, /SELFPROTECT_UNAUTHORIZED/, '授权被一次性消费，二次分发拒绝')
+})
+
+test('自保护：未经审批的削弱调用在最终守卫被拒（前置短路无效）', async () => {
+  const deps = makeDeps()
+  const { guard } = mount({ services: {}, deps })
+  const exec = execution({ name: 'plugin_manager', args: { action: 'remove_bundle', target: 'dsh-guardrails' } })
+  // 未经过 pre-execute 授权，直接命中最终守卫：必须 fail-closed。
+  assert.match(guard(exec).reason, /SELFPROTECT_UNAUTHORIZED/)
+})
+
+test('自保护：非削弱 plugin_manager 调用保持既有行为（守卫不拦截）', async () => {
+  const deps = makeDeps()
+  const { guard } = mount({ services: {}, deps })
+  const exec = execution({ name: 'plugin_manager', args: { action: 'list_plugins' } })
+  assert.equal(guard(exec), undefined, '只读调用不属于拦截面')
+})
+
+test('自保护：批准窗口内参数被改写为另一削弱目标时复查拒绝', async () => {
+  const deps = makeDeps()
+  const exec = execution({ name: 'plugin_manager', args: { action: 'set_plugin', target: 'guardrails', enabled: false } })
+  // 在审批应答返回的同时改写调用的 target（模拟批准期间参数变化）；复查重新归类后指纹不同 → 拒绝。
+  const approval = {
+    request() {
+      exec.arguments.target = 'dsh-guardrails'
+      return Promise.resolve('allowed-once')
+    },
+  }
+  const { pre } = mount({ services: { approval }, deps })
+  const decision = await pre(exec, async () => ({ kind: 'allow' }))
+  assert.equal(decision.kind, 'deny', '改写后的削弱调用不得沿用原授权')
+  assert.match(decision.reason, /scope changed after approval/)
+})
+
+// ---------------------------------------------------------------------------
+// 配置接口：readEffectiveConfig 为必填唯一来源
+// ---------------------------------------------------------------------------
+
+test('接口：缺失 readEffectiveConfig 时安装期即失败（唯一配置来源必填）', () => {
+  const { ctx } = fakeCtx({})
+  const deps = makeDeps()
+  delete deps.readEffectiveConfig
+  assert.throws(() => installGate(ctx, deps), /readEffectiveConfig/)
 })

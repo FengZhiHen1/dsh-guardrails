@@ -128,6 +128,13 @@ interface UserQuestionsLike {
   ask?: (options: Record<string, unknown>) => Promise<unknown>
 }
 
+/** 最终守卫消费的已完成决策；`binding` 可选绑定调用身份（如自保护的削弱调用快照）。 */
+interface CompletedDecision {
+  kind: string
+  reason?: string
+  binding?: string
+}
+
 /** 为后执行通知记录的已确认授予。 */
 interface ConfirmedGrant {
   ruleIds: string[]
@@ -148,15 +155,13 @@ interface GateDeps {
   collectEvidence(analysis: unknown, options: Record<string, unknown>): Promise<unknown>
   decide(evidence: unknown, policy: PolicyLike): unknown
   renderDecision(verdict: unknown): unknown
-  readPolicy(): PolicyLike
-  /** 读取本次调用生效的完整有效配置快照（策略 + 可选领域包）。提供时优先于
-   * `readPolicy`，使分析与判定消费同一份快照；审批后复查会再次调用它以取得最新值。
-   * 缺失时不静默：安装期告警一次（领域包保持关闭，逐调用退回 `readPolicy`）。 */
-  readEffectiveConfig?(): { policy: PolicyLike; domainPacks?: readonly string[] }
+  /** 读取本次调用生效的完整有效配置快照（策略 + 领域包）。唯一配置来源：分析与判定消费
+   * 同一份快照，审批后复查再次调用它以取得最新值。必填；缺失的配置依赖在安装期即失败。 */
+  readEffectiveConfig(): { policy: PolicyLike; domainPacks?: readonly string[] }
   isProtectedPath(value: string, policy: unknown, platform: string): boolean
   parsePatch?: (patch: string) => unknown
   diagnose?: (gaps: unknown[]) => unknown
-  /** 单调递减的授权等待时钟（毫秒）；默认 `Date.now`。注入可控时钟以减少测试脆弱。 */
+  /** 单调、仅用于测量经过时间的时钟（毫秒）；默认 `performance.now`。注入可控时钟以减少测试脆弱。 */
   now?(): number
 }
 
@@ -183,7 +188,7 @@ interface GateCtx extends DshCtx {
  *   - collectEvidence(analysis, {policy, signal, workspaceRoot, fsProvider, isProtectedPath}) → evidence
  *   - decide(evidence, policy) → { kind:'allow'|'confirm'|'deny', ruleId?, ruleIds?, reason?, scope?, gaps? }
  *   - renderDecision(verdict) → string（净化后的固定区块文本）
- *   - readPolicy() → 实时归一化策略快照（同步读取，无修改）
+ *   - readEffectiveConfig() → { policy, domainPacks? }（实时有效配置快照，唯一配置来源）
  *   - isProtectedPath(path) → boolean
  *   - parsePatch? (patch: string) → operations[] | Promise<operations[]> —— 官方风格
  *     解析器注入；失败降级为显式故障分析
@@ -193,11 +198,17 @@ interface GateCtx extends DshCtx {
 export function installGate(
   ctx: GateCtx,
   deps: GateDeps,
-): { completed: WeakMap<Execution, { kind: string; reason?: string }>; lifetime: AbortController } {
+): { completed: WeakMap<Execution, CompletedDecision>; lifetime: AbortController } {
   if (!deps || typeof deps !== 'object') {
     throw new TypeError('guardrails: installGate requires a dependency object')
   }
-  for (const key of ['collectEvidence', 'decide', 'renderDecision', 'readPolicy', 'isProtectedPath'] as const) {
+  for (const key of [
+    'collectEvidence',
+    'decide',
+    'renderDecision',
+    'readEffectiveConfig',
+    'isProtectedPath',
+  ] as const) {
     if (typeof deps[key] !== 'function') {
       throw new TypeError(`guardrails: installGate dependency "${key}" must be a function`)
     }
@@ -212,38 +223,27 @@ export function installGate(
   if (typeof deps.analyzer.dispose !== 'function') {
     throw new TypeError('guardrails: installGate dependency "analyzer.dispose" must be a function')
   }
-  const { analyzer, collectEvidence, decide, renderDecision, readPolicy, isProtectedPath } = deps
-  const readEffectiveConfig = typeof deps.readEffectiveConfig === 'function' ? deps.readEffectiveConfig : undefined
+  const { analyzer, collectEvidence, decide, renderDecision, readEffectiveConfig, isProtectedPath } = deps
   const parsePatch = typeof deps.parsePatch === 'function' ? deps.parsePatch : undefined
   const diagnose = typeof deps.diagnose === 'function' ? deps.diagnose : undefined
-  const now = typeof deps.now === 'function' ? deps.now : () => Date.now()
-  // 缺失 readEffectiveConfig 会让领域包恒为关闭、逐调用退回 readPolicy 且无任何提示。
-  // 安装期告警一次，使缺配可见可查（改必填会牵动大量测试契约，故保留可选 + 显式告警）。
-  if (!readEffectiveConfig) {
-    ctx.logger?.warn?.(
-      'guardrails: readEffectiveConfig dependency missing; domain packs stay disabled and each call falls back to readPolicy. Provide readEffectiveConfig to honor domain-pack configuration.',
-    )
-  }
+  const now = typeof deps.now === 'function' ? deps.now : () => performance.now()
 
   /**
-   * 本次调用的有效配置快照：策略与可选领域包集合。存在 `readEffectiveConfig` 时一次
-   * 读取两者，保证分析与判定消费同一快照；否则退回 `readPolicy`（领域包为空，与既有
-   * 行为一致）。审批后复查调用它取得最新值，使调用期的配置变化（热更新）真正生效。
+   * 本次调用的有效配置快照：策略与领域包集合，唯一来源为 `readEffectiveConfig`。分析与判定
+   * 消费同一快照，审批后复查再次调用它以取得最新值，使调用期的配置变化（热更新）真正生效。
    */
   function readEffective(): { policy: PolicyLike; domainPacks: readonly string[] } {
-    if (readEffectiveConfig) {
-      const effective = readEffectiveConfig()
-      const policy = effective && typeof effective === 'object' && effective.policy ? effective.policy : readPolicy()
-      const domainPacks = Array.isArray(effective?.domainPacks)
-        ? effective.domainPacks.filter((id): id is string => typeof id === 'string')
-        : []
-      return { policy, domainPacks }
-    }
-    return { policy: readPolicy(), domainPacks: [] }
+    const effective = readEffectiveConfig()
+    const policy = effective && typeof effective === 'object' && effective.policy ? effective.policy : {}
+    const domainPacks = Array.isArray(effective?.domainPacks)
+      ? effective.domainPacks.filter((id): id is string => typeof id === 'string')
+      : []
+    return { policy, domainPacks }
   }
 
-  /** 恰好属于本次调用的已完成决策；最终守卫的唯一来源。 */
-  const completed = new WeakMap<Execution, { kind: string; reason?: string }>()
+  /** 恰好属于本次调用的已完成决策；最终守卫的唯一来源。`binding` 可选携带调用身份快照，
+   * 使自保护等一次性授权与最终分发消费共用同一记录，而非另立授权表。 */
+  const completed = new WeakMap<Execution, CompletedDecision>()
   /**
    * 供后执行通知使用的已确认授予记录，以同一个 execution 对象为键。`completed` 无法保存它，
    * 因为最终守卫会在分发前消费并移除其条目。
@@ -747,15 +747,20 @@ export function installGate(
     if (initial.kind === 'allow') return { kind: 'allow', record: null }
     if (initial.kind === 'deny') return { kind: 'deny', reason: initial.reason, decision: initial.decision }
 
-    // 授权等待的 elapsed 起点：首次询问之前（不含分析取证），与既有剩余预算语义一致。
+    // 授权等待的 elapsed 起点：首次询问之前（不含分析取证）。
     const startedAt = now()
+    // 总等待预算以上限封顶：热更新配置只可收紧（取更小值），绝不允许中途扩大预算掩盖失败。
+    const initialBudget = askBudget(initial.policy)
+    const totalCeiling = (latestPolicy: PolicyLike): number => Math.min(initialBudget, askBudget(latestPolicy))
+    // 剩余可用等待时长；负值表示总预算已耗尽（到期不得放行）。
+    const remainingOf = (latestPolicy: PolicyLike): number => totalCeiling(latestPolicy) - (now() - startedAt)
     let stage: AuthStage = {
       stage: 'asking',
       verdict: initial.verdict,
       reason: initial.reason,
       confirm: initial.confirm,
       policy: initial.policy,
-      budget: askBudget(initial.policy),
+      budget: initialBudget,
       previous: { analysis: initial.analysis, evidence: initial.evidence, verdict: initial.verdict },
       round: 1,
     }
@@ -816,6 +821,11 @@ export function installGate(
             stage = { stage: 'refused', reason: APPROVAL_DENIALS.cancelled, decision: cancelledDecision() }
             break
           }
+          // 复查可能在运行中被卸载/取消：放行判定前再校验一次生命周期与调用信号仍然有效。
+          if (lifetime.signal.aborted || execution.signal?.aborted) {
+            stage = { stage: 'refused', reason: APPROVAL_DENIALS.cancelled, decision: cancelledDecision() }
+            break
+          }
           if (outcome.kind === 'changed') {
             stage = {
               stage: 'refused',
@@ -851,11 +861,28 @@ export function installGate(
             break
           }
           if (verdict.kind === 'allow') {
+            // 到期不得放行：复查本身可能耗掉总预算，放行前必须校验总时限仍有余量。
+            if (remainingOf(outcome.policy) <= 0) {
+              stage = {
+                stage: 'refused',
+                reason: APPROVAL_DENIALS.budget,
+                decision: renderVerdict({ ...verdict, kind: 'deny', reason: APPROVAL_DENIALS.budget }),
+              }
+              break
+            }
             stage = { stage: 'released', record }
             break
           }
           // 仍是确认：规则签名不变即视为与已授予的一次性确认一致；否则在预算内再询问。
           if (ruleSignature(current.previous.verdict) === ruleSignature(verdict)) {
+            if (remainingOf(outcome.policy) <= 0) {
+              stage = {
+                stage: 'refused',
+                reason: APPROVAL_DENIALS.budget,
+                decision: renderVerdict({ ...verdict, kind: 'deny', reason: APPROVAL_DENIALS.budget }),
+              }
+              break
+            }
             stage = { stage: 'released', record }
             break
           }
@@ -870,8 +897,8 @@ export function installGate(
             }
             break
           }
-          // 再询问预算取复查时生效的最新配置（outcome.policy），并扣除已耗时（elapsed 时钟）。
-          const remaining = askBudget(outcome.policy) - (now() - startedAt)
+          // 再询问剩余预算：总等待以上限封顶，热更新配置只可收紧，扣除已耗时（单调时钟）。
+          const remaining = remainingOf(outcome.policy)
           if (remaining <= 0) {
             stage = {
               stage: 'refused',
@@ -938,9 +965,13 @@ export function installGate(
         evidence: undefined,
       }
     }
-    // 自保护没有可分析的目标：授予后只确认未取消/未卸载，随即放行。
+    // 自保护没有可分析的目标，但复查必须重新归类当前调用：批准后若同一调用的动作/目标/参数
+    // 已不再是一次削弱操作，或已变为不同的削弱操作，则视为范围变化并拒绝，绝不放行一次已改变意图的调用。
     const recheck = async (): Promise<RecheckOutcome> => {
       if (lifetime.signal.aborted || execution.signal?.aborted) return { kind: 'aborted' }
+      const live = classifyPluginManagerCall(execution.arguments)
+      if (!live) return { kind: 'changed' }
+      if (selfProtectFingerprint(live) !== selfProtectFingerprint(hit)) return { kind: 'changed' }
       return { kind: 'verdict', analysis: undefined, evidence: undefined, verdict: { kind: 'allow' }, policy }
     }
     const outcome = await runAuthorization(execution, decideFirst, recheck)
@@ -1071,6 +1102,19 @@ export function installGate(
         if (weaken) {
           const outcome = await handleSelfProtect(execution, weaken)
           if (outcome.kind === 'deny') return { kind: 'deny', reason: outcome.reason }
+          // 批准后仍可能被取消/卸载：与普通路径一致，只在未中止时登记并放行。
+          if (lifetime.signal.aborted) {
+            const denial = renderFaultIfNeeded(fault('ANALYSIS_DISPOSED', 'guardrails was unloaded during approval.'))!
+            completed.set(execution, { kind: 'deny', reason: denial.reason })
+            return { kind: 'deny', reason: denial.reason }
+          }
+          if (execution.signal?.aborted) {
+            const denial = renderFaultIfNeeded(fault('ANALYSIS_CANCELLED', 'invocation cancelled before dispatch.'))!
+            completed.set(execution, { kind: 'deny', reason: denial.reason })
+            return { kind: 'deny', reason: denial.reason }
+          }
+          // 登记本次调用的一次性授权，并把削弱调用身份快照作为可选绑定，交由最终守卫原子消费。
+          completed.set(execution, { kind: 'allow', binding: selfProtectFingerprint(weaken) })
           return next()
         }
       }
@@ -1153,6 +1197,35 @@ export function installGate(
 
   ctx.effect(() =>
     ctx.tools.guard((execution: Execution): unknown => {
+      // 自保护：最终守卫独立于预执行分支自行重新归类并原子消费一次性授权，使前置分支无法短路。
+      // 非削弱调用保持既有行为（返回 undefined，交由后续分析判定），不新增拦截面。
+      if (execution && execution.name === 'plugin_manager') {
+        const live = classifyPluginManagerCall(execution.arguments)
+        if (live) {
+          if (lifetime.signal.aborted) {
+            return {
+              reason: renderFaultIfNeeded(fault('ANALYSIS_DISPOSED', 'guardrails was unloaded during approval.'))!
+                .reason,
+            }
+          }
+          if (execution.signal?.aborted) {
+            return { reason: renderFaultIfNeeded(fault('ANALYSIS_CANCELLED', 'invocation cancelled.'))!.reason }
+          }
+          const grant = completed.get(execution)
+          completed.delete(execution)
+          if (!grant || grant.kind !== 'allow' || grant.binding !== selfProtectFingerprint(live)) {
+            return {
+              reason: renderFaultIfNeeded(
+                fault(
+                  'SELFPROTECT_UNAUTHORIZED',
+                  'the self-protection call has no matching one-time authorization for this exact invocation; dispatch refused.',
+                ),
+              )!.reason,
+            }
+          }
+          return undefined
+        }
+      }
       let required: boolean
       try {
         required = requiresAnalysis(ctx, execution)
@@ -1196,6 +1269,14 @@ export function installGate(
   )
 
   return { completed, lifetime }
+}
+
+/**
+ * 一次自保护命中的调用身份快照：规则 id、动作、目标与参数。用于把预执行批准绑定到当前调用，
+ * 并在最终守卫重新归类后比对；参数变化（例如 target 被改写为无关插件）会使指纹不同。
+ */
+function selfProtectFingerprint(hit: SelfProtectHit): string {
+  return JSON.stringify([hit.ruleId, hit.action, hit.target, hit.note, hit.trigger])
 }
 
 /** 去除合成故障的 code 前缀，使稳定文本保持单一来源。 */
