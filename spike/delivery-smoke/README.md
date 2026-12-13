@@ -1,4 +1,4 @@
-# 交付产物冒烟检查（Issue #2 可行性验证）
+# 交付产物冒烟检查
 
 这些独立检查针对**随包交付的产物**（已安装/解包后的 `index.js` 与
 `src/client/settings.js`）运行，而不只是仓库源码。`spike/` 不在根 `package.json` 的

@@ -82,7 +82,7 @@ async function assertCase(entry) {
   assert.deepEqual(projectOperations(analysis.operations), entry.expect.operations, `${entry.id}: 操作`)
   assert.deepEqual(projectCandidates(analysis.candidates), entry.expect.candidates, `${entry.id}: 候选`)
   assert.deepEqual(gapKinds(analysis), entry.expect.gaps, `${entry.id}: 缺口`)
-  // #8：每个用例的最终裁决必为合法风险档位（allow/confirm/deny），不因未列期望而漏检。
+  // 每个用例的最终裁决必为合法风险档位（allow/confirm/deny），不因未列期望而漏检。
   assert.ok(['allow', 'confirm', 'deny'].includes(decision.kind), `${entry.id}: 判定档位合法（${decision.kind}）`)
   if (entry.expect.decision) {
     assert.equal(decision.kind, entry.expect.decision.kind, `${entry.id}: decision.kind`)
@@ -127,7 +127,7 @@ for (const domain of DOMAINS) {
   })
 }
 
-// #8：在既有事实基线之上，额外断言与安全语义相关的执行域、平台、条件与来源，
+// 在既有事实基线之上，额外断言与安全语义相关的执行域、平台、条件与来源，
 // 并补充「同一命令跨执行域」对照，说明「无最终裁决期望」用例的适用边界。
 test('覆盖语料：操作事实的执行域/平台/条件/来源合法，且同一命令跨执行域事实一致', async () => {
   const KNOWN_DOMAINS = new Set(['host', 'wsl', 'ssh', 'container', 'remote', 'unknown', 'fs'])
@@ -176,7 +176,7 @@ test('覆盖语料：操作事实的执行域/平台/条件/来源合法，且�
   for (const shape of shapes) assert.equal(shape, shapes[0], '同一命令跨执行域的操作语义（action/recursive/preview）应一致')
 })
 
-// #8：平台不变性——同一命令在 linux/win32 下解析出的操作语义（action/recursive/preview）一致；
+// 平台不变性——同一命令在 linux/win32 下解析出的操作语义（action/recursive/preview）一致；
 // 平台差异只作用于取证层（文件系统/挂载/设备身份），不改变命令语义。
 test('覆盖语料：同一命令跨平台操作语义一致', async () => {
   const text = 'rm -rf /tmp/fixture-target'

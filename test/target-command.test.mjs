@@ -133,8 +133,8 @@ test('其他程序或提示的 find -exec 绝不删除', () => {
   assert.ok(interactive.gaps.includes('command-options'))
 })
 
-/** Decision-level check over harness operations: run the evidence adapter and the
- * pure decision point without touching the fixture filesystem. */
+/** 针对 harness 操作的判定级检查：运行取证适配器与
+ * 纯判定点，不触碰 fixture 文件系统。 */
 async function decideOperations(operations, candidates = []) {
   const evidence = await collectEvidence(
     { status: 'complete', operations, candidates, gaps: [] },
@@ -143,9 +143,9 @@ async function decideOperations(operations, candidates = []) {
   return decide(evidence, {})
 }
 
-/** Full-pipeline driver for the DSR-031 additions: real analyzer + real decide.
- * The inventory is the empty exact set, so these assertions depend only on the
- * operation/candidate contract, not on fixture filesystem contents. */
+/** DSR-031 用例的全管线驱动：真实分析器 + 真实 decide。
+ * inventory 为空精确集，故这些断言只依赖
+ * 操作/候选契约，而不依赖 fixture 文件系统内容。 */
 const PIPELINE_CONTEXT = { domain: 'host', cwd: process.cwd(), platform: process.platform }
 const EMPTY_INVENTORY = { kind: 'exact', count: 0, files: [], links: [], directories: [], roots: [], unknown: [] }
 const pipelineAnalyzer = createExecutionAnalyzer()

@@ -1,26 +1,22 @@
-// Reusable harness for dsh-guardrails real-runtime acceptance tests.
+// dsh-guardrails 真实运行时验收测试的可复用 harness。
 //
-// Everything here runs against the REAL DSH 0.2.2-rc.2 runtime located through the
-// DSH_RUNTIME_PATH anchor (the launcher install, e.g. <launcher>/versions/0.2.2-rc.2,
-// a package directory containing package.json, or a package.json path). The harness
-// never starts a DSH instance, never writes a profile, and never executes a
-// destructive command: every fixture lives in its own mkdtemp directory under
-// os.tmpdir() and every tool body is a counting no-op unless a test explicitly says
-// otherwise.
+// 这里的一切都针对经 DSH_RUNTIME_PATH 锚点定位的 REAL DSH 0.2.2-rc.2 运行时
+// （启动器安装，如 <launcher>/versions/0.2.2-rc.2、含 package.json 的包目录，
+// 或 package.json 路径）。harness 从不启动 DSH 实例、从不写 profile、从不执行
+// 破坏性命令：每个 fixture 都位于 os.tmpdir() 下自己的 mkdtemp 目录，每个工具体
+// 都是计数 no-op，除非测试显式声明否则。
 //
-// Composition notes verified against the installed runtime packages:
-// - Runtime deps are pnpm-hidden: the anchor MUST be resolved through its realpath
-//   (symlinked `node_modules/@deepseek-ai/dsh` inside a versions dir) or sibling
-//   `@deepseek-ai/*` packages do not resolve.
-// - `tools.execute` dispatches through a mounted executor: exactly ONE of
-//   `@deepseek-ai/dsh-tool-executor-native` or `@deepseek-ai/dsh-tool-executor-ptc`
-//   per scope. The PTC executor additionally injects `systemPrompt` and `ptcRuntime`
-//   and only admits `run_code` as a direct call; other tools are reachable only as
-//   SDK sub-dispatches inside a program, each through the full pre-execute/guard
-//   pipeline with its own ToolExecution object.
-// - `tools/pre-execute` is an ordered waterfall; listeners registered later run
-//   after earlier ones, so an observer appended after the gate sees only
-//   invocations the gate forwarded with `next()`.
+// 针对已安装运行时包核实过的组合说明：
+// - 运行时依赖被 pnpm 隐藏：锚点必须经其 realpath 解析
+//   （versions 目录内符号链接的 `node_modules/@deepseek-ai/dsh`），否则同级的
+//   `@deepseek-ai/*` 包无法解析。
+// - `tools.execute` 经挂载的 executor 派发：每个 scope 恰好其一为
+//   `@deepseek-ai/dsh-tool-executor-native` 或 `@deepseek-ai/dsh-tool-executor-ptc`。
+//   PTC executor 额外注入 `systemPrompt` 与 `ptcRuntime`，且只接纳 `run_code` 作为
+//   直接调用；其他工具只能作为程序内的 SDK 子派发触达，每个都经完整的
+//   pre-execute/guard 管线并带各自的 ToolExecution 对象。
+// - `tools/pre-execute` 是有序 waterfall；后注册的监听器在先前之后运行，
+//   因此追加在 gate 之后的观察者只看到 gate 用 `next()` 放行的调用。
 import { createRequire } from 'node:module'
 import { existsSync, realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -34,15 +30,15 @@ export let runtimeSkipReason = anchor
   ? undefined
   : 'Set DSH_RUNTIME_PATH to the installed DSH runtime (launcher versions/0.2.2-rc.2, its package dir, or a package.json)'
 
-/** Resolve a require anchored INSIDE the runtime's real package tree. */
+/** 解析一个锚定在运行时真实包树内部的 require。 */
 function anchorRequire(anchor) {
-  // A versions directory name such as `0.2.2-rc.2` has a trailing `.2`, so the
-  // file/directory distinction comes from stat, never from the extension.
+  // versions 目录名如 `0.2.2-rc.2` 末尾带 `.2`，故文件/目录之分只看 stat，
+  // 绝不看扩展名。
   const candidates = []
   try {
     if (statSync(anchor).isFile()) candidates.push(anchor)
   } catch {
-    // Not a file path; fall through to the directory shapes below.
+    // 不是文件路径；落到下面的目录形态。
   }
   candidates.push(join(anchor, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'), join(anchor, 'package.json'))
   for (const candidate of candidates) {
@@ -50,7 +46,7 @@ function anchorRequire(anchor) {
     try {
       return createRequire(realpathSync(candidate))
     } catch {
-      // Try the next candidate shape.
+      // 尝试下一个候选形态。
     }
   }
   throw new Error(`DSH_RUNTIME_PATH does not point at a usable runtime anchor: ${anchor}`)
@@ -80,8 +76,8 @@ if (!runtimeSkipReason) {
 }
 
 /**
- * Load an additional official runtime package on demand (e.g. the optional
- * `@deepseek-ai/dsh-tool-fs` apply_patch composition). Requires a usable anchor.
+ * 按需加载额外的官方运行时包（例如可选的 `@deepseek-ai/dsh-tool-fs` apply_patch 组合）。
+ * 需要一个可用的锚点。
  */
 export async function loadRuntimePackage(name) {
   if (!requireFromRuntime) throw new Error(runtimeSkipReason)
@@ -89,16 +85,16 @@ export async function loadRuntimePackage(name) {
 }
 
 /**
- * Mount one isolated real composition and register the gate under test.
+ * 挂载一个隔离的真实组合并注册被测 gate。
  * options:
- *   executor          'native' (default) or 'ptc'
- *   ptcRuntime        required for 'ptc': a fixture PTC runtime object
- *   gate              { apply } of the guardrails entry, or omitted to run without the gate
- *   config            plain config object handed to gate.apply
- *   workingDirectory  fixture root override (default: a fresh managed temp root)
- *   approval          stub outcome ('rejected' | 'allowed-once' | fn) or 'real-never'
- *                     to mount the real ApprovalService with policy 'never'
- * Returns { ctx, root, approvalRequests }.
+ *   executor          'native'（默认）或 'ptc'
+ *   ptcRuntime        'ptc' 时必需：一个 fixture PTC 运行时对象
+ *   gate              guardrails 入口的 { apply }；省略则不装 gate 运行
+ *   config            传给 gate.apply 的普通配置对象
+ *   workingDirectory  fixture 根覆盖（默认：全新托管的临时根）
+ *   approval          桩结果（'rejected' | 'allowed-once' | fn）或 'real-never'
+ *                     以挂载 policy 为 'never' 的真实 ApprovalService
+ * 返回 { ctx, root, approvalRequests }。
  */
 export async function mount(t, options = {}) {
   if (!runtime) throw new Error(runtimeSkipReason)
@@ -115,8 +111,8 @@ export async function mount(t, options = {}) {
   } else {
     await ctx.plugin(runtime.native)
   }
-  // The session working directory and the sandbox boundary are both the managed temp
-  // root, so relative targets and project scoping stay inside the fixture.
+  // 会话工作目录与 sandbox 边界都是托管临时根，
+  // 使相对目标与项目作用域都留在 fixture 内。
   ctx.provide('workingDirectory', { get: () => root, ensure: async () => root })
   ctx.provide('sandboxPolicy', { resolve: () => ({ mode: 'workspace-write', workspaceRoot: root }) })
   const fsLocal = await loadRuntimePackage('@deepseek-ai/dsh-fs-local')
@@ -139,20 +135,20 @@ export async function mount(t, options = {}) {
   return { ctx, root, approvalRequests }
 }
 
-/** One disposable managed temp fixture root, removed at test end. */
+/** 一个一次性托管临时 fixture 根，测试结束时删除。 */
 export async function fixtureRoot(t, label = 'root') {
   const root = await mkdtemp(join(tmpdir(), `gr-target-${label}-`))
   t.after(() => rm(root, { recursive: true, force: true }))
   return root
 }
 
-/** A synthetic agent + session whose header cwd is the fixture root. */
+/** 合成 agent + session，其 header cwd 为 fixture 根。 */
 export function makeAgent(root, ctx) {
   const session = { id: `target-${Math.random().toString(36).slice(2)}`, header: { cwd: root }, append() {} }
   return { agent: { session, ctx }, session }
 }
 
-/** A real session with one open turn, for the real ApprovalService composition. */
+/** 带一个打开 turn 的真实 session，供真实 ApprovalService 组合使用。 */
 export function realSession(id = 'target-runtime') {
   if (!runtime) throw new Error(runtimeSkipReason)
   const session = runtime.session.Session.create(id)
@@ -160,7 +156,7 @@ export function realSession(id = 'target-runtime') {
   return session
 }
 
-/** Register a counting no-op tool body. Dispatch counts are the observable signal. */
+/** 注册一个计数 no-op 工具体。派发计数是可观察信号。 */
 export function registerCounting(ctx, name, counter) {
   const argument = { pwsh: 'command', bash: 'command', read: 'file_path', apply_patch: 'input' }[name]
   const parameters = argument
@@ -178,15 +174,14 @@ export function registerCounting(ctx, name, counter) {
 export const toolCall = (name, args, id = 'c1') => ({ type: 'tool-call', id, name, arguments: JSON.stringify(args) })
 export const resultOf = response => response.results[0].result
 
-/** Execute one tool call and return its settled result. */
+/** 执行一次工具调用并返回其结算结果。 */
 export async function runTool(ctx, agent, name, args, signal = new AbortController().signal) {
   return resultOf(await ctx.tools.execute({ signal, agent, calls: [toolCall(name, args, `${name}-c1`)] }))
 }
 
 /**
- * Append an observer AFTER the gate: entries appear only for executions the gate
- * forwarded with next(). `nested` distinguishes SDK sub-dispatches (their
- * ToolExecution carries a parent token) from outer calls.
+ * 在 gate 之后追加观察者：条目只为 gate 用 next() 放行的执行出现。
+ * `nested` 区分 SDK 子派发（其 ToolExecution 带 parent 令牌）与外部调用。
  */
 export function observePreExecute(ctx, log = []) {
   const dispose = ctx.on('tools/pre-execute', async (execution, next) => {
@@ -196,7 +191,7 @@ export function observePreExecute(ctx, log = []) {
   return { log, dispose }
 }
 
-/** A fixture PTC runtime: unlimited sub-calls, no sandbox, stateless. */
+/** 一个 fixture PTC 运行时：无限子调用、无 sandbox、无状态。 */
 export function fixturePtcRuntime(run) {
   return {
     language: 'typescript',
@@ -208,7 +203,7 @@ export function fixturePtcRuntime(run) {
   }
 }
 
-/** Create `count` files in `root/name` and return the directory path. */
+/** 在 `root/name` 下创建 `count` 个文件并返回目录路径。 */
 export async function writeTree(root, name, count) {
   const dir = join(root, name)
   await mkdir(dir, { recursive: true })
@@ -216,13 +211,13 @@ export async function writeTree(root, name, count) {
   return dir
 }
 
-/** Quote a path as a PowerShell single-quoted literal. */
+/** 把路径引用为 PowerShell 单引号字面量。 */
 export const psLiteral = value => `'${String(value).replace(/'/g, "''")}'`
 
 /**
- * Build a Codex-style patch text (the exact grammar `@deepseek-ai/dsh-fs-patch`
- * parses, per its documented example: `*** Begin Patch`, ordered Add/Update/Delete
- * headers, +/- hunk lines, `*** End Patch`).
+ * 构建 Codex 风格 patch 文本（`@deepseek-ai/dsh-fs-patch` 解析的确切文法，
+ * 按其文档示例：`*** Begin Patch`、有序的 Add/Update/Delete 头、+/- hunk 行、
+ * `*** End Patch`）。
  */
 export function patchText(operations) {
   const lines = ['*** Begin Patch']

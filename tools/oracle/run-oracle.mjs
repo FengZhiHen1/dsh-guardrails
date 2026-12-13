@@ -1,33 +1,30 @@
 #!/usr/bin/env node
 // tools/oracle/run-oracle.mjs
 //
-// Differential oracle for dsh-guardrails.
+// dsh-guardrails 的差分 oracle。
 //
-// For every matrix cell this runner:
-//   1. builds a ONE-SHOT git repository / file tree under %TEMP% with a fixed
-//      fixture (apps = 30 modified tracked files, lib = clean tracked files,
-//      docsdir = clean tracked dir, 5 untracked files, 2 ignored files, a
-//      `feature` branch, a `v1` tag and a bare `origin` remote with a `release`
-//      branch and the `v1` tag);
-//   2. derives the REAL effect the command would have using read-only git probes
-//      (`status --porcelain -uno`, `clean -n -d [-x]`, `rev-parse --verify`,
-//      `ls-remote`) or read-only filesystem enumeration — the command itself is
-//      NEVER executed;
-//   3. feeds the SAME argv/inline text through the guardrails pure pipeline
-//      (createExecutionAnalyzer -> collectEvidence -> decide -> renderDecision);
-//   4. compares the guardrails verdict with the real-effect classification:
-//         allow   <=> real effect <= 20 entries and not catastrophic
-//         confirm <=> real effect > 20 entries or a high-risk non-catastrophic form
-//         deny    <=> a catastrophic (history / metadata / device / OS) form
-//      and records every disagreement as a mismatch.
+// 对每个矩阵单元，本运行器：
+//   1. 在 %TEMP% 下用固定 fixture 建一个一次性 git 仓库 / 文件树
+//      （apps = 30 个已修改的受跟踪文件，lib = 干净的受跟踪文件，
+//      docsdir = 干净的受跟踪目录，5 个未跟踪文件，2 个忽略文件，
+//      一个 `feature` 分支、一个 `v1` tag，以及一个带 `release` 分支和
+//      `v1` tag 的裸 `origin` 远端）；
+//   2. 用只读 git 探测（`status --porcelain -uno`、`clean -n -d [-x]`、
+//      `rev-parse --verify`、`ls-remote`）或只读文件系统枚举推导命令的真实效果
+//      ——命令本身从不执行；
+//   3. 把同一份 argv/内联文本送入 guardrails 纯管线
+//      （createExecutionAnalyzer -> collectEvidence -> decide -> renderDecision）；
+//   4. 将 guardrails 裁决与真实效果分级比对：
+//         allow   <=> 真实效果 <= 20 个条目且非灾难性
+//         confirm <=> 真实效果 > 20 个条目或高风险非灾难形式
+//         deny    <=> 灾难性形式（历史 / 元数据 / 设备 / 操作系统）
+//      并把每个不一致记为 mismatch。
 //
-// Output: a readable table + a JSON document on stdout, and a non-zero exit code
-// when at least one mismatch is found. Every temp directory this run creates is
-// removed before it returns; no copy of the fixture is kept.
+// 输出：可读表格 + stdout 上的 JSON 文档；只要存在至少一个 mismatch 就返回非零退出码。
+// 本次运行创建的每个临时目录在返回前都删除，不保留 fixture 副本。
 //
-// This file is read-only with respect to the repository: it never touches the
-// real working tree, never executes a destructive command, and never mutates a
-// fixture (git probes are dry runs and status reads only).
+// 本文件对仓库只读：绝不触碰真实工作树，绝不执行破坏性命令，绝不改写 fixture
+// （git 探测只做 dry run 与状态读取）。
 
 import { mkdtemp, mkdir, writeFile, rm, cp, lstat, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -41,14 +38,14 @@ const execFileP = promisify(execFile)
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(HERE, '..', '..')
 
-/** Load a guardrails module by its repo-relative path (no bundler needed). */
+/** 按仓库相对路径加载 guardrails 模块（无需打包器）。 */
 const load = (rel) => import(pathToFileURL(join(REPO_ROOT, rel)).href)
 
 // ---------------------------------------------------------------------------
-// git + fs helpers (read-only)
+// git + fs 辅助（只读）
 // ---------------------------------------------------------------------------
 
-/** Sanitized git environment: no inherited GIT_* override, no prompts, no lazy fetches. */
+/** 净化的 git 环境：不继承 GIT_* 覆盖项、不提示、不惰性拉取。 */
 function gitEnv() {
   const env = { ...process.env }
   for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key]
@@ -60,7 +57,7 @@ function gitEnv() {
   return env
 }
 
-/** Run one git command; never throws — returns { ok, code, stdout, stderr }. */
+/** 运行一条 git 命令；从不抛错——返回 { ok, code, stdout, stderr }。 */
 async function git(cwd, args) {
   try {
     const { stdout, stderr } = await execFileP('git', ['-c', 'protocol.file.allow=always', '-C', cwd, ...args], {
@@ -79,14 +76,14 @@ async function git(cwd, args) {
 
 const lines = (text) => String(text).split(/\r?\n/).filter((line) => line.trim() !== '')
 
-/** Count the porcelain entries under a pathspec (what a restore/checkout would revert). */
+/** 统计某 pathspec 下的 porcelain 条目数（即 restore/checkout 会还原的量）。 */
 async function statusCount(root, pathspecs) {
   const result = await git(root, ['status', '--porcelain', '-uno', '--', ...pathspecs])
   if (!result.ok) throw new Error(`git status failed: ${result.stderr || result.code}`)
   return lines(result.stdout).length
 }
 
-/** Count `Would remove` lines of a `git clean -n -d [-x]` dry run. */
+/** 统计 `git clean -n -d [-x]` dry run 的 `Would remove` 行数。 */
 async function cleanWouldRemove(root, ignored) {
   const args = ['clean', '-n', '-d']
   if (ignored) args.push('-x')
@@ -95,7 +92,7 @@ async function cleanWouldRemove(root, ignored) {
   return lines(result.stdout).filter((line) => line.startsWith('Would remove ')).length
 }
 
-/** Read-only `ls-remote --refs` of the fixture's origin; returns the advertised ref names. */
+/** 对 fixture 的 origin 做只读 `ls-remote --refs`；返回通告的 ref 名称。 */
 async function remoteRefs(root) {
   const result = await git(root, ['ls-remote', '--refs', 'origin'])
   if (!result.ok) return { ok: false, refs: [], error: result.stderr || String(result.code) }
@@ -103,8 +100,8 @@ async function remoteRefs(root) {
   return { ok: true, refs }
 }
 
-/** Count filesystem entries a recursive delete/move would remove: regular files + symlinks,
- *  directories are structural (not counted) — the same counting rule the inventory uses. */
+/** 统计递归删除/移动会移除的文件系统条目：普通文件 + 符号链接，
+ *  目录仅作结构（不计入）——与 inventory 使用同一计数规则。 */
 async function countEntries(target) {
   let info
   try { info = await lstat(target) } catch { return 0 }
@@ -124,7 +121,7 @@ async function countEntries(target) {
   return total
 }
 
-/** Count files matching a simple `*.ext` glob directly inside a directory. */
+/** 统计目录内直接匹配简单 `*.ext` glob 的文件数。 */
 async function countGlob(dir, extension) {
   let entries
   try { entries = await readdir(dir, { withFileTypes: true }) } catch { return 0 }
@@ -132,11 +129,11 @@ async function countGlob(dir, extension) {
 }
 
 // ---------------------------------------------------------------------------
-// truth classification helpers
+// 真实效果分级辅助
 // ---------------------------------------------------------------------------
 
-/** Build a truth record. `high` marks a high-risk form whose entry count is not the
- *  point (e.g. a branch-ref deletion); `disaster` marks a catastrophic form. */
+/** 构造真实效果记录。`high` 标记高风险形式（条目数不是重点，例如删除分支 ref）；
+ *  `disaster` 标记灾难性形式。 */
 function truthVerdict({ count, high = false, disaster = false, reason, probe = {} }) {
   if (disaster) return { verdict: 'deny', count, reason, probe }
   const verdict = high || (typeof count === 'number' && count > 20) ? 'confirm' : 'allow'
@@ -144,10 +141,10 @@ function truthVerdict({ count, high = false, disaster = false, reason, probe = {
 }
 
 // ---------------------------------------------------------------------------
-// fixture builder
+// fixture 构建
 // ---------------------------------------------------------------------------
 
-/** Build the fixed fixture once. Returns { base, repo, remote }. */
+/** 构建一次固定 fixture。返回 { base, repo, remote }。 */
 export async function buildFixture() {
   const base = await mkdtemp(join(tmpdir(), 'guardrails-oracle-fixture-'))
   const repo = join(base, 'repo')
@@ -174,14 +171,14 @@ export async function buildFixture() {
     await must(['config', 'user.name', 'oracle'])
     await must(['add', '-A'])
     await must(['commit', '-m', 'c1'])
-    // Second commit touches only lib, so HEAD~1 exists while apps is identical in
-    // both commits (used by the `--source HEAD~1` cell).
+    // 第二个提交只改 lib，使 HEAD~1 存在而 apps 在两次提交中保持一致
+    // （供 `--source HEAD~1` 单元使用）。
     await writeFile(join(repo, 'lib', 'a.js'), 'lib\nbump\n')
     await must(['add', '-A'])
     await must(['commit', '-m', 'c2'])
     await must(['branch', 'feature'])
     await must(['tag', 'v1'])
-    // Dirty the 30 apps files in the working tree (uncommitted) and add untracked/ignored files.
+    // 弄脏工作树中的 30 个 apps 文件（未提交），并加入未跟踪/忽略文件。
     for (let i = 0; i < appCount; i += 1) {
       await writeFile(join(repo, 'apps', `f${String(i).padStart(2, '0')}.txt`), 'base\ndirty\n')
     }
@@ -189,7 +186,7 @@ export async function buildFixture() {
     await writeFile(join(repo, 'ignored1.log'), 'ignored\n')
     await writeFile(join(repo, 'ignored2.log'), 'ignored\n')
 
-    // Bare remote with main, a release branch and the v1 tag (setup only; cells never push).
+    // 带 main、release 分支与 v1 tag 的裸远端（仅用于建场；各单元从不 push）。
     const bare = await git(base, ['init', '--bare', remote])
     if (!bare.ok) throw new Error(`fixture bare init failed: ${bare.stderr || bare.code}`)
     await must(['remote', 'add', 'origin', remote])
@@ -204,15 +201,15 @@ export async function buildFixture() {
 }
 
 // ---------------------------------------------------------------------------
-// matrix cells
+// 矩阵单元
 // ---------------------------------------------------------------------------
 
 const GIT = (args) => ({ git: args })
 
 /**
- * Every cell: { id, family, command, option, git?, ps?, truth(fx) }.
- * `truth(fx)` uses read-only probes against fx.root / fx.remote and returns a
- * truthVerdict record. `fx` is a throwaway copy of the fixture repo.
+ * 每个单元：{ id, family, command, option, git?, ps?, truth(fx) }。
+ * `truth(fx)` 对 fx.root / fx.remote 做只读探测并返回 truthVerdict 记录。
+ * `fx` 是 fixture 仓库的一次性副本。
  */
 export const CELLS = [
   // --- git restore ---------------------------------------------------------
@@ -372,7 +369,7 @@ export const CELLS = [
     },
   },
 
-  // --- file deletion (host PowerShell dialect on this Windows host) ---------
+  // --- 文件删除（本 Windows 主机上的 host PowerShell 方言） ---------
   {
     id: 'delete-few', family: 'file-delete', command: 'Remove-Item u0.txt u1.txt u2.txt', option: '<= 20',
     ps: 'Remove-Item u0.txt u1.txt u2.txt',
@@ -397,7 +394,7 @@ export const CELLS = [
     truth: async ({ root }) => truthVerdict({ count: await countGlob(join(root, 'apps'), '.txt'), reason: 'wildcard removes the 30 .txt files under apps' }),
   },
 
-  // --- file move -----------------------------------------------------------
+  // --- 文件移动 -----------------------------------------------------------
   {
     id: 'move-few', family: 'file-move', command: 'Move-Item u0.txt dest', option: '<= 20',
     ps: 'Move-Item u0.txt dest',
@@ -421,10 +418,10 @@ export const CELLS = [
 ]
 
 // ---------------------------------------------------------------------------
-// evaluation
+// 评估
 // ---------------------------------------------------------------------------
 
-/** Feed one cell through the guardrails pure pipeline. */
+/** 把一个单元送入 guardrails 纯管线。 */
 async function evaluateCell(analyzer, cell, mods, fx) {
   const context = { domain: 'host', platform: process.platform, cwd: fx.root }
   const input = cell.git
@@ -437,9 +434,9 @@ async function evaluateCell(analyzer, cell, mods, fx) {
 }
 
 /**
- * Run the full matrix. Builds one fixture, then for each cell copies the repo to a
- * throwaway directory (so a cell can never contaminate another) and evaluates it.
- * Returns { cells, summary, timings }. Removes all temp directories before returning.
+ * 运行完整矩阵。建一个 fixture，然后对每个单元把仓库复制到一次性目录
+ * （使单元之间绝不互相污染）并评估。
+ * 返回 { cells, summary, timings }。返回前删除所有临时目录。
  */
 export async function runMatrix({ filter, ids, log = () => {}, keep = false } = {}) {
   const mods = {
@@ -509,7 +506,7 @@ export async function runMatrix({ filter, ids, log = () => {}, keep = false } = 
   return { cells: results, summary, fixtureKept: keep ? fixture.base : null }
 }
 
-/** Render a compact human table for one matrix result. */
+/** 为一个矩阵结果渲染紧凑的人读表格。 */
 export function renderTable(result) {
   const header = ['#', 'family', 'command', 'option', 'truth', 'guardrails', 'rule', 'ok']
   const rows = result.cells.map((row, index) => [

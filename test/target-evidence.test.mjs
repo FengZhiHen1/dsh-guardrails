@@ -1091,16 +1091,16 @@ test('非主机域删除动态确认且无清点失败', async (t) => {
 
 // --- git abort 状态（DSR-031 决定 8：仅在已证进行中状态时确认；D1/D2/D4） ---
 
-/** The fixed facts shape: `git-restore` + unknown/git-evidence + `details.command` is the
- * `<subcommand>-abort` token, with NO known scope supplied by the analysis. */
+/** 固定事实形状：`git-restore` + unknown/git-evidence + `details.command` 为
+ * `<subcommand>-abort` token，且分析不提供任何已知 scope。 */
 const abortOp = (context, command, args = ['--abort']) => ({
   action: 'git-restore', target: { kind: 'unknown', reason: 'git-evidence' },
   context, condition: 'certain', recursive: false, preview: false,
   details: { command, args, global: [] },
 })
 
-/** Fresh fixture repository: `git init` writes only inside the fixture, and the only git
- * command the evidence layer runs is the read-only `rev-parse --absolute-git-dir`. */
+/** 全新 fixture 仓库：`git init` 只写入 fixture 内，取证层运行的
+ * 唯一 git 命令是只读的 `rev-parse --absolute-git-dir`。 */
 async function makeGitRepository(t) {
   const root = await makeFixture(t, {})
   execFileSync('git', ['init', '-q', root], { stdio: 'ignore' })
