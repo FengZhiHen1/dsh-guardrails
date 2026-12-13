@@ -22,6 +22,7 @@ import type { Argv, CommandOptions, RemoteCommandEnv, RemoteHandler } from './co
 import {
   PULUMI_BOOL_FLAGS as PULUMI_BOOL_FLAGS_LIST,
   PULUMI_VALUE_FLAGS as PULUMI_VALUE_FLAGS_LIST,
+  TERRAFORM_HELP_VERSION_FLAGS,
 } from './flags-data.js'
 
 /** 字面量 argv 词转小写；当该词是动态或缺失时返回 ''。 */
@@ -1633,12 +1634,7 @@ function dockerCommand(args: Argv, options: CommandOptions, env: RemoteCommandEn
 
 function terraformCommand(args: Argv, options: CommandOptions, env: RemoteCommandEnv) {
   // help/version 探测无论出现在行内何处都是只读的。
-  if (
-    args.some(
-      (value) => typeof value === 'string' && ['--help', '-help', '-h', '--version', '-version', '-v'].includes(value),
-    )
-  )
-    return false
+  if (args.some((value) => TERRAFORM_HELP_VERSION_FLAGS.some((flag) => flag === value))) return false
   let index = 0
   while (index < args.length) {
     const value = args[index]
