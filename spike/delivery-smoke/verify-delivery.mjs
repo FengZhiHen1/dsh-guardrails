@@ -1,32 +1,103 @@
-// 交付冒烟检查：随包交付的入口（已安装包的 dist/index.js，即真实 tarball 产物）
+// 交付冒烟检查：随包交付的入口（已安装/解包包的 dist/index.js，即真实 tarball 产物）
 // 能否在真实的 DSH 0.2.2-rc.2 运行时中激活，并在四条可观察路径上表现正确？
 //
 // 运行方式（在插件根目录）：
-//   $env:GR_DELIVERY_ENTRY = '<指向已安装|解包包的 dist/index.js 绝对路径>'
-//   $env:DSH_RUNTIME_PATH = '<目标 DSH 包内的 package.json>'
+//   $env:GR_DELIVERY_ENTRY = '<指向已安装/解包包的 dist/index.js 绝对路径>'
+//   $env:DSH_RUNTIME_PATH  = '<目标 DSH 包内的 package.json>'
 //   node --test spike/delivery-smoke/verify-delivery.mjs
+//
+// 显式"必须核验"模式：设置 GR_DELIVERY_REQUIRE=1 时，任何所需宿主依赖、入口或产物
+// 缺失都会**失败**而不是跳过——这是发布/CI 里"已安装产物核验"必须过的路径。未设置该
+// 变量时（普通测试），缺少环境会带明确原因跳过并声明覆盖范围，绝不把跳过计为通过。
 //
 // 不启动任何 DSH 实例，也不写入 profile：本检查通过 test/fixtures/target-runtime/runtime-harness.mjs
 // 在进程内挂载真实运行时。每个 fixture 都是受管的 mkdtemp 目录，每个工具主体都是计数用的空操作，
 // 不会执行任何破坏性操作。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, realpathSync, statSync } from 'node:fs'
+import { createRequire, registerHooks } from 'node:module'
+import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import * as harness from '../../test/fixtures/target-runtime/runtime-harness.mjs'
 
+const REQUIRE = process.env.GR_DELIVERY_REQUIRE === '1'
 const entryPath = process.env.GR_DELIVERY_ENTRY
-const skip = !harness.runtime
-  ? harness.runtimeSkipReason
-  : !entryPath
-    ? '设置 GR_DELIVERY_ENTRY 指向打包/已安装的 dist/index.js'
-    : undefined
+const runtimePath = process.env.DSH_RUNTIME_PATH
+
+// 插件声明的对等依赖：由宿主提供，不在 profile 依赖里。
+const PEERS = ['@deepseek-ai/schemastery', '@deepseek-ai/cordis', '@deepseek-ai/dsh-settings']
+
+// 交付产物必须存在的文件（相对已安装包根）；缺任何一个都是交付不完整。
+const REQUIRED_ARTIFACTS = [
+  'package.json',
+  'dist/index.js',
+  'dist/src/client/settings.js',
+  'dist/src/adapter/parsers/powershell-helper.ps1',
+  'dist/src/adapter/analysis/program/python-ast-helper.py',
+  'dist/vendor/shfmt',
+  'locale/en.json',
+  'locale/zh.json',
+  'cordis.patch.yml',
+]
+
+// ---- 前置条件判定：显式模式失败，普通模式跳过并声明范围 ----------------------
+function preflight() {
+  const problems = []
+  if (!runtimePath) problems.push('未设置 DSH_RUNTIME_PATH（未提供宿主运行时，无法解析宿主提供的对等依赖）')
+  else if (!existsSync(runtimePath)) problems.push(`DSH_RUNTIME_PATH 不存在：${runtimePath}`)
+  if (!entryPath) problems.push('未设置 GR_DELIVERY_ENTRY（未指向交付入口 dist/index.js）')
+  else if (!existsSync(entryPath)) problems.push(`GR_DELIVERY_ENTRY 不存在：${entryPath}`)
+  else {
+    const pkgRoot = packageRootOf(entryPath)
+    if (!pkgRoot) problems.push(`无法从入口定位包的 dist/ 根：${entryPath}`)
+    else {
+      const missing = REQUIRED_ARTIFACTS.filter((rel) => !existsSync(join(pkgRoot, rel)))
+      if (missing.length) problems.push(`交付产物缺少文件：${missing.join(', ')}`)
+    }
+  }
+  return problems
+}
+
+// 由入口路径推导已安装包根：入口必须在 <pkgRoot>/dist/index.js。
+function packageRootOf(entry) {
+  const normalized = entry.replace(/\\/g, '/')
+  const marker = '/dist/index.js'
+  const index = normalized.lastIndexOf(marker)
+  if (index < 0) return undefined
+  const root = normalized.slice(0, index)
+  return root || undefined
+}
+
+const problems = preflight()
+// 显式核验模式：前置条件问题直接失败（在模块加载期抛出，node --test 记为失败）。
+if (REQUIRE && problems.length) {
+  throw new Error(`已安装产物核验（GR_DELIVERY_REQUIRE=1）前置条件不满足：\n- ${problems.join('\n- ')}`)
+}
+// 普通模式：环境缺失即带范围说明跳过，不计为通过。
+const skip = problems.length ? `${problems.join('；')}（普通测试无环境跳过：覆盖范围=进程内真实运行时组合 + 合成工具，不覆盖实例启动/GUI）` : undefined
+
+// ---- 宿主对等依赖解析：仿 DSH loader，把插件对等依赖解析到宿主真实副本 ------------
+// 只在已安装包的导入（parentURL 含 dsh-guardrails/）内生效，绝不改动运行时包自身的解析。
+function installPeerResolution() {
+  if (!runtimePath) return
+  const host = createRequire(realpathSync(runtimePath))
+  const peerSet = new Set(PEERS)
+  registerHooks({
+    resolve(id, context, next) {
+      if (peerSet.has(id) && context.parentURL?.includes('dsh-guardrails/')) {
+        return { url: pathToFileURL(host.resolve(id)).href, shortCircuit: true }
+      }
+      return next(id, context)
+    },
+  })
+}
 
 let gate
 let gateImportError
 if (!skip) {
   try {
+    installPeerResolution()
     gate = await import(pathToFileURL(entryPath).href)
   } catch (error) {
     gateImportError = error
