@@ -152,7 +152,11 @@ interface GateAnalyzer {
   dispose(): unknown
 }
 
-/** 注入的流水线成员（lead 所有的契约）。 */
+interface EffectiveConfig {
+  readonly policy: PolicyLike
+  readonly domainPacks: readonly string[]
+}
+
 interface GateDeps {
   analyzer: GateAnalyzer
   collectEvidence(analysis: unknown, options: Record<string, unknown>): Promise<unknown>
@@ -162,7 +166,7 @@ interface GateDeps {
    * 缝隙：分析、策略判定与审批后复查都消费同一快照；审批后复查再次调用以取得最新值
    *（热更新）。必填。快照须含非空策略对象与字符串数组 domainPacks，否则视为无效并
    * 失败关闭（不静默过滤、不放行）。 */
-  readEffectiveConfig(): { policy: PolicyLike; domainPacks: readonly string[] }
+  readEffectiveConfig(): EffectiveConfig
   isProtectedPath(value: string, policy: unknown, platform: string): boolean
   parsePatch?: (patch: string) => unknown
   diagnose?: (gaps: unknown[]) => unknown
@@ -240,7 +244,7 @@ export function installGate(
    * 快照。审批后复查再次调用它取得最新值，使调用期的配置变化（热更新）真正生效。
    * `readEffectiveConfig` 是必填依赖（安装期已校验），不存在回退路径。
    */
-  function readEffective(): { policy: PolicyLike; domainPacks: readonly string[] } {
+  function readEffective(): EffectiveConfig {
     const effective = readEffectiveConfig()
     if (!effective || typeof effective !== 'object' || Array.isArray(effective)) {
       throw new TypeError('guardrails: readEffectiveConfig must return an effective config object')
@@ -740,10 +744,7 @@ export function installGate(
   async function runAuthorization(
     execution: Execution,
     decideFirst: () => Promise<InitialDecision>,
-    recheck: (
-      signal: AbortSignal,
-      snapshot: { policy: PolicyLike; domainPacks: readonly string[] },
-    ) => Promise<RecheckOutcome>,
+    recheck: (signal: AbortSignal, snapshot: EffectiveConfig) => Promise<RecheckOutcome>,
   ): Promise<AuthOutcome> {
     let initial: InitialDecision
     try {
@@ -828,10 +829,8 @@ export function installGate(
         }
         case 'recheck': {
           const record: ConfirmedGrant = current.record
-          // 复查开始前由驱动读取一次最新有效配置快照：既用于计算复查等待上限，也原样传给复查回调，
-          // 保证"计时上限"与"复查判定"消费同一份配置。若批准期间配置被缩短，本次读取即收紧
-          // tightenedCeiling（单调 min），使已挂起的复查按更严格的新上限及时停止，而非拖到旧时限。
-          let snapshot: { policy: PolicyLike; domainPacks: readonly string[] }
+          // 等待批准期间配置可能已收紧。先取得当前快照，再用同一份策略设定计时器并复查。
+          let snapshot: EffectiveConfig
           try {
             snapshot = readEffective()
           } catch {
@@ -1054,10 +1053,7 @@ export function installGate(
     // 自保护没有可分析的目标，但复查必须：① 使用驱动在复查开始前读取的最新有效配置快照
     // （不沿用初始 policy，也不编造 {} 兜底）；② 重新归类当前调用，按真实语义身份（动作 + 包/版本）
     // 与批准时捕获的 approvedIdentity 比对，批准后若已不是同一次削弱操作即拒绝。
-    const recheck = async (
-      recheckSignal: AbortSignal,
-      snapshot: { policy: PolicyLike; domainPacks: readonly string[] },
-    ): Promise<RecheckOutcome> => {
+    const recheck = async (recheckSignal: AbortSignal, snapshot: EffectiveConfig): Promise<RecheckOutcome> => {
       if (recheckSignal.aborted || lifetime.signal.aborted || execution.signal?.aborted) return { kind: 'aborted' }
       const liveIdentity = selfProtectIdentity(execution.arguments)
       if (liveIdentity === null || liveIdentity !== approvedIdentity) return { kind: 'changed' }
@@ -1164,10 +1160,7 @@ export function installGate(
     // 配置由驱动在复查开始前读取一次并作为快照传入（与复查等待计时使用同一份），此处不再二次读取。
     // 任何一步失败都交由驱动收敛为有界拒绝，绝不静默继续。复查接收驱动传入的 signal（含剩余总预算
     // 与调用/卸载约束），并把它并入分析信号，使永不返回的分析/取证能被及时中止。
-    const recheck = async (
-      recheckSignal: AbortSignal,
-      snapshot: { policy: PolicyLike; domainPacks: readonly string[] },
-    ): Promise<RecheckOutcome> => {
+    const recheck = async (recheckSignal: AbortSignal, snapshot: EffectiveConfig): Promise<RecheckOutcome> => {
       const { policy: revisitPolicy, domainPacks: revisitDomainPacks } = snapshot
       const revisitSignal = AbortSignal.any(
         [recheckSignal, lifetime.signal, execution.signal].filter((value): value is AbortSignal => Boolean(value)),
