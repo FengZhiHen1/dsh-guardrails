@@ -152,7 +152,11 @@ interface GateAnalyzer {
   dispose(): unknown
 }
 
-/** 注入的流水线成员（lead 所有的契约）。 */
+interface EffectiveConfig {
+  readonly policy: PolicyLike
+  readonly domainPacks: readonly string[]
+}
+
 interface GateDeps {
   analyzer: GateAnalyzer
   collectEvidence(analysis: unknown, options: Record<string, unknown>): Promise<unknown>
@@ -162,7 +166,7 @@ interface GateDeps {
    * 缝隙：分析、策略判定与审批后复查都消费同一快照；审批后复查再次调用以取得最新值
    *（热更新）。必填。快照须含非空策略对象与字符串数组 domainPacks，否则视为无效并
    * 失败关闭（不静默过滤、不放行）。 */
-  readEffectiveConfig(): { policy: PolicyLike; domainPacks: readonly string[] }
+  readEffectiveConfig(): EffectiveConfig
   isProtectedPath(value: string, policy: unknown, platform: string): boolean
   parsePatch?: (patch: string) => unknown
   diagnose?: (gaps: unknown[]) => unknown
@@ -240,7 +244,7 @@ export function installGate(
    * 快照。审批后复查再次调用它取得最新值，使调用期的配置变化（热更新）真正生效。
    * `readEffectiveConfig` 是必填依赖（安装期已校验），不存在回退路径。
    */
-  function readEffective(): { policy: PolicyLike; domainPacks: readonly string[] } {
+  function readEffective(): EffectiveConfig {
     const effective = readEffectiveConfig()
     if (!effective || typeof effective !== 'object' || Array.isArray(effective)) {
       throw new TypeError('guardrails: readEffectiveConfig must return an effective config object')
@@ -266,12 +270,13 @@ export function installGate(
    */
   const confirmationRecords = new WeakMap<Execution, ConfirmedGrant>()
   const lifetime = new AbortController()
-  ctx.effect(() => () => {
+  // Cordis 等待释放回调完成。先中止在途分析，避免宿主日志接收到含源码或路径的原始错误。
+  ctx.effect(() => async () => {
     lifetime.abort(new Error('guardrails: plugin unloaded'))
     try {
-      analyzer.dispose()
-    } catch (error) {
-      ctx.logger?.warn?.(`guardrails: analyzer disposal failed: ${safeMessage(error)}`)
+      await analyzer.dispose()
+    } catch {
+      ctx.logger?.warn?.('guardrails: analyzer disposal failed')
     }
   })
 
@@ -740,7 +745,7 @@ export function installGate(
   async function runAuthorization(
     execution: Execution,
     decideFirst: () => Promise<InitialDecision>,
-    recheck: (signal: AbortSignal) => Promise<RecheckOutcome>,
+    recheck: (signal: AbortSignal, snapshot: EffectiveConfig) => Promise<RecheckOutcome>,
   ): Promise<AuthOutcome> {
     let initial: InitialDecision
     try {
@@ -825,11 +830,19 @@ export function installGate(
         }
         case 'recheck': {
           const record: ConfirmedGrant = current.record
-          // 异步复查必须可主动中止：用剩余总预算 + 调用/卸载信号约束，向复查传递信号，
-          // 使永不返回的复查能及时收敛，且不残留定时器。此处以"已收紧的总预算上限"
-          // （tightenedCeiling，含上一轮再询问可能造成的收紧）计算剩余，避免二次复查等待过久；
-          // 更精确的最新配置判定在复查内部与放行前进行。
-          const remainingForRecheck = tightenedCeiling - (now() - startedAt)
+          // 等待批准期间配置可能已收紧。先取得当前快照，再用同一份策略设定计时器并复查。
+          let snapshot: EffectiveConfig
+          try {
+            snapshot = readEffective()
+          } catch {
+            stage = {
+              stage: 'refused',
+              reason: APPROVAL_DENIALS.failed,
+              decision: fault('CONFIG_UNAVAILABLE', 'effective configuration is unavailable during re-check.'),
+            }
+            break
+          }
+          const remainingForRecheck = remainingOf(snapshot.policy)
           if (remainingForRecheck <= 0) {
             stage = {
               stage: 'refused',
@@ -861,7 +874,7 @@ export function installGate(
               () => recheckController.abort(new Error('re-check budget expired')),
               remainingForRecheck,
             )
-            outcome = await Promise.race([recheck(recheckSignal), interrupted])
+            outcome = await Promise.race([recheck(recheckSignal, snapshot), interrupted])
           } catch {
             outcome = {
               kind: 'faulted',
@@ -1038,12 +1051,11 @@ export function installGate(
         evidence: undefined,
       }
     }
-    // 自保护没有可分析的目标，但复查必须：① 重读当前有效配置（不沿用初始 policy，也不编造 {} 兜底）；
-    // ② 重新归类当前调用，按真实语义身份（动作 + 包/版本）与批准时捕获的 approvedIdentity 比对，
-    //    批准后若已不是同一次削弱操作即拒绝。
-    const recheck = async (recheckSignal: AbortSignal): Promise<RecheckOutcome> => {
+    // 自保护没有可分析的目标，但复查必须：① 使用驱动在复查开始前读取的最新有效配置快照
+    // （不沿用初始 policy，也不编造 {} 兜底）；② 重新归类当前调用，按真实语义身份（动作 + 包/版本）
+    // 与批准时捕获的 approvedIdentity 比对，批准后若已不是同一次削弱操作即拒绝。
+    const recheck = async (recheckSignal: AbortSignal, snapshot: EffectiveConfig): Promise<RecheckOutcome> => {
       if (recheckSignal.aborted || lifetime.signal.aborted || execution.signal?.aborted) return { kind: 'aborted' }
-      const { policy: livePolicy } = readEffective()
       const liveIdentity = selfProtectIdentity(execution.arguments)
       if (liveIdentity === null || liveIdentity !== approvedIdentity) return { kind: 'changed' }
       return {
@@ -1051,7 +1063,7 @@ export function installGate(
         analysis: undefined,
         evidence: undefined,
         verdict: { kind: 'allow' },
-        policy: livePolicy,
+        policy: snapshot.policy,
       }
     }
     const outcome = await runAuthorization(execution, decideFirst, recheck)
@@ -1145,12 +1157,12 @@ export function installGate(
       }
     }
 
-    // 批准后完整复查：重新规划（重读 manifest）、重新分析（重读脚本源码）、重新读取最新有效配置、
-    // 重新取证、重新裁决。任何一步失败都交由驱动收敛为有界拒绝，绝不静默继续。
-    // 复查接收驱动传入的 signal（含剩余总预算与调用/卸载约束），并把它并入分析信号，
-    // 使永不返回的分析/取证能被及时中止。
-    const recheck = async (recheckSignal: AbortSignal): Promise<RecheckOutcome> => {
-      const { policy: revisitPolicy, domainPacks: revisitDomainPacks } = readEffective()
+    // 批准后完整复查：重新规划（重读 manifest）、重新分析（重读脚本源码）、重新取证、重新裁决。
+    // 配置由驱动在复查开始前读取一次并作为快照传入（与复查等待计时使用同一份），此处不再二次读取。
+    // 任何一步失败都交由驱动收敛为有界拒绝，绝不静默继续。复查接收驱动传入的 signal（含剩余总预算
+    // 与调用/卸载约束），并把它并入分析信号，使永不返回的分析/取证能被及时中止。
+    const recheck = async (recheckSignal: AbortSignal, snapshot: EffectiveConfig): Promise<RecheckOutcome> => {
+      const { policy: revisitPolicy, domainPacks: revisitDomainPacks } = snapshot
       const revisitSignal = AbortSignal.any(
         [recheckSignal, lifetime.signal, execution.signal].filter((value): value is AbortSignal => Boolean(value)),
       )
@@ -1467,14 +1479,5 @@ function confirmationNotice(record: ConfirmedGrant | null | undefined): Record<s
     role: 'user',
     content: [{ type: 'text', text }],
     source: { kind: 'dsh-guardrails', form: 'notice', summary },
-  }
-}
-
-/** 用于拆除日志的有界、不抛出的消息提取。 */
-function safeMessage(error: unknown): string {
-  try {
-    return error instanceof Error ? error.message : String(error)
-  } catch {
-    return 'unprintable error'
   }
 }

@@ -2,38 +2,14 @@ import type {
   CoverageGap,
   CoverageIssue,
   CoverageStatus,
-  EmittedRiskFinding,
-  ExecutionContext,
+  RiskFinding,
   GitRisk,
   OperationFact,
   OperationIdentity,
-  OperationTarget,
   ProtectedHit,
 } from '../../core/facts.js'
 
-// types — evidence 适配器共享的结构类型（evidence/index.ts +
-// evidence/inventory.ts）。
-//
-// 这些接口描述跨越“分析 → 证据”边界以及“证据编排 → 盘存”边界的对象。目标与上下文
-// 均转出 `src/core/facts.ts` 的单一契约；目标在分析入口已归一，取证直接消费同一对象。
-
-/** 操作目标——公共契约 `OperationTarget`（分析入口归一，取证不再独立解释宽松形态）。 */
-export type EvidenceTarget = OperationTarget
-
-/** 操作携带的执行上下文（结构化；所有字段可选）；唯一权威定义见 `core/facts.ts`。 */
-export type OperationContext = ExecutionContext
-
-/**
- * 一个已分析的操作在证据层的只读读取投影。
- *
- * 字段名称与含义全部取自公共契约 `OperationFact`；`target` 即其已归一的
- * `OperationTarget`。证据层只读取、不改写，故 `preview`/`recursive` 保持可缺席。
- */
-export type EvidenceOperation = Readonly<Pick<OperationFact, 'action' | 'recursive' | 'preview'>> & {
-  readonly target?: EvidenceTarget
-  readonly context?: OperationContext
-  readonly details?: Readonly<Record<string, unknown>>
-}
+export type { OperationFact as EvidenceOperation } from '../../core/facts.js'
 
 /** 一次证据收集的有界资源包络。 */
 export interface EvidenceLimits {
@@ -184,19 +160,14 @@ export type EvidenceProtectedHit = ProtectedHit
 export type EvidenceGitRisk = GitRisk
 
 /**
- * 一次取证的结构化快照：供风险裁决消费的只读结果。
- *
- * 区分“裁决证据”（operations / inventory / identities / protectedHits / 逐操作观测）与
- * “仅显示或转发”的信息（exemptions / issues / 凭据标志）。分析状态、操作事实、风险发现
- * 与缺口保持分析层的原始形态，复制后冻结，不改写或冻结上游输入。证据层自身
- * 产出的观察结果（inventory / identities / protectedHits / exemptions / issues /
- * operationScopes / operationGitEvidence / gitRisk）在装配时深冻结。
- * 本快照由证据层产出后视为只读，不据其展示文本做权限判定（权限归 core/decision）。
+ * 一次取证的结构化快照：分析事实复制后与观察结果一起冻结，证据层不修改上游输入。
+ * 判定消费 operations、candidates、gaps、inventory、identities、protectedHits 与逐操作观测；
+ * issues 参与封闭失败语义，凭据标志参与凭据规则。展示文本本身不授予权限。
  */
 export interface EvidenceSnapshot {
   readonly analysisStatus: CoverageStatus
-  readonly operations: readonly EvidenceOperation[]
-  readonly candidates: readonly EmittedRiskFinding[]
+  readonly operations: readonly OperationFact[]
+  readonly candidates: readonly RiskFinding[]
   readonly gaps: readonly CoverageGap[]
   readonly identities: readonly EvidenceIdentity[]
   readonly inventory: InventoryView

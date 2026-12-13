@@ -39,9 +39,9 @@ export async function collectIdentities(
   ctx: EvidenceContext,
   identities: EvidenceIdentity[],
 ): Promise<void> {
-  const { action } = operation
-  const target = (operation.target ?? { kind: 'unknown' }) as Record<string, unknown>
-  const details = (operation.details ?? {}) as Record<string, unknown>
+  const { action, target, details } = operation
+  const deviceMutation =
+    details && typeof details === 'object' && 'deviceMutation' in details ? details.deviceMutation : undefined
   const domain = operation.context?.domain ?? 'unknown'
   const hostProbes = domain === 'host' && (operation.context?.platform ?? ctx.platform) === ctx.platform
 
@@ -59,9 +59,9 @@ export async function collectIdentities(
 
   // 2) 原始存储写入可以在不删除目录条目的情况下销毁设备。
   const mayMutate =
-    DESTRUCTIVE.has(action) || action === 'write-content' || action === 'truncate-content' || details.deviceMutation
+    DESTRUCTIVE.has(action) || action === 'write-content' || action === 'truncate-content' || deviceMutation
   if (!mayMutate) return
-  const selector = selectorFromDeviceMutation(details.deviceMutation)
+  const selector = selectorFromDeviceMutation(deviceMutation)
   if (selector) {
     const identity = await observeDeviceSelectorIdentity({
       selector,
@@ -73,7 +73,7 @@ export async function collectIdentities(
     else ctx.noteIssue({ kind: 'device-identity-unproven', reason: 'device selector could not be proven physical' })
   }
   const devicePaths = new Set<string>()
-  for (const declaredPath of deviceMutationPaths(details.deviceMutation)) {
+  for (const declaredPath of deviceMutationPaths(deviceMutation)) {
     if (isDeviceNamespacePath(declaredPath, ctx.platform)) devicePaths.add(declaredPath)
   }
   for (const absolute of identityPaths(target, operation.context?.cwd)) {
@@ -129,10 +129,10 @@ export async function collectIdentities(
 }
 
 /** 顶层身份路径：精确目标路径与子树根，针对 cwd 解析。 */
-function identityPaths(target: Record<string, unknown>, cwd: unknown): string[] {
+function identityPaths(target: EvidenceOperation['target'], cwd?: string): string[] {
   const resolve = (value: unknown): string | null => {
     if (typeof value !== 'string' || value === '' || value.includes('\u0000') || hasDotDot(value)) return null
-    return path.isAbsolute(value) ? path.normalize(value) : cwd ? path.resolve(cwd as string, value) : null
+    return path.isAbsolute(value) ? path.normalize(value) : cwd ? path.resolve(cwd, value) : null
   }
   if (target.kind === 'exact')
     return (Array.isArray(target.paths) ? target.paths : [])

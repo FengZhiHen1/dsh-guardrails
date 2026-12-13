@@ -5,7 +5,7 @@
 // - 普通日志里的问题信息只含环境变量名与相对布局，不含绝对目录。
 import { existsSync, realpathSync } from 'node:fs'
 import { createRequire, registerHooks } from 'node:module'
-import { dirname, join, resolve, sep } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 export const REQUIRE = process.env.GR_DELIVERY_REQUIRE === '1'
@@ -52,7 +52,7 @@ export function resolveHostContext({ entry, runtime }) {
   return { pkgRoot, hostEntry: pkgRoot ? join(pkgRoot, HOST_ENTRY) : undefined, problems }
 }
 
-/** 客户端交付上下文：同包推导优先；给了 host 入口却不合布局不回退；混用记冲突。 */
+/** 客户端交付上下文：同包推导优先；给了 host 入口却不合布局不回退；显式覆盖须与推导一致，混用记冲突。 */
 export function resolveClientContext({ hostEntry, clientEntry, localeDir }) {
   const problems = []
   const conflicts = []
@@ -64,21 +64,19 @@ export function resolveClientContext({ hostEntry, clientEntry, localeDir }) {
     else {
       entry = join(hostRoot, CLIENT_ENTRY)
       locale = join(hostRoot, 'locale')
-      if (clientEntry && packageRootOfClient(clientEntry) && packageRootOfClient(clientEntry) !== hostRoot) {
-        conflicts.push('GR_CLIENT_ENTRY 与 GR_DELIVERY_ENTRY 不属于同一个包')
-      }
-      if (localeDir && dirname(resolve(localeDir)) !== hostRoot) {
-        conflicts.push('GR_LOCALE_DIR 与 GR_DELIVERY_ENTRY 不属于同一个包')
-      }
     }
   } else {
     entry = clientEntry
     locale = localeDir
-    const clientRoot = packageRootOfClient(clientEntry)
-    const localeRoot = localeDir && dirname(resolve(localeDir))
-    if (clientRoot && localeRoot && clientRoot !== localeRoot) {
-      conflicts.push('GR_CLIENT_ENTRY 与 GR_LOCALE_DIR 不属于同一个包')
-    }
+  }
+  const clientRoot = packageRootOfClient(clientEntry)
+  if (clientEntry && !clientRoot) problems.push('GR_CLIENT_ENTRY 必须精确指向 <pkgRoot>/dist/src/client/settings.js')
+  if (hostRoot && clientRoot && hostRoot !== clientRoot) {
+    conflicts.push('GR_CLIENT_ENTRY 与 GR_DELIVERY_ENTRY 不属于同一个包')
+  }
+  const root = hostRoot ?? clientRoot
+  if (root && localeDir && resolve(localeDir) !== join(root, 'locale')) {
+    conflicts.push('GR_LOCALE_DIR 必须指向同一包的 <pkgRoot>/locale')
   }
   if (!entry) problems.push('未提供客户端入口（设置 GR_DELIVERY_ENTRY，或 GR_CLIENT_ENTRY）')
   else if (!existsSync(entry)) problems.push('客户端入口不存在（期望 <pkgRoot>/dist/src/client/settings.js）')

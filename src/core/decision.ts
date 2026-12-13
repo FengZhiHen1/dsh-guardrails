@@ -87,7 +87,6 @@ import type {
   GitRisk as GitRiskBase,
   OperationFact,
   OperationIdentity,
-  OperationTarget,
   ProtectedHit as ProtectedHitBase,
   RiskFinding,
 } from './facts.js'
@@ -836,7 +835,7 @@ function readOperations(value: unknown, operationScopes: string[][] = [], gitEvi
     if (!isPlainObject(raw)) continue
     const action = asString(raw.action)
     if (!action) continue
-    const target = readTarget(raw.target)
+    const target = constructOperationTarget(raw.target, ARRAY_CAP)
     // 把分析事实自带的范围与证据层的独立观测合并（顺序与去重同旧的追加语义），
     // 不改写原始事实。
     if (target.kind === 'unknown') {
@@ -856,21 +855,6 @@ function readOperations(value: unknown, operationScopes: string[][] = [], gitEvi
     })
   }
   return ops
-}
-
-function readTarget(raw: unknown): OperationTarget {
-  // 外部动态输入与内部分析事实共用同一核心构造；随后仅对本判定侧的列表施加既有防御性上限，
-  // 不改动已归一的目标形态（maxDepth/glob 等原样保留）。
-  const target = constructOperationTarget(raw)
-  if (target.kind === 'exact') {
-    const [paths] = copyStrings(target.paths)
-    if (paths.length === 0) return { kind: 'unknown', reason: 'exact target carried no paths', knownScope: [] }
-    return { kind: 'exact', paths }
-  }
-  if (target.kind === 'unknown') {
-    return { kind: 'unknown', reason: target.reason, knownScope: copyStrings(target.knownScope)[0] }
-  }
-  return target
 }
 
 function readCandidates(value: unknown): Candidate[] {
@@ -1232,8 +1216,9 @@ function buildDeletionHit(operations: Operation[], inventory: Inventory | null, 
     const targets: string[] = []
     let unscoped = false
     for (const op of dynamicOps) {
-      if (op.target.kind === 'unknown' && !op.target.knownScope?.length) unscoped = true
-      for (const known of (op.target as { knownScope?: string[] }).knownScope ?? []) pushUnique(scope.knownScope, known)
+      const knownScope = op.target.kind === 'unknown' ? (op.target.knownScope ?? []) : []
+      if (op.target.kind === 'unknown' && !knownScope.length) unscoped = true
+      for (const known of knownScope) pushUnique(scope.knownScope, known)
       if (op.target.kind === 'pattern') {
         const label = `pattern ${op.target.pattern || '(unresolved pattern)'} under ${op.target.base || '(unresolved base)'}`
         pushUnique(scope.notes, label)
@@ -1246,7 +1231,7 @@ function buildDeletionHit(operations: Operation[], inventory: Inventory | null, 
         pushUnique(scope.notes, 'recursion unproven for an otherwise known target')
       }
       if (op.target.kind === 'exact') for (const known of op.target.paths ?? []) targets.push(known)
-      for (const known of (op.target as { knownScope?: string[] }).knownScope ?? []) targets.push(known)
+      for (const known of knownScope) targets.push(known)
     }
     hits.push({
       ruleId,

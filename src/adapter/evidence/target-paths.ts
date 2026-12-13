@@ -37,12 +37,9 @@ export async function gitHistoryIdentityPath(operation: EvidenceOperation, ctx: 
 }
 
 /** 首个精确路径（exact 的 paths[0]，或 subtree 的 root），无法确定时为 null。 */
-export function firstExactPath(target: Record<string, unknown>): string | null {
-  if (target.kind === 'exact')
-    return (
-      ((Array.isArray(target.paths) ? target.paths : []).find((value) => typeof value === 'string' && value !== '') as
-        string | undefined) ?? null
-    )
+export function firstExactPath(target: EvidenceOperation['target']): string | null {
+  if (target.kind === 'exact' && Array.isArray(target.paths))
+    return target.paths.find((value) => typeof value === 'string' && value !== '') ?? null
   if (target.kind === 'subtree' && typeof target.root === 'string') return target.root
   return null
 }

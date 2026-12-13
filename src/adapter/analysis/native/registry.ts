@@ -242,9 +242,3 @@ function stampFact(fact: NativeFact, input: MatchInput): NativeFact {
     ...(fact.origin === undefined && input.origin !== undefined ? { origin: input.origin } : {}),
   }
 }
-
-/** 供测试使用的工厂；生产前门用 `dispatch.ts` 中的 `createNativeRegistry()` 构建
- * 其注册表。 */
-export function createRegistry(packs: readonly Pack[] = []): NativeRegistry {
-  return new NativeRegistry({ packs })
-}

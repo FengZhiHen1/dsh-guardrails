@@ -124,6 +124,85 @@ test('动态候选（跨域/条件/来源）原样转发；不同目标范围与
   assert.ok(malformed.issues.some((issue) => issue.kind === 'malformed-operation'), '缺 action 的操作应记为 malformed-operation')
 })
 
+// 两个不同索引、不同「非空/空」观测：逐项绑定到正确操作，反转顺序不得串位。
+// 真实 collectEvidence → decide 路径：abort 操作的展示范围应合入该操作自身的 unknown 范围，
+// 而不是被重复目标/顺序折叠到相邻操作。
+const ABORT_OP = {
+  action: 'git-restore',
+  target: { kind: 'unknown', reason: 'git-abort-pending' },
+  // host 域但无 cwd → abort 范围不可核验，证据层把展示范围记为该操作的独立观测（无需真实 git）。
+  context: { domain: 'host' },
+  condition: 'certain',
+  recursive: false,
+  preview: false,
+  details: { command: 'merge-abort', args: ['merge', '--abort'] },
+}
+const PLAIN_OP = {
+  action: 'delete',
+  target: { kind: 'unknown', reason: 'dynamic-operand' },
+  context: { domain: 'wsl', cwd: '/w' },
+  condition: 'certain',
+  recursive: false,
+  preview: false,
+}
+const ABORT_SCOPE_MARK = 'merge-abort --abort'
+
+test('不同索引的「有观测/无观测」逐项绑定，反转顺序不串位（collectEvidence→decide）', async () => {
+  const forward = {
+    status: 'complete',
+    operations: [{ ...ABORT_OP }, { ...PLAIN_OP }],
+    candidates: [],
+    gaps: [],
+  }
+  const evF = await collectEvidence(forward, { isProtectedPath: () => false })
+  // 索引 0（abort）非空、含 abort 范围文本；索引 1（plain wsl delete）无展示范围。
+  assert.ok(evF.operationScopes[0].length > 0, 'abort 操作应有非空展示范围')
+  assert.ok(evF.operationScopes[0].some((s) => s.includes(ABORT_SCOPE_MARK)), JSON.stringify(evF.operationScopes[0]))
+  assert.equal(evF.operationScopes[1].length, 0, 'plain 操作不应有展示范围')
+
+  // 真实 decide 路径：abort 操作的展示范围应合入该操作 unknown 目标的已知范围。
+  const decF = decide(evF, {})
+  assert.ok(
+    decF.scope.knownScope.some((s) => s.includes(ABORT_SCOPE_MARK)),
+    'decide 应把 abort 范围并入其自身 knownScope',
+  )
+
+  // 反转顺序：abort 移至索引 1。绑定必须随对象走，绝不因位置变化串到索引 0。
+  const reversed = {
+    status: 'complete',
+    operations: [{ ...PLAIN_OP }, { ...ABORT_OP }],
+    candidates: [],
+    gaps: [],
+  }
+  const evR = await collectEvidence(reversed, { isProtectedPath: () => false })
+  assert.equal(evR.operationScopes[0].length, 0, '反转后索引 0（plain）仍应为空')
+  assert.ok(evR.operationScopes[1].some((s) => s.includes(ABORT_SCOPE_MARK)), '反转后索引 1（abort）应携带范围')
+  const decR = decide(evR, {})
+  assert.ok(decR.scope.knownScope.some((s) => s.includes(ABORT_SCOPE_MARK)), '反转后 decide 仍绑定到 abort')
+})
+
+test('超出 maxOperations 的操作以 operation-budget 阶段失败拒绝（collectEvidence→decide）', async () => {
+  // 默认 maxOperations=256；构造 257 个轻量、无需 I/O 的操作（wsl 域 delete，仅记 domain-unprobed）。
+  const operations = Array.from({ length: 257 }, (_, i) => ({
+    action: 'delete',
+    target: { kind: 'unknown', reason: `op-${i}` },
+    context: { domain: 'wsl', cwd: '/w' },
+    condition: 'certain',
+    recursive: false,
+    preview: false,
+  }))
+  const evidence = await collectEvidence({ status: 'complete', operations, candidates: [], gaps: [] }, { isProtectedPath: () => false })
+  assert.ok(
+    evidence.issues.some((issue) => issue.kind === 'operation-budget'),
+    '超限应记录 operation-budget 阶段问题',
+  )
+  // 观测数组仍与分析操作对齐（超出部分不产出观测，但索引不位移）。
+  assert.equal(evidence.operationScopes.length, operations.length)
+  const decision = decide(evidence, {})
+  assert.equal(decision.kind, 'deny', 'operation-budget 阶段失败必须拒绝')
+  assert.equal(decision.ruleId, 'execution.check-failed', '以封闭的 execution.check-failed 拒绝')
+})
+
 // 仅复制数组容器无法隔离目标、来源与候选详情的后续变化。
 test('装配后改动源（含嵌套值）不改变快照，判定不漂移', () => {
   const state = createInventoryState()

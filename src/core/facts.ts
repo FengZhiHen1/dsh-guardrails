@@ -31,13 +31,15 @@ export type ExecutionCondition = 'certain' | 'possible' | 'unknown'
 /** 一次分析的覆盖状态：complete=完整、partial=有缺口、fault=分析失败。 */
 export type CoverageStatus = 'complete' | 'partial' | 'fault'
 
-/** 一条覆盖缺口（分析层上报“某单元未被覆盖”的声明，不是失败）。 */
-export interface CoverageGap {
-  kind: string
-  recognition?: string
-  unitId?: string
-  origin?: unknown
-}
+/** 结构化工具使用宿主错误码，命令分析使用覆盖种类。复核时保留各自的诊断标识。 */
+export type CoverageGap =
+  | { code: string; kind?: never; recognition?: never }
+  | {
+      kind: string
+      recognition?: 'preview' | 'recognized-no-risk' | 'deferred' | 'unmodeled'
+      unitId?: string
+      origin?: unknown
+    }
 
 /** 一条结构化检查问题（取证或分析在具体阶段发现的故障/降级）。
  *
@@ -62,29 +64,15 @@ export type OperationTarget =
   | { kind: 'pattern'; base: string; pattern: string; glob?: string; dialect?: string }
   | { kind: 'unknown'; reason: string; knownScope?: string[] }
 
-/** 把字符串列表按原样复制为 string[]（跳过非字符串），不做数量截断——取证输入必须完整。 */
-function stringList(value: unknown): string[] {
-  if (!Array.isArray(value)) return []
-  const out: string[] = []
-  for (const entry of value) if (typeof entry === 'string') out.push(entry)
-  return out
-}
-
-/**
- * 构造归一化的 `OperationTarget`——分析入口产出事实与判定消费外部动态输入共用的唯一构造
- * 函数。对已归一的目标幂等，故可安全地在每条消费边界再次调用。
- *
- * 逐分支显式读取并校验确实被消费的字段（exact.paths、subtree.root/maxDepth、
- * pattern.base/pattern/glob/dialect、unknown.reason/knownScope），不信任任意附加属性。
- * exact 路径只要含一个非字符串/空串即整体降级为 unknown（绝不“过滤坏元素后把剩余当完整
- * 确证”）。`base`/`pattern` 皆空时判为 unknown（与既有判定一致，不因 glob 放宽）。
- */
-export function constructOperationTarget(raw: unknown): OperationTarget {
-  if (typeof raw !== 'object' || raw === null) return { kind: 'unknown', reason: 'malformed target expression' }
+/** 分析阶段保留完整路径供盘存。判定入口限制外部数组的读取量，不能将部分有效的列表当作完整目标。 */
+export function constructOperationTarget(raw: unknown, limit = Infinity): OperationTarget {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
+    return { kind: 'unknown', reason: 'malformed target expression' }
   const r = raw as Record<string, unknown>
   if (r.kind === 'exact') {
     if (!Array.isArray(r.paths) || r.paths.length === 0)
       return { kind: 'unknown', reason: 'exact target carried no paths' }
+    if (r.paths.length > limit) return { kind: 'unknown', reason: 'exact target exceeds path limit' }
     const paths: string[] = []
     for (const entry of r.paths) {
       if (typeof entry !== 'string' || entry === '')
@@ -114,10 +102,12 @@ export function constructOperationTarget(raw: unknown): OperationTarget {
     return target
   }
   const reason = typeof r.reason === 'string' ? r.reason : 'unresolved target'
-  // knownScope 仅在提供者确实给出字符串数组时保留（不凭空添加必填属性）。
-  return Array.isArray(r.knownScope)
-    ? { kind: 'unknown', reason, knownScope: stringList(r.knownScope) }
-    : { kind: 'unknown', reason }
+  if (!Array.isArray(r.knownScope) || r.knownScope.length > limit) return { kind: 'unknown', reason }
+  return {
+    kind: 'unknown',
+    reason,
+    knownScope: r.knownScope.filter((entry): entry is string => typeof entry === 'string'),
+  }
 }
 
 /** 操作事实：目标已在分析入口归一为 `OperationTarget`，供取证/判定直接消费。 */
@@ -138,16 +128,7 @@ export interface RiskFinding {
   kind: string
   reason: string
   knownScope?: string[]
-}
-
-/** 分析层发出的原始风险发现：`kind`/`reason`/`knownScope` 尚未规范化的动态值
- * （`env.candidate` 直接接收解析器产出的任意值），另带来源。是 `RiskFinding` 的
- * 动态发出边界形态，由分析入口消费；规范化为 `RiskFinding` 在证据/决策侧完成。 */
-export interface EmittedRiskFinding {
-  kind: unknown
-  reason: unknown
-  knownScope: unknown
-  origin: Record<string, unknown>
+  origin?: Record<string, unknown>
 }
 
 /** 一条灾难性身份命中（规则 id + 观察到的路径 + 动作）。 */
@@ -175,10 +156,9 @@ export type SourceKind = 'argv' | 'inline' | 'file' | 'package-script'
 /**
  * 一次分析的统一结果形状（覆盖状态 + 操作事实 + 风险发现 + 缺口）。
  *
- * 操作侧恒为已归一的 `OperationFact`（目标在分析入口构造）；风险发现侧在发出时仍是
- * 解析器动态值（`EmittedRiskFinding`），由证据/决策侧收窄为 `RiskFinding`。
- * 数组保持可变：分析层在构建期 push 事实；证据层只读消费，用 `ReadonlyAnalysisResult`
- * 取得只读投影，不据此改写上游事实。
+ * 操作事实与风险发现都在分析入口完成归一：目标经 `constructOperationTarget` 构造，
+ * 提供方的动态候选值在同一处收窄为 `RiskFinding`。数组保持可变：分析层在构建期 push；
+ * 证据层只读消费，用 `ReadonlyAnalysisResult` 取得只读投影，不据此改写上游事实。
  */
 export interface AnalysisResult<TOperation = OperationFact, TCandidate = RiskFinding> {
   status: CoverageStatus

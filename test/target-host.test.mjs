@@ -588,6 +588,39 @@ test('门禁将 pre-execute、post-execute 与 guard 注册为可释放效果，
   assert.equal(deps.analyzer.disposed, true)
 })
 
+for (const asynchronous of [false, true]) {
+  test(`分析器释放${asynchronous ? '异步拒绝' : '同步抛错'}时，卸载只记录固定诊断`, async () => {
+    const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
+    const warnings = []
+    ctx.logger.warn = (...args) => warnings.push(args)
+    const deps = fakeDeps()
+    const error = new Error('/synthetic/hidden-script.sh')
+    error.name = 'SensitiveErrorName'
+    deps.analyzer.dispose = () => {
+      if (asynchronous) return Promise.reject(error)
+      throw error
+    }
+    installGate(ctx, deps)
+    await Promise.all(state.effects.map((dispose) => dispose()))
+    assert.deepEqual(warnings, [['guardrails: analyzer disposal failed']])
+  })
+}
+
+test('卸载等待异步释放完成', async () => {
+  const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
+  const deps = fakeDeps()
+  const release = Promise.withResolvers()
+  deps.analyzer.dispose = () => release.promise
+  installGate(ctx, deps)
+  let finished = false
+  const unload = Promise.all(state.effects.map((dispose) => dispose())).then(() => { finished = true })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(finished, false, '资源释放前不能结束卸载')
+  release.resolve()
+  await unload
+  assert.equal(finished, true)
+})
+
 test('design 跳过不分析直接通过；守卫置其不动', async () => {
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
   const deps = fakeDeps()

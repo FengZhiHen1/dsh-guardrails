@@ -9,10 +9,10 @@ import test from 'node:test'
 import { NativeRegistry, createNativeRegistry, pulumiPack, terraformPack } from '../dist/src/adapter/analysis/native/index.js'
 import { matchNativeCommand } from '../dist/src/adapter/analysis/native/dispatch.js'
 
-const BASE = { registry: createNativeRegistry(), dialect: 'posix', domain: 'host', context: { domain: 'host' } }
+const BASE = { registry: createNativeRegistry(['native.terraform', 'native.pulumi']), dialect: 'posix', domain: 'host', context: { domain: 'host' } }
 
 test('注册表按已注册条目回答程序覆盖，无需外部程序名清单', () => {
-  const registry = createNativeRegistry()
+  const registry = createNativeRegistry(['native.terraform', 'native.pulumi'])
   assert.equal(registry.handlesProgram('terraform'), true)
   assert.equal(registry.handlesProgram('pulumi'), true)
   // 大小写不敏感，与匹配器一致。
@@ -102,6 +102,6 @@ test('terraform/pulumi 与旧处理器事实仍等价（去硬编码不改变事
 
 // 保持对 pack 引用的静态可达性（避免未使用告警并锁定两包仍在随附集合内）。
 test('随附集合仍包含 Terraform 与 Pulumi 两个规则包', () => {
-  const ids = createNativeRegistry().list().map((pack) => pack.id)
+  const ids = createNativeRegistry(['native.terraform', 'native.pulumi']).list().map((pack) => pack.id)
   assert.deepEqual(ids.sort(), [terraformPack.id, pulumiPack.id].sort())
 })

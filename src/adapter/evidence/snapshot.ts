@@ -2,13 +2,8 @@
 // 组装成只读的结构化 EvidenceSnapshot。纯函数、无 I/O（finalizeInventory 只读累积状态）。
 
 import { finalizeInventory } from './inventory.js'
-import type { EvidenceOperation, EvidenceSnapshot, InventoryState } from './types.js'
-import type { EmittedRiskFinding, ReadonlyAnalysisResult } from '../../core/facts.js'
-
-/** 装配所需的分析事实输入——公共契约 `ReadonlyAnalysisResult` 的只读投影：操作以
- * 证据层读取视图 `EvidenceOperation` 呈现，风险发现保留分析层发出的动态形态。
- * 不在此另立一套字段；`status`/`operations`/`candidates`/`gaps`/凭据标志均取自契约。 */
-export type SnapshotAnalysis = ReadonlyAnalysisResult<EvidenceOperation, EmittedRiskFinding>
+import type { EvidenceSnapshot, InventoryState } from './types.js'
+import type { ReadonlyAnalysisResult } from '../../core/facts.js'
 
 /** 递归冻结对象图（容忍循环与已冻结值）。 */
 function deepFreeze<T>(value: T): T {
@@ -24,7 +19,7 @@ function deepFreeze<T>(value: T): T {
 /** 取证层移交观察结果的所有权。分析事实由上游持有，必须复制后才能连同快照一起冻结。 */
 export function assembleEvidenceSnapshot(
   state: InventoryState,
-  analysis: SnapshotAnalysis,
+  analysis: ReadonlyAnalysisResult,
   extras: {
     identities: EvidenceSnapshot['identities']
     protectedHits: EvidenceSnapshot['protectedHits']

@@ -9,12 +9,7 @@ import { createProgramAnalyzer } from './program.js'
 import { inlineCredentialDecision } from '../../core/redaction.js'
 import { textMentionsCredential } from '../../core/rules.js'
 import { constructOperationTarget } from '../../core/facts.js'
-import type {
-  AnalysisResult as SharedAnalysisResult,
-  EmittedRiskFinding,
-  ExecutionCondition,
-  OperationFact,
-} from '../../core/facts.js'
+import type { AnalysisResult, CoverageGap, RiskFinding, ExecutionCondition, OperationFact } from '../../core/facts.js'
 import type { ExecutionContext } from '../context.js'
 
 /** 单个分析器实例的有界资源包络。 */
@@ -79,10 +74,6 @@ interface Frame {
  * `OperationTarget`）。唯一权威定义见 `src/core/facts.ts`。 */
 type Operation = OperationFact
 
-/** 分析层的统一结果——公共契约 `AnalysisResult`，在此实例化为分析层真实边界的形态
- *（操作事实 `OperationFact` / 动态风险发现 `EmittedRiskFinding`），不再本地另定义形状。 */
-type AnalysisResult = SharedAnalysisResult<OperationFact, EmittedRiskFinding>
-
 /** env.operation/env.command 接受的选项。 */
 interface FactOptions {
   [key: string]: unknown
@@ -99,7 +90,7 @@ interface AnalyzerEnv {
   [key: string]: unknown
   signal: AbortSignal
   readonly registry: NativeRegistry
-  gap(kind: string, origin?: unknown): void
+  gap(kind: string, origin?: unknown, recognition?: CoverageGap['recognition']): void
   operation(action: string, target: unknown, options?: FactOptions): void
   candidate(kind: unknown, reason: unknown, knownScope?: unknown, origin?: unknown): void
   child(input: unknown): void
@@ -375,7 +366,7 @@ export function createExecutionAnalyzer({
       }
     }
 
-    function gap(kind: string, origin: unknown = unit?.origin, recognition?: string): void {
+    function gap(kind: string, origin: unknown = unit?.origin, recognition?: CoverageGap['recognition']): void {
       if (result.status === 'complete') result.status = 'partial'
       if (result.gaps.length < limits.maxOperations) {
         result.gaps.push({ kind, unitId: unit?.unitId, origin, ...(recognition && { recognition }) })
@@ -446,7 +437,17 @@ export function createExecutionAnalyzer({
         }
         const candidate = (kind: unknown, reason: unknown, knownScope: unknown, origin: unknown): void => {
           if (result.candidates.length >= limits.maxOperations) throw new LocalBudgetError('candidate-budget')
-          result.candidates.push({ kind, reason, knownScope, origin: scope(origin as Record<string, unknown>) })
+          if (typeof kind !== 'string' || kind === '') return
+          const finding: RiskFinding = {
+            kind,
+            reason: typeof reason === 'string' && reason !== '' ? reason : `${kind} candidate without a stated reason`,
+            origin: scope(origin as Record<string, unknown>),
+          }
+          if (Array.isArray(knownScope)) {
+            const known = knownScope.filter((entry): entry is string => typeof entry === 'string')
+            if (known.length > 0) finding.knownScope = known
+          }
+          result.candidates.push(finding)
         }
         const child = (input: UnitInput): void => enqueue(input, unit!.depth + 1)
         const env: AnalyzerEnv = {
