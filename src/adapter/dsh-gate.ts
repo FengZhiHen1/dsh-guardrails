@@ -270,9 +270,7 @@ export function installGate(
    */
   const confirmationRecords = new WeakMap<Execution, ConfirmedGrant>()
   const lifetime = new AbortController()
-  // Cordis 卸载会 await 本 disposer（`_unload` → `await runDisposable(dispose)`），故这里用
-  // 直接 async 释放：先同步中止在途分析，再 await 分析器释放；释放失败只记录固定安全文本，
-  // 既不回显原始错误，也不把拒绝交给宿主（否则宿主 `logger.error` 会打印原始错误）。
+  // Cordis 等待释放回调完成。先中止在途分析，避免宿主日志接收到含源码或路径的原始错误。
   ctx.effect(() => async () => {
     lifetime.abort(new Error('guardrails: plugin unloaded'))
     try {

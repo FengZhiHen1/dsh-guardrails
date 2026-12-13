@@ -588,79 +588,37 @@ test('门禁将 pre-execute、post-execute 与 guard 注册为可释放效果，
   assert.equal(deps.analyzer.disposed, true)
 })
 
-// 卸载释放的异步收敛：宿主会 await 本 disposer；async 释放先同步中止在途分析，
-// 再 await analyzer.dispose()。释放失败只记录固定安全文本（不含原始消息/错误名称），
-// 且不接受拒绝、不产生未处理拒绝。
-function disposalEffectOf(state) {
-  const found = state.effects[0]
-  assert.equal(typeof found, 'function', '卸载释放应注册为第一个 effect')
-  return found
+for (const asynchronous of [false, true]) {
+  test(`分析器释放${asynchronous ? '异步拒绝' : '同步抛错'}时，卸载只记录固定诊断`, async () => {
+    const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
+    const warnings = []
+    ctx.logger.warn = (...args) => warnings.push(args)
+    const deps = fakeDeps()
+    const error = new Error('/synthetic/hidden-script.sh')
+    error.name = 'SensitiveErrorName'
+    deps.analyzer.dispose = () => {
+      if (asynchronous) return Promise.reject(error)
+      throw error
+    }
+    installGate(ctx, deps)
+    await Promise.all(state.effects.map((dispose) => dispose()))
+    assert.deepEqual(warnings, [['guardrails: analyzer disposal failed']])
+  })
 }
 
-test('异步释放拒绝被安全消费：不产生未处理拒绝，日志为固定安全文本', async () => {
+test('卸载等待异步释放完成', async () => {
   const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
-  const warnings = []
-  ctx.logger.warn = (message) => warnings.push(String(message))
   const deps = fakeDeps()
-  // dispose 异步拒绝，消息/名称都夹带看似敏感内容；断言不会被写进日志。
-  const leaking = new Error('/home/agent/secret/script.sh denied')
-  leaking.name = 'SecretLeakError'
-  deps.analyzer = { async analyze() { return { status: 'complete', operations: [] } }, dispose: () => Promise.reject(leaking) }
+  const release = Promise.withResolvers()
+  deps.analyzer.dispose = () => release.promise
   installGate(ctx, deps)
-
-  const rejections = []
-  const onRejection = (reason) => rejections.push(reason)
-  process.on('unhandledRejection', onRejection)
-  try {
-    const result = disposalEffectOf(state)()
-    // 直接 async disposer：返回 Promise，宿主 await 之，本身以 resolve 收敛。
-    assert.equal(typeof result?.then, 'function', 'async 释放应返回可 await 的 Promise')
-    await result
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    assert.equal(rejections.length, 0, '异步释放拒绝不得变成未处理拒绝')
-    assert.equal(warnings.length, 1, '异步释放失败应恰好记录一条告警')
-    assert.equal(warnings[0], 'guardrails: analyzer disposal failed', '日志为固定安全文本')
-    assert.ok(!warnings[0].includes('/home/agent'), '日志不得包含原始消息路径')
-    assert.ok(!warnings[0].includes('denied'), '日志不得包含原始消息文本')
-    assert.ok(!warnings[0].includes('SecretLeakError'), '日志不得包含错误名称')
-  } finally {
-    process.removeListener('unhandledRejection', onRejection)
-  }
-})
-
-test('异步释放成功时被 await 完成（延迟释放不提前返回）', async () => {
-  const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
-  const deps = fakeDeps()
   let finished = false
-  deps.analyzer = {
-    async analyze() { return { status: 'complete', operations: [] } },
-    dispose: () => new Promise((resolve) => setTimeout(() => { finished = true; resolve(undefined) }, 30)),
-  }
-  installGate(ctx, deps)
-  const result = disposalEffectOf(state)()
-  assert.equal(typeof result?.then, 'function', 'async 释放应返回可 await 的 Promise')
-  assert.equal(finished, false, '释放尚未完成时不应已标记完成')
-  await result
-  assert.equal(finished, true, 'await 后延迟释放应已完成')
-})
-
-test('同步抛出释放失败被就地收敛：async 释放只记固定安全文本', async () => {
-  const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
-  const warnings = []
-  ctx.logger.warn = (message) => warnings.push(String(message))
-  const deps = fakeDeps()
-  deps.analyzer = {
-    async analyze() { return { status: 'complete', operations: [] } },
-    dispose() { throw new Error('/etc/x/leak token=abc') },
-  }
-  installGate(ctx, deps)
-  const result = disposalEffectOf(state)()
-  // 直接 async disposer 将同步抛错转为对返回 Promise 的拒绝，但内部已 catch 收敛。
-  assert.equal(typeof result?.then, 'function', 'async 释放始终返回 Promise')
-  await result
-  assert.equal(warnings.length, 1)
-  assert.equal(warnings[0], 'guardrails: analyzer disposal failed')
-  assert.ok(!warnings[0].includes('/etc/x') && !warnings[0].includes('token'), '同步失败日志也不得回显原始内容')
+  const unload = Promise.all(state.effects.map((dispose) => dispose())).then(() => { finished = true })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(finished, false, '资源释放前不能结束卸载')
+  release.resolve()
+  await unload
+  assert.equal(finished, true)
 })
 
 test('design 跳过不分析直接通过；守卫置其不动', async () => {
