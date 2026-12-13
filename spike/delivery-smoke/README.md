@@ -4,9 +4,15 @@
 `dist/src/client/settings.js`）运行，而不只是仓库源码。`spike/` 不在根 `package.json` 的
 `files` 中，因此这里的内容不会发布。
 
-两个脚本都通过 `test/fixtures/target-runtime/runtime-harness.mjs` 在**进程内**挂载真实的
-DSH `0.2.2-rc.2` 运行时。不启动任何 DSH 实例，也不写入 profile。所有 fixture 都位于受管
-的 `mkdtemp` 目录中，所有工具主体都是计数用的空操作。
+`verify-delivery.mjs` 通过 `test/fixtures/target-runtime/runtime-harness.mjs` 在**进程内**挂载真实
+DSH `0.2.2-rc.2` 运行时；`verify-client.mjs` 不挂载运行时，只在 VM 桩内加载客户端入口与 locale。
+两者都不启动任何 DSH 实例，也不写入 profile。所有 fixture 都位于受管的 `mkdtemp` 目录中，所有
+工具主体都是计数用的空操作。
+
+两个脚本共享同目录的 `delivery-config.mjs`（包根/布局判定、前置条件汇总、对等依赖解析）：包根
+只由入口按精确布局（`<pkgRoot>/dist/index.js`、`<pkgRoot>/dist/src/client/settings.js`）用
+`path.resolve` 规范化后按路径段精确比较推出，给了入口却不合布局即报错、不回退；普通日志与跳过
+原因只含环境变量名和相对布局，不含绝对目录。
 
 ## `verify-delivery.mjs`
 
@@ -54,8 +60,9 @@ node --test spike/delivery-smoke/verify-delivery.mjs
 
 - 首选根据 `GR_DELIVERY_ENTRY`（`<pkgRoot>/dist/index.js`）**推导同一包**的客户端入口
   （`<pkgRoot>/dist/src/client/settings.js`）与 locale 目录（`<pkgRoot>/locale`），确保客户端
-  与 locale 来自同一个包，**避免混用**。仅在无法从交付入口推导时才用 `GR_CLIENT_ENTRY` /
-  `GR_LOCALE_DIR` 显式指定；若显式值与推导出的包根不一致，视为混用。
+  与 locale 来自同一个包，**避免混用**。未提供 `GR_DELIVERY_ENTRY` 时才用 `GR_CLIENT_ENTRY` /
+  `GR_LOCALE_DIR` 显式指定；两者须同包，混用即报错。给了 `GR_DELIVERY_ENTRY` 却不合精确布局
+  视为错误，不回退到显式变量。
 - 用一个打桩的 `window.__ModuleLoader__` 加载交付的客户端入口，断言注册的入口
   （`id: 'dsh-guardrails'`）与工厂导出形状
   （`inject: ['slots','locale']`、`apply`、`toDraft`、`parseDraft`、`selectGuardrailsApproval`）。

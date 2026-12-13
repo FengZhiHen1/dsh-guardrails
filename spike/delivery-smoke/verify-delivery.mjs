@@ -15,99 +15,30 @@
 // 不会执行任何破坏性操作。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, realpathSync, statSync } from 'node:fs'
-import { createRequire, registerHooks } from 'node:module'
-import { dirname, join } from 'node:path'
+import { existsSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import * as harness from '../../test/fixtures/target-runtime/runtime-harness.mjs'
+import {
+  installPeerResolution,
+  resolveHostContext,
+  settle,
+} from './delivery-config.mjs'
 
-const REQUIRE = process.env.GR_DELIVERY_REQUIRE === '1'
 const entryPath = process.env.GR_DELIVERY_ENTRY
 const runtimePath = process.env.DSH_RUNTIME_PATH
 
-// 插件声明的对等依赖：由宿主提供，不在 profile 依赖里。
-const PEERS = ['@deepseek-ai/schemastery', '@deepseek-ai/cordis', '@deepseek-ai/dsh-settings']
-
-// 交付产物必须存在的文件（相对已安装包根）；缺任何一个都是交付不完整。
-const REQUIRED_ARTIFACTS = [
-  'package.json',
-  'dist/index.js',
-  'dist/src/client/settings.js',
-  'dist/src/adapter/parsers/powershell-helper.ps1',
-  'dist/src/adapter/analysis/program/python-ast-helper.py',
-  'dist/vendor/shfmt',
-  'locale/en.json',
-  'locale/zh.json',
-  'cordis.patch.yml',
-]
-
-// 由入口路径推导已安装包根：入口必须在 <pkgRoot>/dist/index.js。
-function packageRootOf(entry) {
-  const normalized = entry.replace(/\\/g, '/')
-  const marker = '/dist/index.js'
-  const index = normalized.lastIndexOf(marker)
-  if (index < 0) return undefined
-  const root = normalized.slice(0, index)
-  return root || undefined
-}
-
-// 包根只由给定入口推导，供前置检查与 peer 解析共用同一份，避免路径/包不一致。
-const pkgRoot = entryPath ? packageRootOf(entryPath) : undefined
-
-// ---- 前置条件判定：显式模式失败，普通模式跳过并声明范围 ----------------------
-function preflight() {
-  const problems = []
-  if (!runtimePath) problems.push('未设置 DSH_RUNTIME_PATH（未提供宿主运行时，无法解析宿主提供的对等依赖）')
-  else if (!existsSync(runtimePath)) problems.push(`DSH_RUNTIME_PATH 不存在：${runtimePath}`)
-  if (!entryPath) problems.push('未设置 GR_DELIVERY_ENTRY（未指向交付入口 dist/index.js）')
-  else if (!existsSync(entryPath)) problems.push(`GR_DELIVERY_ENTRY 不存在：${entryPath}`)
-  else if (!pkgRoot) problems.push(`无法从入口定位包的 dist/ 根：${entryPath}`)
-  else {
-    const missing = REQUIRED_ARTIFACTS.filter((rel) => !existsSync(join(pkgRoot, rel)))
-    if (missing.length) problems.push(`交付产物缺少文件：${missing.join(', ')}`)
-  }
-  return problems
-}
-
-const problems = preflight()
-// 显式核验模式：前置条件问题直接失败（在模块加载期抛出，node --test 记为失败）。
-if (REQUIRE && problems.length) {
-  throw new Error(`已安装产物核验（GR_DELIVERY_REQUIRE=1）前置条件不满足：\n- ${problems.join('\n- ')}`)
-}
-// 普通模式：环境缺失即带范围说明跳过，不计为通过。
-const skip = problems.length ? `${problems.join('；')}（普通测试无环境跳过：覆盖范围=进程内真实运行时组合 + 合成工具，不覆盖实例启动/GUI）` : undefined
-
-// ---- 宿主对等依赖解析：仿 DSH loader，把插件对等依赖解析到宿主真实副本 ------------
-// 只拦截"由给定入口所在包根目录下的模块"发起的对等依赖导入：以入口推导的包根规范化
-// 成 file URL 前缀做路径边界判断，而不是匹配任意名为 dsh-guardrails 的目录。绝不改动
-// 运行时包或其它安装目录的解析。
-function packageUrlPrefix(root) {
-  const url = pathToFileURL(root.endsWith('/') ? root : `${root}/`).href
-  return url.endsWith('/') ? url : `${url}/`
-}
-
-function installPeerResolution(root) {
-  if (!runtimePath || !root) return
-  const host = createRequire(realpathSync(runtimePath))
-  const peerSet = new Set(PEERS)
-  const boundary = packageUrlPrefix(realpathSync(root))
-  registerHooks({
-    resolve(id, context, next) {
-      const parent = context.parentURL
-      if (peerSet.has(id) && typeof parent === 'string' && parent.startsWith(boundary)) {
-        return { url: pathToFileURL(host.resolve(id)).href, shortCircuit: true }
-      }
-      return next(id, context)
-    },
-  })
-}
+const host = resolveHostContext({ entry: entryPath, runtime: runtimePath })
+const { skip } = settle(host.problems, {
+  label: '已安装产物核验',
+  scope: '进程内真实运行时组合 + 合成工具，不覆盖实例启动/GUI',
+})
 
 let gate
 let gateImportError
 if (!skip) {
   try {
-    installPeerResolution(pkgRoot)
-    gate = await import(pathToFileURL(entryPath).href)
+    installPeerResolution({ runtime: runtimePath, pkgRoot: host.pkgRoot })
+    gate = await import(pathToFileURL(host.hostEntry).href)
   } catch (error) {
     gateImportError = error
   }
