@@ -90,7 +90,7 @@ function deps() {
     collectEvidence: (analysis) => ({ analysis, inventory: { fingerprint: 'fp-1' } }),
     decide: () => VERDICT,
     renderDecision,
-    readPolicy: () => normalizePolicy({ askTimeoutMs: 120000 }),
+    readEffectiveConfig: () => ({ policy: normalizePolicy({ askTimeoutMs: 120000 }), domainPacks: [] }),
     isProtectedPath: () => false,
   }
 }
