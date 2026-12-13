@@ -347,6 +347,10 @@ export function matchDeclarative(rule: CommandRule, input: MatchInput): MatchOut
   const caseInsensitiveTokens = spec.caseInsensitiveTokens === true
   const args = input.args
 
+  // 裸 `--` 之后的操作数语义由各工具自行解释，声明式匹配器无法证明其能力边界，
+  // 故对该形态一律延迟，交由同一规则包的语义处理器处理（不在此猜测）。
+  if (args.includes('--')) return { status: 'deferred', ruleId: rule.id, reason: 'end-of-options' }
+
   if (matchesPreview(args, spec.previewFlags ?? [], caseInsensitiveFlags) !== null) {
     return { status: 'preview', ruleId: rule.id }
   }

@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { NativeRegistry, createNativeRegistry, pulumiPack, terraformPack } from '../dist/src/adapter/analysis/native/index.js'
 import { matchNativeCommand } from '../dist/src/adapter/analysis/native/dispatch.js'
+import { resolveRemoteCommand } from '../dist/src/adapter/analysis/commands-remote.js'
 
 const BASE = { registry: createNativeRegistry(['native.terraform', 'native.pulumi']), dialect: 'posix', domain: 'host', context: { domain: 'host' } }
 
@@ -94,10 +95,19 @@ test('terraform/pulumi 与旧处理器事实仍等价（去硬编码不改变事
     assert.equal(outcome.facts[0].target.kind, 'unknown')
     assert.equal(outcome.facts[0].target.reason, 'remote-target')
   }
-  assert.equal(
-    matchNativeCommand({ ...BASE, program: 'terraform', args: ['state', 'rm', '--', 'x'] }).kind,
-    'unhandled',
-  )
+  // `--` 形态经注册表的受信任处理器处理（单次分派），仍产出与基线一致的删除事实。
+  const endOfOpts = matchNativeCommand({ ...BASE, program: 'terraform', args: ['state', 'rm', '--', 'x'] })
+  assert.equal(endOfOpts.kind, 'hit')
+  assert.equal(endOfOpts.facts.length, 1)
+  assert.equal(endOfOpts.facts[0].target.kind, 'unknown')
+  assert.equal(endOfOpts.facts[0].target.knownScope[0], 'terraform state rm x')
+})
+
+test('通用分派不再识别试点程序名，试点只经注册表处理', () => {
+  // 试点程序已移出远程目录：resolveRemoteCommand 不再识别它们。
+  for (const name of ['terraform', 'pulumi']) {
+    assert.equal(resolveRemoteCommand(name, ['destroy'], { context: { domain: 'host' }, origin: {} }, { operation() {}, candidate() {} }), false)
+  }
 })
 
 // 保持对 pack 引用的静态可达性（避免未使用告警并锁定两包仍在随附集合内）。

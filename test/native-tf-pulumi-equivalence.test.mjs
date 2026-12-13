@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { resolveRemoteCommand } from '../dist/src/adapter/analysis/commands-remote.js'
+import { pulumiCommand, terraformCommand } from '../dist/src/adapter/analysis/commands-remote.js'
 import {
   NativeRegistry,
   createNativeRegistry,
@@ -30,7 +30,8 @@ function project(fact) {
 /** Facts emitted by the existing trusted handler for the same argv. */
 function existingFacts(program, args) {
   const facts = []
-  resolveRemoteCommand(program, args, { context: CONTEXT, origin: ORIGIN, condition: 'certain' }, {
+  const handler = program === 'terraform' ? terraformCommand : pulumiCommand
+  handler(args, { context: CONTEXT, origin: ORIGIN, condition: 'certain' }, {
     operation(action, target, options = {}) {
       facts.push(project({
         action,
@@ -41,8 +42,6 @@ function existingFacts(program, args) {
       }))
     },
     candidate() {},
-    gap() {},
-    child() {},
   })
   return facts
 }

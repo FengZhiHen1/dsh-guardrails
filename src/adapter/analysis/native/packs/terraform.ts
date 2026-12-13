@@ -9,7 +9,8 @@
 // 行为（不产出事实、放行），默认覆盖不受影响。
 
 import type { CommandRule, Pack, PolicyRule, SemanticAnalyzer } from '../types.js'
-import { delegateRemote } from './delegate.js'
+import { runTrustedHandler } from './trusted-handler.js'
+import { terraformCommand } from '../../commands-remote.js'
 import { TERRAFORM_HELP_VERSION_FLAGS as HELP_VERSION } from '../../flags-data.js'
 
 const DIALECTS = ['posix', 'powershell', 'cmd', 'unknown'] as const
@@ -155,8 +156,8 @@ export function createTerraformAnalyzer(): SemanticAnalyzer {
   return {
     category: 'semantic-analyzer',
     id: 'native.terraform.handler',
-    description: 'Delegates complex terraform forms to the existing commands-remote handler.',
+    description: 'Runs the trusted terraform handler for forms declarative rules defer.',
     program: 'terraform',
-    analyze: (input) => delegateRemote('terraform', input),
+    analyze: (input) => runTrustedHandler(terraformCommand, input),
   }
 }
