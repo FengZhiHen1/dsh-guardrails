@@ -41,24 +41,6 @@ const REQUIRED_ARTIFACTS = [
   'cordis.patch.yml',
 ]
 
-// ---- 前置条件判定：显式模式失败，普通模式跳过并声明范围 ----------------------
-function preflight() {
-  const problems = []
-  if (!runtimePath) problems.push('未设置 DSH_RUNTIME_PATH（未提供宿主运行时，无法解析宿主提供的对等依赖）')
-  else if (!existsSync(runtimePath)) problems.push(`DSH_RUNTIME_PATH 不存在：${runtimePath}`)
-  if (!entryPath) problems.push('未设置 GR_DELIVERY_ENTRY（未指向交付入口 dist/index.js）')
-  else if (!existsSync(entryPath)) problems.push(`GR_DELIVERY_ENTRY 不存在：${entryPath}`)
-  else {
-    const pkgRoot = packageRootOf(entryPath)
-    if (!pkgRoot) problems.push(`无法从入口定位包的 dist/ 根：${entryPath}`)
-    else {
-      const missing = REQUIRED_ARTIFACTS.filter((rel) => !existsSync(join(pkgRoot, rel)))
-      if (missing.length) problems.push(`交付产物缺少文件：${missing.join(', ')}`)
-    }
-  }
-  return problems
-}
-
 // 由入口路径推导已安装包根：入口必须在 <pkgRoot>/dist/index.js。
 function packageRootOf(entry) {
   const normalized = entry.replace(/\\/g, '/')
@@ -67,6 +49,24 @@ function packageRootOf(entry) {
   if (index < 0) return undefined
   const root = normalized.slice(0, index)
   return root || undefined
+}
+
+// 包根只由给定入口推导，供前置检查与 peer 解析共用同一份，避免路径/包不一致。
+const pkgRoot = entryPath ? packageRootOf(entryPath) : undefined
+
+// ---- 前置条件判定：显式模式失败，普通模式跳过并声明范围 ----------------------
+function preflight() {
+  const problems = []
+  if (!runtimePath) problems.push('未设置 DSH_RUNTIME_PATH（未提供宿主运行时，无法解析宿主提供的对等依赖）')
+  else if (!existsSync(runtimePath)) problems.push(`DSH_RUNTIME_PATH 不存在：${runtimePath}`)
+  if (!entryPath) problems.push('未设置 GR_DELIVERY_ENTRY（未指向交付入口 dist/index.js）')
+  else if (!existsSync(entryPath)) problems.push(`GR_DELIVERY_ENTRY 不存在：${entryPath}`)
+  else if (!pkgRoot) problems.push(`无法从入口定位包的 dist/ 根：${entryPath}`)
+  else {
+    const missing = REQUIRED_ARTIFACTS.filter((rel) => !existsSync(join(pkgRoot, rel)))
+    if (missing.length) problems.push(`交付产物缺少文件：${missing.join(', ')}`)
+  }
+  return problems
 }
 
 const problems = preflight()
@@ -78,14 +78,23 @@ if (REQUIRE && problems.length) {
 const skip = problems.length ? `${problems.join('；')}（普通测试无环境跳过：覆盖范围=进程内真实运行时组合 + 合成工具，不覆盖实例启动/GUI）` : undefined
 
 // ---- 宿主对等依赖解析：仿 DSH loader，把插件对等依赖解析到宿主真实副本 ------------
-// 只在已安装包的导入（parentURL 含 dsh-guardrails/）内生效，绝不改动运行时包自身的解析。
-function installPeerResolution() {
-  if (!runtimePath) return
+// 只拦截"由给定入口所在包根目录下的模块"发起的对等依赖导入：以入口推导的包根规范化
+// 成 file URL 前缀做路径边界判断，而不是匹配任意名为 dsh-guardrails 的目录。绝不改动
+// 运行时包或其它安装目录的解析。
+function packageUrlPrefix(root) {
+  const url = pathToFileURL(root.endsWith('/') ? root : `${root}/`).href
+  return url.endsWith('/') ? url : `${url}/`
+}
+
+function installPeerResolution(root) {
+  if (!runtimePath || !root) return
   const host = createRequire(realpathSync(runtimePath))
   const peerSet = new Set(PEERS)
+  const boundary = packageUrlPrefix(realpathSync(root))
   registerHooks({
     resolve(id, context, next) {
-      if (peerSet.has(id) && context.parentURL?.includes('dsh-guardrails/')) {
+      const parent = context.parentURL
+      if (peerSet.has(id) && typeof parent === 'string' && parent.startsWith(boundary)) {
         return { url: pathToFileURL(host.resolve(id)).href, shortCircuit: true }
       }
       return next(id, context)
@@ -97,7 +106,7 @@ let gate
 let gateImportError
 if (!skip) {
   try {
-    installPeerResolution()
+    installPeerResolution(pkgRoot)
     gate = await import(pathToFileURL(entryPath).href)
   } catch (error) {
     gateImportError = error
