@@ -266,12 +266,15 @@ export function installGate(
    */
   const confirmationRecords = new WeakMap<Execution, ConfirmedGrant>()
   const lifetime = new AbortController()
-  ctx.effect(() => () => {
+  // Cordis 卸载会 await 本 disposer（`_unload` → `await runDisposable(dispose)`），故这里用
+  // 直接 async 释放：先同步中止在途分析，再 await 分析器释放；释放失败只记录固定安全文本，
+  // 既不回显原始错误，也不把拒绝交给宿主（否则宿主 `logger.error` 会打印原始错误）。
+  ctx.effect(() => async () => {
     lifetime.abort(new Error('guardrails: plugin unloaded'))
     try {
-      analyzer.dispose()
-    } catch (error) {
-      ctx.logger?.warn?.(`guardrails: analyzer disposal failed: ${safeMessage(error)}`)
+      await analyzer.dispose()
+    } catch {
+      ctx.logger?.warn?.('guardrails: analyzer disposal failed')
     }
   })
 
@@ -1467,14 +1470,5 @@ function confirmationNotice(record: ConfirmedGrant | null | undefined): Record<s
     role: 'user',
     content: [{ type: 'text', text }],
     source: { kind: 'dsh-guardrails', form: 'notice', summary },
-  }
-}
-
-/** 用于拆除日志的有界、不抛出的消息提取。 */
-function safeMessage(error: unknown): string {
-  try {
-    return error instanceof Error ? error.message : String(error)
-  } catch {
-    return 'unprintable error'
   }
 }
