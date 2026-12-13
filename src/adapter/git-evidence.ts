@@ -16,20 +16,9 @@
 // 解析出 `{ stdout }`（或拒绝），因此超时与无法解析输出的路径无需依赖挂起的进程即可测试。
 // 默认 runner 以净化后的环境、有界超时与有界输出缓冲区启动 `git`。
 
-import { createGitEnvironment, gitTimeoutRemaining, runGitCli } from './evidence/git-runner.js'
+import { createGitEnvironment, runGitProbe, type GitRun, type ProbeResult } from './evidence/git-runner.js'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-
-/** 注入的 git runner（测试用）；默认 runner 启动 git。 */
-type GitRun = (argv: string[], options: { timeout: number }) => Promise<{ stdout?: unknown }>
-
-/** 一次探测结果：ok 并带 stdout，或失败并带可选数字 code / deadline 标志。 */
-interface ProbeResult {
-  ok: boolean
-  stdout?: string
-  code?: number | null
-  deadline?: boolean
-}
 
 /** evidence 层消费的 worktree 移除判定。 */
 export type WorktreeVerdict =
@@ -101,34 +90,24 @@ function gitEnv(): NodeJS.ProcessEnv {
 }
 
 /**
- * 由共享计划截止时间推导的逐调用超时。当截止时间已过时返回 0（调用方在不启动 git 的情况下
- * 报告 `unknown`）。
+ * 运行一次有界只读 git 探测。返回 `{ ok:true, stdout }` 或 `{ ok:false, code, deadline }`。
+ * 委托共享 `runGitProbe`：真实路径以净化环境、有界超时/缓冲与取消信号启动 `git`，注入
+ * `run` 时改由它提供 stdout——两条路径共享同一注入契约与有界执行语义（不再各自实现）。
  */
-function callTimeout(deadlineAt?: number): number {
-  return gitTimeoutRemaining(deadlineAt, GIT_TIMEOUT_MS, { zeroWhenExpired: true })
-}
-
-/**
- * 运行一次 git 探测。返回 `{ ok:true, stdout }` 或 `{ ok:false, code, deadline }`，
- * 其中 `code` 是数字退出码（当仓库以非零状态应答时），`deadline` 标记已过期的截止时间。
- * 注入：当 `run` 是函数时，它接收 git argv 并提供 stdout。
- */
-async function probe(run: GitRun | undefined, argv: string[], deadlineAt?: number): Promise<ProbeResult> {
-  const timeout = callTimeout(deadlineAt)
-  if (timeout === 0) return { ok: false, code: null, deadline: true }
-  try {
-    let stdout
-    if (typeof run === 'function') {
-      stdout = (await run(argv, { timeout })).stdout
-    } else {
-      stdout = await runGitCli(argv, { timeout, maxBuffer: GIT_MAX_BUFFER, env: gitEnv() })
-    }
-    return { ok: true, stdout: typeof stdout === 'string' ? stdout : String(stdout ?? '') }
-  } catch (error) {
-    const err = error as { code?: unknown }
-    const code = typeof err.code === 'number' ? err.code : null
-    return { ok: false, code, deadline: false }
-  }
+function probe(
+  run: GitRun | undefined,
+  argv: string[],
+  deadlineAt: number | undefined,
+  signal: AbortSignal | undefined,
+): Promise<ProbeResult> {
+  return runGitProbe(argv, {
+    deadlineAt,
+    signal,
+    run,
+    timeoutCapMs: GIT_TIMEOUT_MS,
+    maxBuffer: GIT_MAX_BUFFER,
+    env: gitEnv(),
+  })
 }
 
 /** 非空输出行，且不修改它们（porcelain 前缀是有意义的）。 */
@@ -218,6 +197,7 @@ function parseWorktreeList(stdout: unknown): WorktreeEntry[] | null {
  * @param {string} input.cwd  命令运行所在的仓库目录。
  * @param {string} input.path  命令行给出的 worktree 路径（相对或绝对）。
  * @param {number} [input.deadlineAt]
+ * @param {AbortSignal} [input.signal]
  * @param {Function} [input.run]
  * @returns {Promise<
  *   {kind:'count', count:number} |
@@ -228,11 +208,19 @@ export async function gitWorktreeRemoveDecision({
   cwd,
   path: targetPath,
   deadlineAt,
+  signal,
   run,
-}: { cwd?: string; path?: string; deadlineAt?: number; run?: GitRun } = {}): Promise<WorktreeVerdict> {
+}: {
+  cwd?: string
+  path?: string
+  deadlineAt?: number
+  signal?: AbortSignal
+  run?: GitRun
+} = {}): Promise<WorktreeVerdict> {
   if (typeof cwd !== 'string' || cwd.trim() === '') {
     throw new TypeError('guardrails: gitWorktreeRemoveDecision requires a cwd string')
   }
+  if (signal?.aborted) throw signal.reason ?? new Error('guardrails: evidence cancelled')
   if (typeof targetPath !== 'string' || targetPath.trim() === '') {
     return unknown('worktree-path-missing')
   }
@@ -247,7 +235,7 @@ export async function gitWorktreeRemoveDecision({
   const targetKey = comparisonKey(await canonical(targetAbs))
 
   // 2. 它必须是已注册的链接 worktree，未锁定，且不是当前/主 worktree。
-  const list = await probe(run, ['-C', cwd, 'worktree', 'list', '--porcelain'], deadlineAt)
+  const list = await probe(run, ['-C', cwd, 'worktree', 'list', '--porcelain'], deadlineAt, signal)
   if (!list.ok) return unknown(list.deadline ? 'deadline' : 'worktree-list-failed')
   const entries = parseWorktreeList(list.stdout)
   if (!entries || entries.length === 0) return unknown('worktree-list-unparseable')
@@ -261,7 +249,7 @@ export async function gitWorktreeRemoveDecision({
   if (entry.locked) return { kind: 'deny', reason: 'locked' }
   if (entry.bare) return unknown('worktree-bare')
 
-  const ownTop = await probe(run, ['-C', cwd, 'rev-parse', '--show-toplevel'], deadlineAt)
+  const ownTop = await probe(run, ['-C', cwd, 'rev-parse', '--show-toplevel'], deadlineAt, signal)
   if (!ownTop.ok) return unknown(ownTop.deadline ? 'deadline' : 'worktree-toplevel-failed')
   const ownTopRaw = (ownTop.stdout ?? '').trim()
   if (ownTopRaw === '') return unknown('worktree-toplevel-unavailable')
@@ -271,7 +259,7 @@ export async function gitWorktreeRemoveDecision({
   if (index === 0) return { kind: 'deny', reason: 'main-worktree' }
 
   // 3. detached HEAD 无法归因于某个分支：拒绝。
-  const head = await probe(run, ['-C', targetAbs, 'symbolic-ref', '-q', 'HEAD'], deadlineAt)
+  const head = await probe(run, ['-C', targetAbs, 'symbolic-ref', '-q', 'HEAD'], deadlineAt, signal)
   if (!head.ok) {
     if (head.deadline) return unknown('deadline')
     // 退出状态 1 表示“不是符号引用”（detached）；其他任何情况都是 unknown。
@@ -280,7 +268,7 @@ export async function gitWorktreeRemoveDecision({
   }
 
   // 4. 对非忽略条目零容忍。
-  const status = await probe(run, ['-C', targetAbs, 'status', '--porcelain', '-unormal'], deadlineAt)
+  const status = await probe(run, ['-C', targetAbs, 'status', '--porcelain', '-unormal'], deadlineAt, signal)
   if (!status.ok) return unknown(status.deadline ? 'deadline' : 'worktree-status-failed')
   const dirty = outputLines(status.stdout)
   if (dirty.some((line) => !line.startsWith('!!'))) {
@@ -292,6 +280,7 @@ export async function gitWorktreeRemoveDecision({
     run,
     ['-C', targetAbs, 'status', '--porcelain', '-unormal', '--ignored=matching'],
     deadlineAt,
+    signal,
   )
   if (!ignoredStatus.ok) return unknown(ignoredStatus.deadline ? 'deadline' : 'worktree-status-failed')
 

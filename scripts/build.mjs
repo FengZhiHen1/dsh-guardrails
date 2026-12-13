@@ -16,6 +16,7 @@ import { spawnSync } from 'node:child_process'
 import { cpSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { generateClientPresetData } from './gen-client-preset-data.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const dist = join(root, 'dist')
@@ -48,5 +49,9 @@ cpSync(join(root, 'vendor'), join(dist, 'vendor'), { recursive: true })
 // 按原字节复制，让发布的客户端保留作者写就的确切字节（编译会注入 "use strict"
 // 并重排内嵌的 CSS/文本）。
 cpSync(join(root, 'src', 'client'), join(dist, 'src', 'client'), { recursive: true })
+
+// 构建期把设置页的预设/领域包数据从单一权威（dist/src/core/presets.js）生成进
+// 已复制的客户端 bundle，消除手写重复表与 presets.ts 漂移（Issue #7 §9）。
+await generateClientPresetData({ dist })
 
 console.error('Built dist/ (compiled sources + runtime assets).')

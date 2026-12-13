@@ -79,6 +79,33 @@ test('settings 渲染预设选择器与领域包开关，带双语文案', () =>
   assert.ok(source.includes('Domain-recognition packs'))
 })
 
+test('settings 的预设/领域包数据由 presets.ts 单一权威构建期派生（无手写漂移）', async () => {
+  // 取出构建期注入的 markers 数据块，在隔离 VM 中求值，与 src/core/presets.ts 权威逐项比对。
+  const start = source.indexOf('/* @guardrails-preset-data:start */')
+  const end = source.indexOf('/* @guardrails-preset-data:end */')
+  assert.ok(start >= 0 && end > start, '客户端 bundle 必须含预设数据 markers 区')
+  const block = source.slice(start, end)
+  const exported = {}
+  vm.runInNewContext(`${block}\n;globalThis.__data = { PRESET_NAMES, PRESET_PACK_DEFAULTS, PRESET_LABEL_KEYS, DOMAIN_PACKS }`, { globalThis: exported })
+  const data = exported.__data
+
+  const core = await import('../dist/src/core/presets.js')
+  assert.deepEqual(plain(data.PRESET_NAMES), [...core.PRESET_NAMES], '预设名清单与 presets.ts 一致')
+  const expectedDefaults = {}
+  for (const name of core.PRESET_NAMES) expectedDefaults[name] = [...core.PRESETS[name].domainPacks]
+  assert.deepEqual(plain(data.PRESET_PACK_DEFAULTS), expectedDefaults, '各预设默认领域包与 presets.ts 一致')
+  assert.deepEqual(
+    plain(data.DOMAIN_PACKS).map((pack) => pack.id),
+    [...core.KNOWN_DOMAIN_PACKS],
+    '领域包清单与 presets.ts 的 KNOWN_DOMAIN_PACKS 一致',
+  )
+  // 派生的标签键必须在客户端 zh/en 两套字典中都存在（字典在 settings 源内，不在 locale 清单），
+  // 避免生成后出现无文案的键。每种语言各出现一次，故按出现次数 ≥ 2 断言双语齐全。
+  const occurrences = (needle) => source.split(needle).length - 1
+  for (const key of Object.values(plain(data.PRESET_LABEL_KEYS))) assert.ok(occurrences(`${key}: `) >= 2, `${key} 需在 zh/en 双语字典中`)
+  for (const pack of plain(data.DOMAIN_PACKS)) assert.ok(occurrences(`${pack.labelKey}: `) >= 2, `${pack.labelKey} 需在 zh/en 双语字典中`)
+})
+
 test('settings 从部分或过时的已提供区段推导安全草稿', () => {
   assert.deepEqual(plain(plugin.toDraft({})), { files: '', builtin: true, alwaysAsk: true, seconds: '120', preset: 'standard', domainPacks: { 'native.terraform': false, 'native.pulumi': false } })
   assert.deepEqual(plain(plugin.toDraft({ sensitiveFiles: [1, '/ok'], builtinSensitiveAsk: 'no', askTimeoutMs: -5 })), { files: '/ok', builtin: true, alwaysAsk: true, seconds: '120', preset: 'standard', domainPacks: { 'native.terraform': false, 'native.pulumi': false } })
