@@ -3,9 +3,12 @@
 // 守护 `pnpm pack`/`pnpm publish` 依赖的 bundle 契约：
 //   1. 每个 `exports` 目标都解析到真实文件（含 `*` 通配）；
 //   2. 实际打包的文件与声明的 `files` 列表一致，且排除绝不应发布的源码
-//      （spike/、verify/、tmp/、test/ …）；
+//      （spike/、verify/、tmp/、test/、docs/ 维护档等）；
 //   3. vendor 的 shfmt 二进制与其清单里的校验和一致；
-//   4. `typescript` 保持为运行时依赖（AST 分析器会在运行时加载它）。
+//   4. `typescript` 保持为运行时依赖（AST 分析器会在运行时加载它）；
+//   5. 发布包只含用户必要文档（README/LICENSE/CHANGELOG）；维护档、历史变更与
+//      验证快照（docs/decisions、docs/verification、docs/technical-details 等）不进包；
+//      包内 markdown 的相对链接必须解析到包内文件，避免产物断链。
 //
 // 本检查只读：`pnpm pack --dry-run` 不会写出 tarball。
 import { spawnSync } from 'node:child_process'
@@ -83,6 +86,7 @@ const requiredInPack = [
   'dist/src/adapter/analysis/program/python-ast-helper.py',
   'cordis.patch.yml',
   'icon.svg',
+  'CHANGELOG.md',
   'locale/en.json',
   'locale/zh.json',
   'dist/vendor/shfmt/manifest.json',
@@ -100,15 +104,50 @@ const leakedSources = packPaths.filter(
 )
 check(leakedSources.length === 0, `packed file must not leak sources: ${leakedSources.join(', ')}`)
 
-const forbiddenPrefixes = ['spike/', 'verify/', 'tmp/', 'test/', 'reports/', '.github/', 'scripts/', 'node_modules/']
+const forbiddenPrefixes = [
+  'spike/',
+  'verify/',
+  'tmp/',
+  'test/',
+  'reports/',
+  'docs/',
+  '.github/',
+  'scripts/',
+  'node_modules/',
+]
 for (const filePath of packPaths) {
   check(!forbiddenPrefixes.some((prefix) => filePath.startsWith(prefix)), `packed file must be excluded: ${filePath}`)
 }
 for (const entry of declared) {
   check(
-    !/^(spike|verify|tmp|test|reports|\.github|scripts)\//.test(entry),
+    !/^(spike|verify|tmp|test|reports|docs|\.github|scripts)\//.test(entry),
     `package.json "files" must not include: ${entry}`,
   )
+}
+
+// --- 5. 发布包只含用户必要文档；包内 markdown 的相对链接必须解析到包内文件 ---------
+// 用户面向的文档只有根目录 README（由 npm 自动包含）、LICENSE 与显式声明的
+// CHANGELOG.md；维护档（docs/decisions、docs/verification 等）不进包。任何随包
+// markdown 的相对链接都必须指向包内文件，否则发布产物会出现断链。
+const shippedMarkdown = packPaths.filter((filePath) => filePath.endsWith('.md'))
+const packPathSet = new Set(packPaths)
+for (const mdPath of shippedMarkdown) {
+  const abs = path.join(root, mdPath)
+  if (!existsSync(abs)) continue
+  const text = readFileSync(abs, 'utf8')
+  const linkRe = /\[[^\]]*\]\(([^)]+)\)/g
+  let match
+  while ((match = linkRe.exec(text))) {
+    let target = match[1].trim()
+    if (/^(https?:|mailto:|#)/.test(target)) continue
+    target = decodeURIComponent(target.split('#')[0])
+    if (!target) continue
+    const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(mdPath), target))
+    check(
+      packPathSet.has(resolved),
+      `shipped markdown link target is not in the package (would be broken for package users): ${mdPath} -> ${target}`,
+    )
+  }
 }
 
 // --- 3. vendor/shfmt 校验和与清单一致 ----------------------------------------

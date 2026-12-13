@@ -10,7 +10,7 @@
 //   盘存，以及针对不透明 `domain: 'fs'` 目标的 fsProvider.stat。没有任何东西修改文件系统；
 //   被分析的命令文本是数据，绝不执行。
 // - 域隔离：宿主机探测只对 `domain: 'host'` 且声明平台与宿主机匹配的操作作答。`domain: 'fs'`
-//   目标保持不透明（除非存在已校验的宿主机映射，否则不做宿主机探测——本切片未接线任何映射）。
+//   目标保持不透明（除非存在已校验的宿主机映射，否则不做宿主机探测——目前未接线任何映射）。
 //   其他域（WSL……）被记录为未探测。
 // - 保护匹配是注入的（`isProtectedPath(path, policy, platform)`）；适配器绝不自行编造受保护
 //   列表，缺失注入是显式阶段问题，绝不是静默的“没有任何东西受保护”。
@@ -320,7 +320,7 @@ async function collect({
   // 稍后删除会移除的条目。失效判定是 SCOPE 限定的：只有当写入的已知范围可能与删除的已知范围
   // 重叠（精确路径、pattern 基准与子树根、任一方向的包含）时才适用。无法解析范围的写入是真实
   // 不确定性并失败关闭：它可能影响稍后的删除，因此稍后的盘存被标记为 unknown（有意为之，不是
-  // I/O 失败），且每个受影响的操作记录一条 issue（架构重构设计 stage 5: 记录受影响的操作和原因）。
+  // I/O 失败）。每个受影响的操作都要记录原因。
   const MUTATING = MUTATING_ACTIONS
   const writeScopes: ScopeLike[] = []
   const scopesOverlap = (write: ScopeLike, del: ScopeLike): boolean => scopesOverlapWith(write, del, ctx.windows)
@@ -366,7 +366,7 @@ async function collect({
   // 目录级可重建证据在遍历之后于同一个共享状态上运行：合格目录只报告一次，并涵盖其逐文件记录。
   grantDirectoryExemptions(state, ctx)
 
-  // #10：把每个操作的证据层展示范围补充作为独立观测交付（与分析事实索引对齐），不改写分析事实。
+  // 把每个操作的证据层展示范围补充作为独立观测交付（与分析事实索引对齐），不改写分析事实。
   const operationScopes = analysis.operations.map((operation) => [
     ...(state.operationScopes.get(operation as object) ?? []),
   ])

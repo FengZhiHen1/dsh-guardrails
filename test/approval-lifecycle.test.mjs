@@ -423,6 +423,24 @@ test('自保护：批准后最终守卫按同一身份消费一次并放行，�
   assert.match(guard(exec).reason, /SELFPROTECT_UNAUTHORIZED/, '授权被一次性消费，二次分发拒绝')
 })
 
+test('自保护：安装来源、版本或构建权限改变时，原授权不能继续使用', async () => {
+  for (const change of [
+    { target: 'npm:dsh-guardrails@2' },
+    { registry: 'https://other.invalid' },
+    { approvedBuilds: ['example'] },
+    { enabled: false },
+  ]) {
+    const { pre, guard } = mount({ services: { approval: approvalService(['allowed-once']) }, deps: makeDeps() })
+    const exec = execution({ name: 'plugin_manager', args: { action: 'install_bundle', target: 'npm:dsh-guardrails@1' } })
+    assert.equal((await pre(exec, async () => ({ kind: 'allow' }))).kind, 'allow')
+    const approved = exec.arguments
+    exec.arguments = { ...approved, ...change }
+    assert.match(guard(exec)?.reason ?? '', /SELFPROTECT_UNAUTHORIZED/)
+    exec.arguments = approved
+    assert.match(guard(exec)?.reason ?? '', /SELFPROTECT_UNAUTHORIZED/)
+  }
+})
+
 test('自保护：未经审批的削弱调用在最终守卫被拒（前置短路无效）', async () => {
   const deps = makeDeps()
   const { guard } = mount({ services: {}, deps })

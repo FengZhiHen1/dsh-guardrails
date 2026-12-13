@@ -15,10 +15,10 @@ import { createShellAnalyzer } from '../dist/src/adapter/analysis/shell.js';
 import { resolveCommand } from '../dist/src/adapter/analysis/commands.js';
 import { createShellParsers } from '../dist/src/adapter/parsers/index.mjs';
 
-/** Create an analyzer plus an emitter recorder for one test. The analyzer's
- * parser pool is disposed when the test finishes so no helper process or stdio
- * handle outlives the test file (otherwise `node --test` never sees the child
- * test process exit). */
+/** 为一个测试创建分析器与 emitter 记录器。分析器的
+ * 解析器池在测试结束时释放，使任何 helper 进程或 stdio
+ * 句柄都不会比测试文件存活更久（否则 `node --test` 永远不会看到子
+ * 测试进程退出）。 */
 function harness(t, options = {}) {
   const calls = { command: [], operation: [], child: [], gap: [], candidate: [], steps: 0, order: [] };
   const env = {

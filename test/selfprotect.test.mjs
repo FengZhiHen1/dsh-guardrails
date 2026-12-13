@@ -1,4 +1,4 @@
-// Issue #9 阶段 B 的进程内测试：对
+// 进程内测试：针对
 // `plugin_manager` 工具向量的最小自我保护。裸 Node、合成且无害：伪造的 Cordis
 // 上下文、注入的伪造分析管道，以及合成工具调用。不启动 DSH
 // 实例、不写 profile、不运行真实工具主体。
@@ -93,8 +93,7 @@ function fakeDeps({ policy = { askTimeoutMs: 50, alwaysAsk: true }, verdict = { 
     },
     decide() { return verdict },
     renderDecision,
-    readPolicy() { return policy },
-    readEffectiveConfig() { return { policy } },
+    readEffectiveConfig() { return { policy, domainPacks: [] } },
     isProtectedPath() { return false },
   }
 }
@@ -122,8 +121,8 @@ function exec({ name = 'plugin_manager', args, signal } = {}) {
   }
 }
 
-/** Install the gate and return a runner that invokes the pre-execute listener and
- * reports whether the downstream `next()` (dispatch path) was reached. */
+/** 安装门禁并返回一个 runner，它调用 pre-execute 监听器并
+ * 报告是否触达了下游 `next()`（派发路径）。 */
 function mount(opts = {}) {
   const { ctx, state } = fakeCtx(opts)
   const deps = fakeDeps(opts)
@@ -224,6 +223,40 @@ test('selfprotect ①：允许一次恰好放行本次 plugin_manager 调用', a
   assert.equal(again.decision.kind, 'allow')
   assert.equal(requests.length, 2)
   assert.ok(state.effects.length >= 1)
+})
+
+test('selfprotect：有效配置快照无效时自保护失败关闭（拒绝，不放行）', async () => {
+  const { ctx, state } = fakeCtx({
+    services: { approval: { config: { policy: 'ask' }, request: async () => 'allowed-once' } },
+  })
+  installGate(ctx, {
+    analyzer: {
+      async analyze() {
+        return { status: 'complete', operations: [], candidates: [], gaps: [] }
+      },
+      dispose() {},
+    },
+    collectEvidence(analysis) {
+      return { analysis, inventory: { fingerprint: 'fp-1' } }
+    },
+    decide() {
+      return { kind: 'allow' }
+    },
+    renderDecision,
+    // 无效快照：domainPacks 非字符串数组。自保护需读策略，应失败关闭而非放行。
+    readEffectiveConfig: () => ({ policy: { askTimeoutMs: 50, alwaysAsk: true }, domainPacks: 'not-an-array' }),
+    isProtectedPath: () => false,
+  })
+  let nexted = false
+  const decision = await preExecuteOf(state)(
+    exec({ args: { action: 'set_plugin', target: 'guardrails', enabled: false } }),
+    async () => {
+      nexted = true
+      return { kind: 'allow' }
+    },
+  )
+  assert.equal(decision.kind, 'deny', '无效快照下自保护必须拒绝')
+  assert.equal(nexted, false, '无效快照下绝不放行弱化调用')
 })
 
 test('selfprotect ①：被拒绝的确认以 0 派发拒绝', async () => {

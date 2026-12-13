@@ -165,8 +165,9 @@ export function apply(ctx: HostCtx, config: unknown = {}) {
     parsePatch,
     renderDecision,
     readEffectiveConfig() {
-      // 调用级有效配置快照：策略与可选领域包集合一并交给门禁，使领域包启停真正
-      // 改变分析（原生注册表只查询已启用的包）并贯通到判定；审批后复查再次读取。
+      // 门禁唯一的配置读取缝隙：策略与可选领域包集合来自同一次解析（唯一默认/校验来源），
+      // 使领域包启停真正改变分析（原生注册表只查询已启用的包）并贯通到判定；审批后复查
+      // 再次读取以取得调用期最新值。
       const effective = readEffective()
       return { policy: effective.policy, domainPacks: effective.domainPacks }
     },

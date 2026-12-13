@@ -54,7 +54,7 @@
   "files": [
     "dist/",
     "icon.svg",
-    "docs/",
+    "CHANGELOG.md",
     "locale/",
     "cordis.patch.yml"
   ],

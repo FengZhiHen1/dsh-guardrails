@@ -1,5 +1,7 @@
 # dsh-guardrails 测试强度审计报告
 
+> **历史快照，非当前事实。** 本文件针对审计基线 HEAD `cd6bd85`（复验 `a6a6ae1`）的测试强度，对应当时代码结构（源码现已迁移到 TypeScript，文件名为 `.ts`）；当前验收证据以 `pnpm verify`/`pnpm test` 与最新验证记录为准，设计见 [dsh-guardrails 文档入口](../README.md) 与目标契约文档。正文按原文保留，不再续写更正。
+
 - 仓库：`dsh-guardrails`；审计基线 HEAD `cd6bd85`，**修复后复验 HEAD `a6a6ae1`**
 - 审计范围：27 个顶层测试文件（`test/*.test.mjs`）、修复后复验 816 个用例；重点量化 `src/core/decision.js`、`src/adapter/analysis/*`、`src/adapter/evidence/*`
 - 方法：变异测试抽样 + Node 内置覆盖率 + 弱断言扫描 + `verify/corpus-replay.mjs` 复跑

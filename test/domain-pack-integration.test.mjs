@@ -176,6 +176,37 @@ test('非法预设名回退 standard 且不启用任何包', () => {
   assert.deepEqual(effective.domainPacks, [])
 })
 
+test('官方预览形态不产出删除事实：pulumi destroy --preview-only 放行', async () => {
+  const { deletes, decision } = await analyzeAndDecide('pulumi', ['destroy', '--preview-only'], ['native.pulumi'])
+  assert.equal(deletes.length, 0, '--preview-only 是官方预览开关，不产生删除事实')
+  assert.equal(decision.kind, 'allow')
+})
+
+test('动态操作数仍属删除意图：terraform state push / pulumi state delete 以非字面量范围确认', async () => {
+  // null 表示无法解析为字面量的动态 token（如 `$FILE` / `$URN`）。
+  const push = await analyzeAndDecide('terraform', ['state', 'push', null], ['native.terraform'])
+  assert.equal(push.deletes.length, 1, '动态 state 文件仍产出删除事实')
+  assert.equal(push.decision.kind, 'confirm')
+
+  const del = await analyzeAndDecide('pulumi', ['state', 'delete', null], ['native.pulumi'])
+  assert.equal(del.deletes.length, 1, '动态 URN 仍产出删除事实')
+  assert.equal(del.decision.kind, 'confirm')
+})
+
+test('pulumi state delete 破坏性选择标志（--all / --target-dependents）被识别为删除', async () => {
+  const all = await analyzeAndDecide('pulumi', ['state', 'delete', '--all'], ['native.pulumi'])
+  assert.equal(all.deletes.length, 1, '--all 删除栈内全部资源，属删除意图')
+  assert.equal(all.decision.kind, 'confirm')
+
+  const dep = await analyzeAndDecide(
+    'pulumi',
+    ['state', 'delete', '--target-dependents', 'urn:pulumi:prod::app::x::y'],
+    ['native.pulumi'],
+  )
+  assert.equal(dep.deletes.length, 1)
+  assert.equal(dep.decision.kind, 'confirm')
+})
+
 // ---------------------------------------------------------------------------
 // 六、旧版扁平配置迁移：不引入任何可选领域包，行为等价
 // ---------------------------------------------------------------------------
@@ -288,7 +319,6 @@ test('审批后复查重读最新有效配置并用最新领域包重新分析',
       return verdicts.length > 1 ? { kind: 'confirm', ruleId: 'data.delete.dynamic', scope: { files: ['./x'] } } : { kind: 'allow' }
     },
     renderDecision,
-    readPolicy: () => ({ askTimeoutMs: 120000 }),
     readEffectiveConfig() {
       const snapshot = snapshots[Math.min(reads, snapshots.length - 1)]
       reads += 1

@@ -158,9 +158,11 @@ interface GateDeps {
   collectEvidence(analysis: unknown, options: Record<string, unknown>): Promise<unknown>
   decide(evidence: unknown, policy: PolicyLike): unknown
   renderDecision(verdict: unknown): unknown
-  /** 读取本次调用生效的完整有效配置快照（策略 + 领域包）。唯一配置来源：分析与判定消费
-   * 同一份快照，审批后复查再次调用它以取得最新值。必填；缺失的配置依赖在安装期即失败。 */
-  readEffectiveConfig(): { policy: PolicyLike; domainPacks?: readonly string[] }
+  /** 读取本次调用生效的完整有效配置快照（策略 + 领域包集合）。门禁唯一的配置读取
+   * 缝隙：分析、策略判定与审批后复查都消费同一快照；审批后复查再次调用以取得最新值
+   *（热更新）。必填。快照须含非空策略对象与字符串数组 domainPacks，否则视为无效并
+   * 失败关闭（不静默过滤、不放行）。 */
+  readEffectiveConfig(): { policy: PolicyLike; domainPacks: readonly string[] }
   isProtectedPath(value: string, policy: unknown, platform: string): boolean
   parsePatch?: (patch: string) => unknown
   diagnose?: (gaps: unknown[]) => unknown
@@ -191,7 +193,9 @@ interface GateCtx extends DshCtx {
  *   - collectEvidence(analysis, {policy, signal, workspaceRoot, fsProvider, isProtectedPath}) → evidence
  *   - decide(evidence, policy) → { kind:'allow'|'confirm'|'deny', ruleId?, ruleIds?, reason?, scope?, gaps? }
  *   - renderDecision(verdict) → string（净化后的固定区块文本）
- *   - readEffectiveConfig() → { policy, domainPacks? }（实时有效配置快照，唯一配置来源）
+ *   - readEffectiveConfig() → { policy, domainPacks }：本次调用生效的完整有效配置快照
+ *     （非空策略对象 + 字符串数组领域包），同步读取、无修改；分析与判定消费同一快照，
+ *     审批后复查再次读取以取得最新值。必填，无效快照失败关闭。
  *   - isProtectedPath(path) → boolean
  *   - parsePatch? (patch: string) → operations[] | Promise<operations[]> —— 官方风格
  *     解析器注入；失败降级为显式故障分析
@@ -232,18 +236,24 @@ export function installGate(
   const now = typeof deps.now === 'function' ? deps.now : () => performance.now()
 
   /**
-   * 本次调用的有效配置快照：策略与领域包集合，唯一来源为 `readEffectiveConfig`。分析与判定
-   * 消费同一快照，审批后复查再次调用它以取得最新值，使调用期的配置变化（热更新）真正生效。
-   * 返回无效策略（非对象或缺 policy）时抛错，绝不构造 `{}` 兜底；各调用点据此失败关闭。
+   * 本次调用的有效配置快照：策略与可选领域包集合一次读取，保证分析与判定消费同一
+   * 快照。审批后复查再次调用它取得最新值，使调用期的配置变化（热更新）真正生效。
+   * `readEffectiveConfig` 是必填依赖（安装期已校验），不存在回退路径。
    */
   function readEffective(): { policy: PolicyLike; domainPacks: readonly string[] } {
     const effective = readEffectiveConfig()
-    const policy = effective && typeof effective === 'object' ? effective.policy : undefined
-    if (!policy || typeof policy !== 'object' || Array.isArray(policy))
-      throw new TypeError('guardrails: readEffectiveConfig returned an invalid policy')
-    const domainPacks = Array.isArray(effective?.domainPacks)
-      ? effective.domainPacks.filter((id): id is string => typeof id === 'string')
-      : []
+    if (!effective || typeof effective !== 'object' || Array.isArray(effective)) {
+      throw new TypeError('guardrails: readEffectiveConfig must return an effective config object')
+    }
+    const { policy, domainPacks } = effective
+    // 策略必须是非空普通对象；数组、null、布尔、数字、字符串、函数均不接受。
+    if (typeof policy !== 'object' || policy === null || Array.isArray(policy) || Object.keys(policy).length === 0) {
+      throw new TypeError('guardrails: readEffectiveConfig must return a non-empty policy object')
+    }
+    // 领域包必须是字符串数组；缺失、非数组或含非字符串条目均视为无效快照，不静默过滤。
+    if (!Array.isArray(domainPacks) || !domainPacks.every((id) => typeof id === 'string')) {
+      throw new TypeError('guardrails: readEffectiveConfig must return domainPacks as a string array')
+    }
     return { policy, domainPacks }
   }
 
@@ -724,13 +734,8 @@ export function installGate(
   }
 
   /**
-   * 调用级授权生命周期的唯一驱动。把「分析取证 + 策略判定」的首次落点（`decideFirst`）、
-   * 「用户审批 → 一次性授予 → 批准后重新验证 → 必要时在最新预算内再询问」的显式状态迁移，
-   * 收敛到单一入口；普通审批与最小自保护都经它完成，不保留独立的审批编排分支。
-   *
-   * 状态迁移：`asking`（有界询问）→ `recheck`（强制重新验证）→ 仍需确认则回到 `asking`
-   * （仅在最新配置预算内的剩余耗时）→ `released`/`refused`。任何取消、超时、卸载、异常都
-   * 收敛为拒绝，且绝不登记一次性确认；`released` 才把本次调用的确认写入通知记录。
+   * 普通审批与自保护共用等待时限和复查流程。范围变化时拒绝，仅确认规则变化时可在剩余时间内再询问一次。
+   * 放行结果携带确认记录，只有最终守卫消费本次授权后，才允许在执行成功时发送通知。
    */
   async function runAuthorization(
     execution: Execution,
