@@ -505,3 +505,90 @@ test('GT-14 (real): 官方可选 apply_patch 定义注册、通过门禁并真�
   assert.equal(readFileSync(join(root, editable), 'utf8'), 'new line\n', '更新操作确实已应用')
   assert.ok(observed.some(entry => entry.name === 'apply_patch'), '官方 apply_patch 执行通过门禁')
 })
+
+// 确认到达阈值后「授予」必须恰好派发一次主体，且只询问一次。
+test('AC-01b: 21 文件删除授予一次后恰好派发一次主体', { skip: gateSkip }, async t => {
+  const root = await harness.fixtureRoot(t, 'grant-once')
+  const dir = await harness.writeTree(root, 'delete-me', 21)
+  const { ctx, approvalRequests } = await harness.mount(t, {
+    label: 'gate', workingDirectory: root, gate: gateOrThrow(), approval: 'allowed-once',
+  })
+  const counter = { calls: 0 }
+  harness.registerCounting(ctx, 'pwsh', counter)
+  const result = await harness.runTool(ctx, harness.makeAgent(root, ctx).agent, 'pwsh',
+    { command: `Remove-Item -LiteralPath ${harness.psLiteral(dir)} -Recurse -Force` })
+  assert.equal(result.isError, false, result.error?.message)
+  assert.equal(counter.calls, 1, '授予后主体恰好派发一次')
+  assert.equal(approvalRequests.length, 1, '恰好询问一次')
+})
+
+// 一个可控的审批闸门：把调用停在审批等待中，直到测试显式放行或取消。
+function approvalGate() {
+  let releaseEntered
+  const entered = new Promise(resolve => { releaseEntered = resolve })
+  const pending = new Promise(() => {})
+  return { entered, enter: releaseEntered, pending }
+}
+
+// 等待审批期间取消调用：必须拒绝且零派发（审批已被请求，取消在等待中进行）。
+test('等候审批期间取消调用：拒绝且零派发', { skip: gateSkip }, async t => {
+  const root = await harness.fixtureRoot(t, 'cancel-while-asking')
+  const dir = await harness.writeTree(root, 'delete-me', 21)
+  const gate = approvalGate()
+  const { ctx, approvalRequests } = await harness.mount(t, {
+    label: 'gate', workingDirectory: root, gate: gateOrThrow(),
+    approval: () => { gate.enter(); return gate.pending },
+  })
+  const counter = { calls: 0 }
+  harness.registerCounting(ctx, 'pwsh', counter)
+  const controller = new AbortController()
+  const pendingResult = harness.runTool(ctx, harness.makeAgent(root, ctx).agent, 'pwsh',
+    { command: `Remove-Item -LiteralPath ${harness.psLiteral(dir)} -Recurse -Force` }, controller.signal)
+  await gate.entered
+  assert.equal(approvalRequests.length, 1, '取消前审批已被请求')
+  controller.abort()
+  const result = await pendingResult
+  assert.equal(result.isError, true, '取消的调用被拒绝')
+  assert.equal(counter.calls, 0, '取消绝不派发主体')
+  assert.match(result.error?.message ?? '', /APPROVAL_CANCELLED|CANCEL/i, `拒绝指明取消：${result.error?.message}`)
+})
+
+// 等待审批期间卸载插件：在途调用随生命周期中止并零派发。
+// 仅断言在途调用的中止结果；卸载后不再有门禁保护，故不在此断言后续调用的安全性。
+test('等候审批期间卸载插件：在途调用被中止且零派发', { skip: gateSkip }, async t => {
+  const root = await harness.fixtureRoot(t, 'unmount-while-asking')
+  const dir = await harness.writeTree(root, 'delete-me', 21)
+  const gate = approvalGate()
+  const { ctx, approvalRequests } = await harness.mount(t, {
+    label: 'gate', workingDirectory: root, gate: gateOrThrow(),
+    approval: () => { gate.enter(); return gate.pending },
+  })
+  const counter = { calls: 0 }
+  harness.registerCounting(ctx, 'pwsh', counter)
+  const pendingResult = harness.runTool(ctx, harness.makeAgent(root, ctx).agent, 'pwsh',
+    { command: `Remove-Item -LiteralPath ${harness.psLiteral(dir)} -Recurse -Force` })
+  await gate.entered
+  assert.equal(approvalRequests.length, 1, '卸载前审批已被请求')
+  ctx.fiber.dispose()
+  const result = await pendingResult
+  assert.equal(result.isError, true, '卸载中止了在途调用')
+  assert.equal(counter.calls, 0, '被中止的调用绝不派发主体')
+})
+
+// 并发隔离：两个独立在途调用各自按自身判定派发，互不重复或吞并。
+test('并发在途调用彼此隔离，各自恰好派发一次', { skip: gateSkip }, async t => {
+  const root = await harness.fixtureRoot(t, 'concurrent')
+  const first = await harness.writeTree(root, 'a', 20)
+  const second = await harness.writeTree(root, 'b', 20)
+  const { ctx } = await harness.mount(t, { label: 'gate', workingDirectory: root, gate: gateOrThrow() })
+  const counter = { calls: 0 }
+  harness.registerCounting(ctx, 'pwsh', counter)
+  const agent = harness.makeAgent(root, ctx).agent
+  const [left, right] = await Promise.all([
+    harness.runTool(ctx, agent, 'pwsh', { command: `Remove-Item -LiteralPath ${harness.psLiteral(first)} -Recurse -Force` }),
+    harness.runTool(ctx, agent, 'pwsh', { command: `Remove-Item -LiteralPath ${harness.psLiteral(second)} -Recurse -Force` }),
+  ])
+  assert.equal(left.isError, false, left.error?.message)
+  assert.equal(right.isError, false, right.error?.message)
+  assert.equal(counter.calls, 2, '两个在途调用各自派发一次，无重复或吞并')
+})
