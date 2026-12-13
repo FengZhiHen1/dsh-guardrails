@@ -74,7 +74,7 @@
 
 import path from 'node:path'
 import fs from 'node:fs/promises'
-import { createShellParsers } from '../parsers/index.mjs'
+import { createShellParsers } from '../parsers/index.js'
 import { parsePosix } from './shell/posix-parser.js'
 import {
   wrapperName,

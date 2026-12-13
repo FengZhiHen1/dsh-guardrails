@@ -4,7 +4,7 @@
 //
 // 步骤：
 //   1. tsc -p tsconfig.build.json -> dist/（保持目录结构：dist/index.js、dist/src/...）。
-//      TypeScript 与保留下来的 JavaScript 源码一起编译。
+//      全部自有生产源码均为 TypeScript（含解析器 src/adapter/parsers/*.ts）。
 //   2. 复制 tsc 不会产出、但编译后的代码会相对自身模块 URL 解析的运行时资源：
 //        - vendor/shfmt/           （shell 解析器二进制 + 清单）
 //        - src/**/*.py、*.ps1      （Python AST helper、PowerShell 解析 helper）

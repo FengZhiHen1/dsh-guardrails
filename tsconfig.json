@@ -1,10 +1,10 @@
 {
   "//": [
     "仓库级 TypeScript 检查（noEmit），供 `pnpm typecheck` 使用。",
-    "只对 TypeScript 源做类型检查。allowJs 用于让 src/adapter/analysis/shell.ts 解析其依赖的",
-    "解析器模块 src/adapter/parsers/index.mjs（及它 import 的 shfmt-ir.mjs）；这些模块无声明文件，",
-    "去掉 allowJs 会报 TS7016。checkJs 关闭，故它们只被解析、不做类型报错。",
-    "src/client 下的浏览器入口不在本配置的 include 内。"
+    "全部自有生产源码（入口 index.ts 与 src/**/*.ts，含解析器 src/adapter/parsers/*.ts）均为 TypeScript，",
+    "因此无需 allowJs。",
+    "唯一保留的 JavaScript 是浏览器客户端包 src/client/settings.js：它由构建脚本按原字节交付",
+    "（ModuleLoader 浏览器格式，不参与 tsc），既不在此 include 内、也不做类型检查。"
   ],
   "compilerOptions": {
     "target": "ES2023",
@@ -13,7 +13,6 @@
     "moduleResolution": "NodeNext",
     "strict": true,
     "noEmit": true,
-    "allowJs": true,
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true,

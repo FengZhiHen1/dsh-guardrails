@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
-import { createShellParsers } from '../dist/src/adapter/parsers/index.mjs';
+import { createShellParsers } from '../dist/src/adapter/parsers/index.js';
 
 test('所有随附平台与官方发布 SHA256 校验和一致', async () => {
   const root = new URL('../vendor/shfmt/', import.meta.url);

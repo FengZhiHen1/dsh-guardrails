@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createShellAnalyzer } from '../dist/src/adapter/analysis/shell.js';
 import { resolveCommand } from '../dist/src/adapter/analysis/commands.js';
-import { createShellParsers } from '../dist/src/adapter/parsers/index.mjs';
+import { createShellParsers } from '../dist/src/adapter/parsers/index.js';
 
 /** 为一个测试创建分析器与 emitter 记录器。分析器的
  * 解析器池在测试结束时释放，使任何 helper 进程或 stdio
