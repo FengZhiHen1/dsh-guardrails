@@ -2,6 +2,7 @@ import { constants } from 'node:fs'
 import { lstat, open } from 'node:fs/promises'
 import path from 'node:path'
 import { resolveCommand } from './commands.js'
+import { createNativeRegistry, type NativeRegistry } from './native/index.js'
 import { analyzeCmdInline } from './cmd.js'
 import { createShellAnalyzer } from './shell.js'
 import { createProgramAnalyzer } from './program.js'
@@ -94,8 +95,7 @@ interface FactOptions {
 interface AnalyzerEnv {
   [key: string]: unknown
   signal: AbortSignal
-  /** 本次调用生效的可选领域识别包 id；命令目录据此决定原生增量分析是否参与。 */
-  domainPacks: readonly string[]
+  readonly registry: NativeRegistry
   gap(kind: string, origin?: unknown): void
   operation(action: string, target: unknown, options?: FactOptions): void
   candidate(kind: unknown, reason: unknown, knownScope?: unknown, origin?: unknown): void
@@ -112,6 +112,7 @@ interface AnalyzerProvider {
 }
 
 interface ExecutionAnalyzerOptions {
+  registryFor?: (enabledPacks: readonly string[]) => NativeRegistry
   limits?: Partial<Limits>
   shell?: AnalyzerProvider
   program?: AnalyzerProvider
@@ -258,7 +259,12 @@ function makePool(capacity: number, queueLimit: number): (signal: AbortSignal) =
 }
 
 /** 通过共享预算分析来源。解析器适配器上报事实与子单元。 */
-export function createExecutionAnalyzer({ limits: overrides = {}, shell, program }: ExecutionAnalyzerOptions = {}) {
+export function createExecutionAnalyzer({
+  limits: overrides = {},
+  shell,
+  program,
+  registryFor = createNativeRegistry,
+}: ExecutionAnalyzerOptions = {}) {
   const limits = { ...DEFAULT_LIMITS, ...overrides } as Limits
   for (const key of Object.keys(DEFAULT_LIMITS)) {
     if (!Number.isSafeInteger(limits[key]) || limits[key] <= 0) throw new RangeError(`Invalid analysis limit: ${key}`)
@@ -311,10 +317,10 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
     let release: (() => void) | undefined
     let unit: Frame | undefined
 
-    function gap(kind: string, origin: unknown = unit?.origin): void {
+    function gap(kind: string, origin: unknown = unit?.origin, recognition?: string): void {
       if (result.status === 'complete') result.status = 'partial'
       if (result.gaps.length < limits.maxOperations) {
-        result.gaps.push({ kind, unitId: unit?.unitId, origin })
+        result.gaps.push({ kind, unitId: unit?.unitId, origin, ...(recognition && { recognition }) })
       }
     }
 
@@ -358,6 +364,7 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
         gap('queue-full', input.origin)
         return result
       }
+      const registry = registryFor(enabledPacks)
       enqueue(input, 0)
       while (frames.length) {
         checkDeadline()
@@ -386,7 +393,7 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
         const child = (input: UnitInput): void => enqueue(input, unit!.depth + 1)
         const env: AnalyzerEnv = {
           signal,
-          domainPacks: enabledPacks,
+          registry,
           gap,
           operation,
           candidate,

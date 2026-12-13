@@ -223,5 +223,5 @@ export type NativeDispatchOutcome =
     }
   | { readonly kind: 'no-risk'; readonly status: 'preview' | 'recognized-no-risk'; readonly ruleId: string }
   | { readonly kind: 'unmodeled'; readonly status: 'unmodeled' | 'deferred'; readonly reason: string }
-  | { readonly kind: 'fault'; readonly reason: string; readonly error?: unknown }
+  | { readonly kind: 'fault'; readonly error: unknown }
   | { readonly kind: 'unhandled' }

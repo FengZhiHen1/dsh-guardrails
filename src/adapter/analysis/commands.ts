@@ -4140,12 +4140,10 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
   // 在这里解析；其他 docker 子命令（prune/rm/rmi/volume）留给 commands-remote.js。
   // `docker` 在每种方言中都是外部程序，包括 PowerShell。
   if (name === 'docker' && !unit.cmdDialect && dockerPayloadCommand(args, options, env)) return
-  // 原生规则注册表作为前置入口。主分派不硬编码任何程序名：注册表按自身覆盖范围
-  //（`handlesProgram`，由本次调用启用的领域包决定）判定是否处理该程序。结果按判别类型
-  // 分派：hit 直接发出事实/候选；已注册但无事实（no-risk/未建模/需处理器）保留覆盖缺口；
-  // fault 按原语义冒泡；只有未注册（unhandled）才回退 commands-remote。
-  {
+  // 同一轮分析的所有命令共享注册表。只有未接管的命令才回退，避免重复运行语义处理器。
+  if (env.registry) {
     const outcome = matchNativeCommand({
+      registry: env.registry,
       program: name,
       args,
       dialect: unit.powershell ? 'powershell' : unit.cmdDialect === true ? 'cmd' : 'posix',
@@ -4153,7 +4151,6 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
       context: unit.context,
       origin: origin as Record<string, unknown> | undefined,
       condition: unit.condition,
-      enabledPacks: env.domainPacks,
     })
     if (outcome.kind === 'hit') {
       for (const fact of outcome.facts) {
@@ -4161,6 +4158,7 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
           recursive: fact.recursive,
           preview: fact.preview,
           condition: fact.condition,
+          context: { ...unit.context, ...fact.context, ...(fact.domain === undefined ? {} : { domain: fact.domain }) },
           ...(fact.origin !== undefined ? { origin: fact.origin } : {}),
           ...(fact.details !== undefined ? { details: fact.details } : {}),
         })
@@ -4170,17 +4168,12 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
       }
       return
     }
-    // 已注册并处理过该程序（其代码处理器可能已咨询既有 handler），但无可发出事实：
-    // 保留既有的覆盖缺口。此处不再调用 resolveRemoteCommand，避免重复执行已注册处理器。
+    // 规则未发出操作时沿用目录的覆盖缺口。保留注册表状态，区分预览与尚未建模的命令。
     if (outcome.kind === 'no-risk' || outcome.kind === 'unmodeled') {
-      env.gap(unit.cmdDialect === true ? 'cmd-inline' : 'unmodeled-command', origin)
+      env.gap(unit.cmdDialect === true ? 'cmd-inline' : 'unmodeled-command', origin, outcome.status)
       return
     }
-    // fault：原生匹配/处理器抛错，按外层既有语义（分析故障）收口。
-    if (outcome.kind === 'fault') {
-      throw outcome.error instanceof Error ? outcome.error : new Error(outcome.reason)
-    }
-    // unhandled：该程序不由任何已启用领域包覆盖，回退既有处理器。
+    if (outcome.kind === 'fault') throw outcome.error
   }
   if (resolveRemoteCommand(name, args, options, env)) return
   env.gap(unit.cmdDialect === true ? 'cmd-inline' : 'unmodeled-command', origin)

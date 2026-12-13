@@ -19,6 +19,7 @@ import { Config, resolveProfileConfig } from '../dist/src/adapter/host.js'
 import { decide, normalizePolicy, renderDecision } from '../dist/src/core/decision.js'
 import { KNOWN_DOMAIN_PACKS, migrateLegacyConfig } from '../dist/src/core/presets.js'
 import { createExecutionAnalyzer } from '../dist/src/adapter/analysis/index.js'
+import { createNativeRegistry } from '../dist/src/adapter/analysis/native/index.js'
 import { matchNativeCommand } from '../dist/src/adapter/analysis/native/dispatch.js'
 import { installGate } from '../dist/src/adapter/dsh-gate.js'
 
@@ -229,13 +230,13 @@ test('旧版扁平配置迁移后不启用可选包，pulumi destroy 仍放行�
 
 test('matchNativeCommand 仅查询已启用的领域包', () => {
   const base = { program: 'pulumi', args: ['destroy'], dialect: 'posix', domain: 'host', context: { domain: 'host' } }
-  assert.notEqual(matchNativeCommand({ ...base, enabledPacks: [] }).kind, 'hit', '无启用包 → 原生不产出')
+  assert.notEqual(matchNativeCommand({ ...base, registry: createNativeRegistry([]) }).kind, 'hit', '无启用包 → 原生不产出')
   assert.notEqual(
-    matchNativeCommand({ ...base, enabledPacks: ['native.terraform'] }).kind,
+    matchNativeCommand({ ...base, registry: createNativeRegistry(['native.terraform']) }).kind,
     'hit',
     '他包启用不影响本程序',
   )
-  const outcome = matchNativeCommand({ ...base, enabledPacks: ['native.pulumi'] })
+  const outcome = matchNativeCommand({ ...base, registry: createNativeRegistry(['native.pulumi']) })
   assert.equal(outcome.kind, 'hit', '本包启用 → 原生产出')
   assert.equal(outcome.facts.length, 1)
   assert.equal(outcome.facts[0].action, 'delete')

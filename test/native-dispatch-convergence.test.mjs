@@ -2,14 +2,14 @@
 //
 // 证明前门的程序覆盖完全由已注册规则/分析器决定：主分派（commands.ts）不再硬编码
 // “terraform/pulumi”，也没有“程序→包 id”映射表。注册表对任一程序只需回答
-// `handlesProgram`，未覆盖的程序（或本次未启用的包）返回 null，交由既有处理器。
+// `handlesProgram`，未覆盖的程序（或本次未启用的包）返回 unhandled，交由既有处理器。
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { NativeRegistry, createNativeRegistry, pulumiPack, terraformPack } from '../dist/src/adapter/analysis/native/index.js'
 import { matchNativeCommand } from '../dist/src/adapter/analysis/native/dispatch.js'
 
-const BASE = { dialect: 'posix', domain: 'host', context: { domain: 'host' } }
+const BASE = { registry: createNativeRegistry(), dialect: 'posix', domain: 'host', context: { domain: 'host' } }
 
 test('注册表按已注册条目回答程序覆盖，无需外部程序名清单', () => {
   const registry = createNativeRegistry()
@@ -62,21 +62,21 @@ test('前门对未覆盖程序返回 unhandled（回退既有处理器），不�
 
 test('前门覆盖范围由启用的领域包决定（空集合 → 不产出）', () => {
   // 启用集合不含 pulumi 时，即使 pulumi 是内置包也不产出。
-  assert.notEqual(matchNativeCommand({ ...BASE, program: 'pulumi', args: ['destroy'], enabledPacks: [] }).kind, 'hit')
+  assert.notEqual(matchNativeCommand({ ...BASE, program: 'pulumi', args: ['destroy'], registry: createNativeRegistry([]) }).kind, 'hit')
   assert.notEqual(
-    matchNativeCommand({ ...BASE, program: 'pulumi', args: ['destroy'], enabledPacks: ['native.terraform'] }).kind,
+    matchNativeCommand({ ...BASE, program: 'pulumi', args: ['destroy'], registry: createNativeRegistry(['native.terraform']) }).kind,
     'hit',
     '只启用 terraform 不影响 pulumi',
   )
-  const outcome = matchNativeCommand({ ...BASE, program: 'pulumi', args: ['destroy'], enabledPacks: ['native.pulumi'] })
+  const outcome = matchNativeCommand({ ...BASE, program: 'pulumi', args: ['destroy'], registry: createNativeRegistry(['native.pulumi']) })
   assert.equal(outcome.kind, 'hit')
   assert.equal(outcome.facts.length, 1)
   assert.equal(outcome.facts[0].action, 'delete')
-  // 内置包集合与直接调用（省略 enabledPacks）一致。
+  // 内置包集合与完整注册表一致。
   assert.deepEqual(
     matchNativeCommand({ ...BASE, program: 'pulumi', args: ['destroy'] }),
     outcome,
-    '省略 enabledPacks 等于启用全部内置包',
+    '完整注册表与显式启用该包的结果一致',
   )
 })
 

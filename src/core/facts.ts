@@ -33,6 +33,7 @@ export type CoverageStatus = 'complete' | 'partial' | 'fault'
 /** 一条覆盖缺口（分析层上报“某单元未被覆盖”的声明，不是失败）。 */
 export interface CoverageGap {
   kind: string
+  recognition?: string
   unitId?: string
   origin?: unknown
 }
