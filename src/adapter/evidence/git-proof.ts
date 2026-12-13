@@ -9,24 +9,13 @@
 // 诚实规则：输出有界；只要有一行无法解析，整个探测即判为 unknown（绝不产生部分计数）；
 // 失败、超时或被取消的探测都是 unknown，调用方必须将其视为阶段问题，而非空的影响集合。
 
-import { createGitEnvironment, gitTimeoutRemaining, runGitCli } from './git-runner.js'
+import { createGitEnvironment, runGitProbe, type GitRun, type ProbeResult } from './git-runner.js'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { gitWorktreeRemoveDecision, type WorktreeVerdict } from '../git-evidence.js'
 
 const GIT_TIMEOUT_MS = 10_000
 const GIT_MAX_BUFFER = 1 << 20 // 1 MiB 的 porcelain/clean 输出
-
-/** 注入的 git runner（测试用）；默认 runner 启动 git。 */
-type GitRun = (argv: string[], options: { timeout: number }) => Promise<{ stdout?: unknown }>
-
-/** 一次探测结果：ok 并带 stdout，或失败并带可选数字 code / deadline 标志。 */
-interface ProbeResult {
-  ok: boolean
-  stdout?: string
-  code?: number | null
-  deadline?: boolean
-}
 
 /** 有界试运行 git 探测的解析后证明结果。 */
 interface ProofResult {
@@ -43,33 +32,23 @@ function gitEnvironment(): NodeJS.ProcessEnv {
   return createGitEnvironment({ literalPathspec: true })
 }
 
-function callTimeout(deadlineAt?: number): number {
-  return gitTimeoutRemaining(deadlineAt, GIT_TIMEOUT_MS, { zeroWhenExpired: true })
-}
-
 /**
- * 运行一次 git 探测。`run`（测试）接收 argv 并提供 stdout；默认 runner 以净化后的环境、
- * 有界超时与有界缓冲区启动 `git`。
+ * 运行一次有界只读探测。`run`（测试）接收 argv 并提供 stdout；默认 runner 以净化后的
+ * 环境、有界超时与有界缓冲区启动 `git`。委托共享 `runGitProbe`，与其它探测共用同一注入
+ * 契约与有界执行语义。
  */
-async function probe(
+function probe(
   argv: string[],
   { deadlineAt, signal, run }: { deadlineAt?: number; signal?: AbortSignal; run?: GitRun },
 ): Promise<ProbeResult> {
-  const timeout = callTimeout(deadlineAt)
-  if (timeout === 0) return { ok: false, deadline: true }
-  try {
-    let stdout
-    if (typeof run === 'function') {
-      stdout = (await run(argv, { timeout })).stdout
-    } else {
-      stdout = await runGitCli(argv, { timeout, maxBuffer: GIT_MAX_BUFFER, signal, env: gitEnvironment() })
-    }
-    return { ok: true, stdout: typeof stdout === 'string' ? stdout : String(stdout ?? '') }
-  } catch (error) {
-    if (signal?.aborted) throw signal.reason ?? error
-    const err = error as { code?: unknown }
-    return { ok: false, code: typeof err.code === 'number' ? err.code : null }
-  }
+  return runGitProbe(argv, {
+    deadlineAt,
+    signal,
+    run,
+    timeoutCapMs: GIT_TIMEOUT_MS,
+    maxBuffer: GIT_MAX_BUFFER,
+    env: gitEnvironment(),
+  })
 }
 
 /**
@@ -171,11 +150,18 @@ export async function proveWorktreeRemove({
   cwd,
   path: targetPath,
   deadlineAt,
+  signal,
   run,
-}: { cwd?: string; path?: string; deadlineAt?: number; run?: GitRun } = {}): Promise<WorktreeVerdict> {
+}: {
+  cwd?: string
+  path?: string
+  deadlineAt?: number
+  signal?: AbortSignal
+  run?: GitRun
+} = {}): Promise<WorktreeVerdict> {
   // 决策模块用 deadlineAt 与其自身的净化环境约束每次探测；已过期的截止时间在不再启动 git 的情况下
-  // 产生 `unknown`。
-  return gitWorktreeRemoveDecision({ cwd, path: targetPath, deadlineAt, run })
+  // 产生 `unknown`。调用方 signal 一并透传，使 worktree 探测与其它探测一样可被取消。
+  return gitWorktreeRemoveDecision({ cwd, path: targetPath, deadlineAt, signal, run })
 }
 
 /**

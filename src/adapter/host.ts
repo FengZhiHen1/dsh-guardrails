@@ -150,6 +150,13 @@ export function apply(ctx: HostCtx, config: unknown = {}) {
   const logger = ctx.logger?.('guardrails')
   const analyzer = createExecutionAnalyzer()
   const warnConfigIssues = createConfigIssueWarner(logger)
+  // 解析一次当前 profile 配置为有效配置快照：策略（唯一默认/校验来源）与可选领域包
+  // 集合来自同一次解析，避免两次读取之间配置热更新导致策略与分析不一致。
+  const readEffective = () => {
+    const effective = resolveProfileConfig(config)
+    warnConfigIssues({ configIssues: [...effective.diagnostics] })
+    return effective
+  }
   installGate(ctx, {
     analyzer,
     collectEvidence,
@@ -157,12 +164,12 @@ export function apply(ctx: HostCtx, config: unknown = {}) {
     isProtectedPath,
     parsePatch,
     renderDecision,
-    readPolicy() {
-      // 将 preset + 覆盖解析为一份有效配置；由此得到的归一化策略（唯一默认/校验来源）
-      // 即门禁所消费的内容。
-      const effective = resolveProfileConfig(config)
-      warnConfigIssues({ configIssues: [...effective.diagnostics] })
-      return effective.policy
+    readEffectiveConfig() {
+      // 门禁唯一的配置读取缝隙：策略与可选领域包集合来自同一次解析（唯一默认/校验来源），
+      // 使领域包启停真正改变分析（原生注册表只查询已启用的包）并贯通到判定；审批后复查
+      // 再次读取以取得调用期最新值。
+      const effective = readEffective()
+      return { policy: effective.policy, domainPacks: effective.domainPacks }
     },
     diagnose(gaps: unknown[]) {
       // 日志只标识缺失的能力，不重复已提交的源码或路径。
