@@ -160,14 +160,34 @@ export type SourceKind = 'argv' | 'inline' | 'file' | 'package-script'
 /**
  * 一次分析的统一结果形状（覆盖状态 + 操作事实 + 风险发现 + 缺口）。
  *
- * 泛型参数允许同一契约在两级事实间复用：分析层用 `AnalysisResult<EmittedOperationFact>`，
- * 证据/决策层用 `AnalysisResult<OperationFact>`（或证据的只读投影），而不必各建一套。
+ * 操作与发现都参数化，允许同一契约在两级事实间复用而不必各建一套：
+ *   - 分析层发出：`AnalysisResult<EmittedOperationFact, EmittedRiskFinding>`（`target`、
+ *     `kind`/`reason` 等仍是解析器产出的动态值）。
+ *   - 证据/决策侧：`AnalysisResult<OperationFact, RiskFinding>`（操作目标已归一化、
+ *     风险发现已收窄）。
+ * 数组保持可变：分析层在构建期 push 事实；证据层只读消费，用 `ReadonlyAnalysisResult`
+ * 取得只读投影，不据此改写上游事实。
  */
-export interface AnalysisResult<TOperation = OperationFact> {
+export interface AnalysisResult<TOperation = OperationFact, TCandidate = RiskFinding> {
   status: CoverageStatus
   operations: TOperation[]
-  candidates: RiskFinding[]
+  candidates: TCandidate[]
   gaps: CoverageGap[]
   inlineCredential?: boolean
   credentialTextMention?: boolean
+}
+
+/**
+ * `AnalysisResult` 的只读投影：字段与数组元素全部只读，供证据层等下游观察方消费。
+ *
+ * 只读的是“视图”本身——它不冻结上游对象，也不允许下游通过该视图改写分析事实。
+ * 需要可变数组的构建方（分析入口）用可变的 `AnalysisResult`。
+ */
+export interface ReadonlyAnalysisResult<TOperation = OperationFact, TCandidate = RiskFinding> {
+  readonly status: CoverageStatus
+  readonly operations: readonly TOperation[]
+  readonly candidates: readonly TCandidate[]
+  readonly gaps: readonly CoverageGap[]
+  readonly inlineCredential?: boolean
+  readonly credentialTextMention?: boolean
 }

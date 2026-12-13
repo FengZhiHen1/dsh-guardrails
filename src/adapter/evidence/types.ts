@@ -1,6 +1,9 @@
 import type {
+  CoverageGap,
   CoverageIssue,
   CoverageStatus,
+  EmittedOperationFact,
+  EmittedRiskFinding,
   EmittedTarget,
   ExecutionContext,
   GitRisk,
@@ -25,16 +28,18 @@ export type EvidenceTarget = EmittedTarget
 /** 操作携带的执行上下文（结构化；所有字段可选）；唯一权威定义见 `core/facts.ts`。 */
 export type OperationContext = ExecutionContext
 
-/** 一个已分析的操作在证据层的只读读取投影（字段多可选，因证据层对缺席字段保守
- * 处理）；操作事实的权威定义见 `core/facts.ts` 的 `EmittedOperationFact`/`OperationFact`。 */
-export interface EvidenceOperation {
-  [key: string]: unknown
-  action: string
-  target?: EvidenceTarget
-  context?: OperationContext
-  preview?: boolean
-  recursive?: boolean | 'unknown'
-  details?: Record<string, unknown>
+/**
+ * 一个已分析的操作在证据层的只读读取投影。
+ *
+ * 不是平行模型：字段名称与含义全部取自公共契约 `EmittedOperationFact`，仅把证据层会
+ * 读取的字段收窄成只读视图（`target` 收窄为 `EmittedTarget`，`details` 收窄为可读的
+ * 对象视图），并去掉过宽的索引签名。证据层只读取、不改写，故 `preview`/`recursive`
+ * 保持可缺席以容忍分析边界的宽松形态。
+ */
+export type EvidenceOperation = Readonly<Pick<EmittedOperationFact, 'action' | 'recursive' | 'preview'>> & {
+  readonly target?: EvidenceTarget
+  readonly context?: OperationContext
+  readonly details?: Readonly<Record<string, unknown>>
 }
 
 /** 一次证据收集的有界资源包络。 */
@@ -189,22 +194,25 @@ export type EvidenceGitRisk = GitRisk
  * 一次取证的结构化快照：供风险裁决消费的只读结果。
  *
  * 区分“裁决证据”（operations / inventory / identities / protectedHits / 逐操作观测）与
- * “仅显示或转发”的信息（exemptions / issues / 凭据标志）。分析状态与缺口原样转发。
+ * “仅显示或转发”的信息（exemptions / issues / 凭据标志）。分析状态、操作事实、风险发现
+ * 与缺口以分析层发出的原始形态原样转发（只读视图，不冻结、不改写上游输入）；证据层自身
+ * 产出的观察结果（inventory / identities / protectedHits / exemptions / issues /
+ * operationScopes / operationGitEvidence / gitRisk）在装配时深冻结。
  * 本快照由证据层产出后视为只读，不据其展示文本做权限判定（权限归 core/decision）。
  */
 export interface EvidenceSnapshot {
   analysisStatus: CoverageStatus
-  operations: EvidenceOperation[]
-  candidates: unknown[]
-  gaps: unknown[]
-  identities: EvidenceIdentity[]
-  inventory: InventoryView
-  protectedHits: EvidenceProtectedHit[]
-  exemptions: ExemptionRecord[]
-  issues: EvidenceIssue[]
-  operationScopes: string[][]
-  operationGitEvidence: boolean[]
-  inlineCredential?: boolean
-  credentialTextMention?: boolean
-  gitRisk?: EvidenceGitRisk
+  readonly operations: readonly EvidenceOperation[]
+  readonly candidates: readonly EmittedRiskFinding[]
+  readonly gaps: readonly CoverageGap[]
+  readonly identities: readonly EvidenceIdentity[]
+  readonly inventory: InventoryView
+  readonly protectedHits: readonly EvidenceProtectedHit[]
+  readonly exemptions: readonly ExemptionRecord[]
+  readonly issues: readonly EvidenceIssue[]
+  readonly operationScopes: readonly (readonly string[])[]
+  readonly operationGitEvidence: readonly boolean[]
+  readonly inlineCredential?: boolean
+  readonly credentialTextMention?: boolean
+  readonly gitRisk?: EvidenceGitRisk
 }

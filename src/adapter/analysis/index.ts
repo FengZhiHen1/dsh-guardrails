@@ -8,8 +8,7 @@ import { createProgramAnalyzer } from './program.js'
 import { inlineCredentialDecision } from '../../core/redaction.js'
 import { textMentionsCredential } from '../../core/rules.js'
 import type {
-  CoverageGap,
-  CoverageStatus,
+  AnalysisResult as SharedAnalysisResult,
   EmittedOperationFact,
   EmittedRiskFinding,
   ExecutionCondition,
@@ -76,21 +75,9 @@ interface Frame {
  * 动态值）。唯一权威定义见 `src/core/facts.ts`。 */
 type Operation = EmittedOperationFact
 
-/** 一条已发出的风险发现（`kind`/`reason`/`knownScope` 为动态值）——公共契约
- * `EmittedRiskFinding`，唯一权威定义见 `src/core/facts.ts`。 */
-type Candidate = EmittedRiskFinding
-
-/** 一条覆盖缺口——公共契约 `CoverageGap`。 */
-type Gap = CoverageGap
-
-interface AnalysisResult {
-  status: CoverageStatus
-  operations: Operation[]
-  candidates: Candidate[]
-  gaps: Gap[]
-  inlineCredential?: boolean
-  credentialTextMention?: boolean
-}
+/** 分析层的统一结果——公共契约 `AnalysisResult`，在此实例化为分析层真实边界的两级
+ * 动态形态（`EmittedOperationFact` / `EmittedRiskFinding`），不再本地另定义形状。 */
+type AnalysisResult = SharedAnalysisResult<EmittedOperationFact, EmittedRiskFinding>
 
 /** env.operation/env.command 接受的选项。 */
 interface FactOptions {

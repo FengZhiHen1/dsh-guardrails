@@ -41,7 +41,6 @@ import type {
   EvidenceIdentity,
   EvidenceIssue,
   EvidenceLimits,
-  EvidenceOperation,
   EvidenceProtectedHit,
   EvidenceSnapshot,
   FsProvider,
@@ -49,7 +48,7 @@ import type {
 } from './types.js'
 import type { WindowsInventory } from '../windows-devices.js'
 import { MUTATING_ACTIONS, knownScopeOf, scopesOverlap as scopesOverlapWith, type ScopeLike } from './write-scope.js'
-import { assembleEvidenceSnapshot } from './snapshot.js'
+import { assembleEvidenceSnapshot, type SnapshotAnalysis } from './snapshot.js'
 import { firstExactPath } from './target-paths.js'
 
 const DEFAULT_LIMITS = Object.freeze({
@@ -60,15 +59,9 @@ const DEFAULT_LIMITS = Object.freeze({
   threshold: COUNT_THRESHOLD, // R-07 提前停止：“至少 21”（确认边界为 20）
 })
 
-/** evidence 层消费的统一分析结果形状。 */
-interface AnalysisLike {
-  status: 'complete' | 'partial' | 'fault'
-  operations: EvidenceOperation[]
-  candidates: unknown[]
-  gaps: unknown[]
-  inlineCredential?: boolean
-  credentialTextMention?: boolean
-}
+/** evidence 层消费的统一分析结果——公共契约的只读投影 `SnapshotAnalysis`
+ *（操作以证据层读取视图呈现、风险发现保留发出形态），不在此另立一套字段。 */
+type AnalysisLike = SnapshotAnalysis
 
 /** collectEvidence 接受的选项（全部可选；为测试保留缝隙）。 */
 interface CollectOptions {
