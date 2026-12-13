@@ -112,3 +112,65 @@ test('无凭据泄漏：scope 说明中被识别的凭据在两个展示面均�
   // 遮罩仅作用于展示：机器 scope 仍携带原始值。
   assert.ok(scope.unknown[0].includes(token))
 })
+
+// --- 故障注入：确认/通知呈现绝不因展示层异常中断或泄露 ---------------------
+
+test('故障注入：scope 成员 toString 抛出时 confirmSummary 绝不抛出（回退安全整句）', () => {
+  const evil = {
+    toString() {
+      throw new Error('boom-toString')
+    },
+  }
+  // 列表成员、issue、properties 上的异常 coercion 都不得让卡片渲染抛出——否则确认流程会中断。
+  const cases = [
+    { count: 1, countKind: 'exact', files: [evil] },
+    { count: 1, countKind: 'exact', unknown: [evil] },
+    { identities: [{ ruleId: 'data.delete.bulk', path: evil, action: 'delete' }] },
+    { issues: [{ kind: evil, reason: evil }] },
+  ]
+  for (const scope of cases) {
+    const out = confirmSummary(scope, ['data.delete.bulk'])
+    assert.ok(typeof out.zh === 'string' && out.zh.length > 0, JSON.stringify(scope))
+    assert.ok(typeof out.en === 'string' && out.en.length > 0, JSON.stringify(scope))
+  }
+  // 抛出的 getter 同样不得穿透。
+  const g = { count: 1, countKind: 'exact' }
+  Object.defineProperty(g, 'files', {
+    get() {
+      throw new Error('boom-getter')
+    },
+  })
+  const r = confirmSummary(g, ['data.delete.bulk'])
+  assert.ok(typeof r.zh === 'string' && r.zh.length > 0)
+})
+
+test('故障注入：红actor 对某值异常时该值被丢弃，绝不回退为未遮罩原文', () => {
+  // 一个在字符串化阶段抛出的值：若红actor 失败关闭实现错误地回退原文，会把疑似明文带出。
+  // 这里断言：异常值不会让任何凭据样式的字符逃离到展示面。
+  const secret = `sk-${'Zz9'.repeat(12)}`
+  const evil = {
+    toString() {
+      // 恶意对象试图在异常路径中夹带凭据。
+      throw new Error(`leak ${secret}`)
+    },
+  }
+  const out = confirmSummary({ count: 1, countKind: 'exact', files: [evil] }, ['data.delete.bulk'])
+  assert.ok(!out.zh.includes(secret), out.zh)
+  assert.ok(!out.en.includes(secret), out.en)
+})
+
+test('无泄漏：受保护路径说明中的凭据经结构化渲染仍被遮罩（通知同源 confirmSummary.en）', () => {
+  // 通知（confirmationNotice）以 confirmSummary(scope).en 渲染 scope=，故此处以其为同源断言。
+  const token = `ghp_${'A1b2C3d4'.repeat(5)}`
+  const scope = {
+    count: 1,
+    countKind: 'exact',
+    files: [`/tmp/${token}.txt`],
+    notes: [`inline ${token}`],
+  }
+  const { en, zh } = confirmSummary(scope, ['data.delete.bulk'])
+  assert.ok(!en.includes(token), en)
+  assert.ok(!zh.includes(token), zh)
+  assert.match(en, /\[REDACTED:/)
+  assert.match(zh, /\[REDACTED:/)
+})
