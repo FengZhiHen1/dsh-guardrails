@@ -84,7 +84,7 @@ interface ConfirmedGrant {
 
 /** 分析器成员的契约（门禁使用的子集）。 */
 interface GateAnalyzer {
-  analyze(unit: unknown, options: { signal?: AbortSignal }): Promise<unknown>
+  analyze(unit: unknown, options: { signal?: AbortSignal; domainPacks?: readonly string[] }): Promise<unknown>
   dispose(): unknown
 }
 
@@ -94,7 +94,11 @@ interface GateDeps {
   collectEvidence(analysis: unknown, options: Record<string, unknown>): Promise<unknown>
   decide(evidence: unknown, policy: PolicyLike): unknown
   renderDecision(verdict: unknown): unknown
-  readPolicy(): PolicyLike
+  /** 读取本次调用生效的完整有效配置快照（策略 + 领域包集合）。门禁唯一的配置读取
+   * 缝隙：分析、策略判定与审批后复查都消费同一快照；审批后复查再次调用以取得最新值
+   *（热更新）。必填。快照须含非空策略对象与字符串数组 domainPacks，否则视为无效并
+   * 失败关闭（不静默过滤、不放行）。 */
+  readEffectiveConfig(): { policy: PolicyLike; domainPacks: readonly string[] }
   isProtectedPath(value: string, policy: unknown, platform: string): boolean
   parsePatch?: (patch: string) => unknown
   diagnose?: (gaps: unknown[]) => unknown
@@ -123,7 +127,9 @@ interface GateCtx extends DshCtx {
  *   - collectEvidence(analysis, {policy, signal, workspaceRoot, fsProvider, isProtectedPath}) → evidence
  *   - decide(evidence, policy) → { kind:'allow'|'confirm'|'deny', ruleId?, ruleIds?, reason?, scope?, gaps? }
  *   - renderDecision(verdict) → string（净化后的固定区块文本）
- *   - readPolicy() → 实时归一化策略快照（同步读取，无修改）
+ *   - readEffectiveConfig() → { policy, domainPacks }：本次调用生效的完整有效配置快照
+ *     （非空策略对象 + 字符串数组领域包），同步读取、无修改；分析与判定消费同一快照，
+ *     审批后复查再次读取以取得最新值。必填，无效快照失败关闭。
  *   - isProtectedPath(path) → boolean
  *   - parsePatch? (patch: string) → operations[] | Promise<operations[]> —— 官方风格
  *     解析器注入；失败降级为显式故障分析
@@ -137,7 +143,13 @@ export function installGate(
   if (!deps || typeof deps !== 'object') {
     throw new TypeError('guardrails: installGate requires a dependency object')
   }
-  for (const key of ['collectEvidence', 'decide', 'renderDecision', 'readPolicy', 'isProtectedPath'] as const) {
+  for (const key of [
+    'collectEvidence',
+    'decide',
+    'renderDecision',
+    'readEffectiveConfig',
+    'isProtectedPath',
+  ] as const) {
     if (typeof deps[key] !== 'function') {
       throw new TypeError(`guardrails: installGate dependency "${key}" must be a function`)
     }
@@ -152,9 +164,31 @@ export function installGate(
   if (typeof deps.analyzer.dispose !== 'function') {
     throw new TypeError('guardrails: installGate dependency "analyzer.dispose" must be a function')
   }
-  const { analyzer, collectEvidence, decide, renderDecision, readPolicy, isProtectedPath } = deps
+  const { analyzer, collectEvidence, decide, renderDecision, readEffectiveConfig, isProtectedPath } = deps
   const parsePatch = typeof deps.parsePatch === 'function' ? deps.parsePatch : undefined
   const diagnose = typeof deps.diagnose === 'function' ? deps.diagnose : undefined
+
+  /**
+   * 本次调用的有效配置快照：策略与可选领域包集合一次读取，保证分析与判定消费同一
+   * 快照。审批后复查再次调用它取得最新值，使调用期的配置变化（热更新）真正生效。
+   * `readEffectiveConfig` 是必填依赖（安装期已校验），不存在回退路径。
+   */
+  function readEffective(): { policy: PolicyLike; domainPacks: readonly string[] } {
+    const effective = readEffectiveConfig()
+    if (!effective || typeof effective !== 'object' || Array.isArray(effective)) {
+      throw new TypeError('guardrails: readEffectiveConfig must return an effective config object')
+    }
+    const { policy, domainPacks } = effective
+    // 策略必须是非空普通对象；数组、null、布尔、数字、字符串、函数均不接受。
+    if (typeof policy !== 'object' || policy === null || Array.isArray(policy) || Object.keys(policy).length === 0) {
+      throw new TypeError('guardrails: readEffectiveConfig must return a non-empty policy object')
+    }
+    // 领域包必须是字符串数组；缺失、非数组或含非字符串条目均视为无效快照，不静默过滤。
+    if (!Array.isArray(domainPacks) || !domainPacks.every((id) => typeof id === 'string')) {
+      throw new TypeError('guardrails: readEffectiveConfig must return domainPacks as a string array')
+    }
+    return { policy, domainPacks }
+  }
 
   /** 恰好属于本次调用的已完成决策；最终守卫的唯一来源。 */
   const completed = new WeakMap<Execution, { kind: string; reason?: string }>()
@@ -632,7 +666,14 @@ export function installGate(
     execution: Execution,
     hit: SelfProtectHit,
   ): Promise<{ kind: 'allow' } | { kind: 'deny'; reason: string }> {
-    const policy = readPolicy()
+    // 自保护只需策略部分（审批预算与询问上下文）；从有效配置快照取策略，与其它判定
+    // 消费同一来源。配置不可读时失败关闭。
+    let policy: PolicyLike
+    try {
+      policy = readEffective().policy
+    } catch {
+      return { kind: 'deny', reason: APPROVAL_DENIALS.failed }
+    }
     const confirmInfo: ConfirmInfo = { ruleIds: [hit.ruleId], scope: hit.scope }
     const verdict: Verdict = {
       kind: 'confirm',
@@ -696,13 +737,14 @@ export function installGate(
     }
   }
 
-  /** 针对一个 signal 与策略，为一个计划运行一次分析阶段。 */
+  /** 针对一个 signal、策略与领域包集合，为一个计划运行一次分析。 */
   async function analyzePlan(
     execution: Execution,
     plan: AnalyzedPlan,
-    { signal, policy }: { signal: AbortSignal; policy: PolicyLike },
+    { signal, policy, domainPacks }: { signal: AbortSignal; policy: PolicyLike; domainPacks: readonly string[] },
   ): Promise<{ analysis: unknown; evidence: unknown }> {
-    const analysis = plan.kind === 'command' ? await analyzer.analyze(plan.unit, { signal }) : plan.analysis
+    const analysis =
+      plan.kind === 'command' ? await analyzer.analyze(plan.unit, { signal, domainPacks }) : plan.analysis
     noteAnalysisGaps(analysis)
     const evidence = await collectEvidence(analysis, {
       policy,
@@ -722,13 +764,26 @@ export function installGate(
     execution: Execution,
     firstPlan: AnalyzedPlan,
   ): Promise<{ kind: 'allow' } | { kind: 'deny'; decision: Verdict }> {
-    const policy = readPolicy()
+    let policy: PolicyLike
+    let domainPacks: readonly string[]
+    try {
+      ;({ policy, domainPacks } = readEffective())
+    } catch {
+      // 有效配置不可读取时失败关闭：拒绝本次调用，绝不按放行处理。
+      return {
+        kind: 'deny',
+        decision: fault(
+          'CONFIG_UNAVAILABLE',
+          'guardrails effective configuration could not be read; invocation refused.',
+        ),
+      }
+    }
     const signal = AbortSignal.any(
       [lifetime.signal, execution.signal].filter((value): value is AbortSignal => Boolean(value)),
     )
     let first: { analysis: unknown; evidence: unknown }
     try {
-      first = await analyzePlan(execution, firstPlan, { signal, policy })
+      first = await analyzePlan(execution, firstPlan, { signal, policy, domainPacks })
     } catch {
       return {
         kind: 'deny',
@@ -784,7 +839,7 @@ export function installGate(
       evidence?: unknown
       verdict?: Verdict
     }> {
-      const revisitPolicy = readPolicy()
+      const { policy: revisitPolicy, domainPacks: revisitDomainPacks } = readEffective()
       const revisitSignal = AbortSignal.any(
         [lifetime.signal, execution.signal].filter((value): value is AbortSignal => Boolean(value)),
       )
@@ -794,7 +849,11 @@ export function installGate(
       const revisitPlan = await planExecution(ctx, execution, { parsePatch })
       if (revisitPlan.kind === 'skip') return { changed: true }
       if (revisitPlan.kind === 'fault') return { faulted: true }
-      const stage = await analyzePlan(execution, revisitPlan, { signal: revisitSignal, policy: revisitPolicy })
+      const stage = await analyzePlan(execution, revisitPlan, {
+        signal: revisitSignal,
+        policy: revisitPolicy,
+        domainPacks: revisitDomainPacks,
+      })
       return { ...stage, verdict: normalizeVerdict(decide(stage.evidence, revisitPolicy)) }
     }
 

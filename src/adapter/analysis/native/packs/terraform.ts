@@ -1,10 +1,13 @@
-// Terraform 规则包。简单的破坏性子命令以声明式表达
-//（可 JSON 序列化的匹配规格 + 事实模板）。声明式规则无法决定的一切——动态操作数、
-// 未枚举的标志、此处未建模的子命令——通过 `createTerraformAnalyzer` 委托给
-// commands-remote.js 中既有的受信任处理器。
+// Terraform 规则包。简单的破坏性子命令以声明式表达（可 JSON 序列化的匹配规格 +
+// 事实模板）。声明式规则无法决定的一切——动态操作数、未枚举的标志、此处未建模的
+// 子命令——通过 `createTerraformAnalyzer` 委托给 commands-remote.ts 中既有的受信任
+// 处理器。
 //
 // 范围字符串照抄 `terraformCommand` 的行为，使声明式命中逐事实等价。本规则包是
-// terraform 的生产前门；非命中形态回退到该处理器。
+// terraform 的生产前门；非命中形态回退到该处理器。`native.terraform.state-push`
+// 是相对基础覆盖的**增量检测**：它建模既有处理器未覆盖的远端状态覆盖形态，仅在
+// Terraform 领域包启用（如 Extended 预设）时生效；包停用后回到基础处理器的既有
+// 行为（不产出事实、放行），默认覆盖不受影响。
 
 import type { CommandRule, Pack, PolicyRule, SemanticAnalyzer } from '../types.js'
 import { delegateRemote } from './delegate.js'
@@ -92,6 +95,39 @@ const rules: CommandRule[] = [
         kind: 'firstOperand',
         prefix: 'terraform workspace delete ',
         fallback: 'terraform workspace delete (current workspace)',
+      },
+    },
+  },
+  {
+    category: 'command-recognition',
+    id: 'native.terraform.state-push',
+    description: '`terraform state push <file>` overwrites the remote state with a local file.',
+    program: 'terraform',
+    dialect: [...DIALECTS],
+    match: {
+      subcommands: ['state', 'push'],
+      caseInsensitiveTokens: true,
+      // 动态/未知来源的本地 state（如 `$FILE` 或 `-` 之外无法解析的 token）仍属覆盖远端
+      // 状态的删除意图：不因动态操作数落空放行，改以非字面量范围产出删除事实交由判定确认。
+      literalOnly: false,
+      globalFlags: { skipAssigned: true },
+      // 官方 CLI：`terraform state push [options] PATH` 接受 `-force`、`-var`、`-var-file`、
+      // `-ignore-remote-version` 以及后端通用 `-lock`/`-lock-timeout`。
+      operandFlags: {
+        valueFlags: ['-lock', '-lock-timeout', '-var', '-var-file'],
+        boolFlags: ['-force', '-ignore-remote-version'],
+      },
+      previewFlags: [...HELP_VERSION],
+    },
+    emit: {
+      action: 'delete',
+      targetReason: 'remote-target',
+      provider: 'terraform',
+      scope: {
+        kind: 'operands',
+        prefix: 'terraform state push ',
+        separator: ' ',
+        fallback: 'terraform state push (state not literal)',
       },
     },
   },

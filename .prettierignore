@@ -2,8 +2,8 @@
 # 这里只排除依赖、构建产物、文档、测试、探针脚本、浏览器客户端包以及无法用
 # Prettier 格式化的二进制/第三方资源，避免对这些内容做无意义重排。
 # `.py` 与 `.ps1` 原生 helper 没有 Prettier 解析器，会被自动跳过，无需在此列出。
-# `src/client/` 是 `window.__ModuleLoader__.load(...)` 浏览器包，构建时按原字节
-# 复制，不参与 tsc；其源码排版被 settings-client 测试按结构断言，故保留为受控例外。
+# `src/client/` 通过浏览器 ModuleLoader 加载，构建时注入预设数据，不参与 tsc。
+# 客户端测试检查生成的模块结构，此处保留其原有排版。
 node_modules/
 dist/
 tmp/
