@@ -1,5 +1,5 @@
 import type { ExecutionContext } from '../context.js'
-import type { Argv } from '../../core/facts.js'
+import type { Argv, OperationTarget } from '../../core/facts.js'
 import type { NativeRegistry } from './native/registry.js'
 
 // 命令目录分发层的共享结构类型。
@@ -57,6 +57,14 @@ export interface CommandEnv {
   readonly registry?: NativeRegistry
 }
 
+/** 远程目录处理函数可用的精确环境。受信任处理器只发出操作事实与风险候选，
+ * 不发出覆盖缺口或子单元（那些由主分派负责），因此这里只暴露 `operation`/`candidate`，
+ * `operation` 的 `target` 直接是核心 `OperationTarget`，避免在桥接处强转。 */
+export interface RemoteCommandEnv {
+  operation(action: string, target: OperationTarget, options?: Record<string, unknown>): void
+  candidate(kind: unknown, reason: unknown, knownScope?: unknown, origin?: unknown): void
+}
+
 /** 远程目录处理函数：argv 加 options 与 env，返回它是否已发出事实
  * （调用方把 `=== true` 映射到自己的控制流）。 */
-export type RemoteHandler = (args: Argv, options: CommandOptions, env: CommandEnv) => unknown
+export type RemoteHandler = (args: Argv, options: CommandOptions, env: RemoteCommandEnv) => unknown
