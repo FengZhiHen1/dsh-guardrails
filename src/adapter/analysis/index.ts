@@ -8,11 +8,12 @@ import { createShellAnalyzer } from './shell.js'
 import { createProgramAnalyzer } from './program.js'
 import { inlineCredentialDecision } from '../../core/redaction.js'
 import { textMentionsCredential } from '../../core/rules.js'
+import { constructOperationTarget } from '../../core/facts.js'
 import type {
   AnalysisResult as SharedAnalysisResult,
-  EmittedOperationFact,
   EmittedRiskFinding,
   ExecutionCondition,
+  OperationFact,
 } from '../../core/facts.js'
 import type { ExecutionContext } from '../context.js'
 
@@ -72,13 +73,13 @@ interface Frame {
   source: InnerSource
 }
 
-/** 一条已发出的操作事实——公共契约 `EmittedOperationFact`（`target` 为规范化前的
- * 动态值）。唯一权威定义见 `src/core/facts.ts`。 */
-type Operation = EmittedOperationFact
+/** 一条已发出的操作事实——公共契约 `OperationFact`（`target` 已在入口归一为
+ * `OperationTarget`）。唯一权威定义见 `src/core/facts.ts`。 */
+type Operation = OperationFact
 
-/** 分析层的统一结果——公共契约 `AnalysisResult`，在此实例化为分析层真实边界的两级
- * 动态形态（`EmittedOperationFact` / `EmittedRiskFinding`），不再本地另定义形状。 */
-type AnalysisResult = SharedAnalysisResult<EmittedOperationFact, EmittedRiskFinding>
+/** 分析层的统一结果——公共契约 `AnalysisResult`，在此实例化为分析层真实边界的形态
+ *（操作事实 `OperationFact` / 动态风险发现 `EmittedRiskFinding`），不再本地另定义形状。 */
+type AnalysisResult = SharedAnalysisResult<OperationFact, EmittedRiskFinding>
 
 /** env.operation/env.command 接受的选项。 */
 interface FactOptions {
@@ -375,7 +376,7 @@ export function createExecutionAnalyzer({
           if (result.operations.length >= limits.maxOperations) throw new LocalBudgetError('operation-budget')
           const fact: Operation = {
             action,
-            target,
+            target: constructOperationTarget(target),
             context: options.context ?? unit!.context,
             origin: scope(options.origin ?? {}),
             condition: combineCondition(unit!.condition, options.condition),

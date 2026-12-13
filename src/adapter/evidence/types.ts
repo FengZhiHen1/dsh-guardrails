@@ -2,28 +2,23 @@ import type {
   CoverageGap,
   CoverageIssue,
   CoverageStatus,
-  EmittedOperationFact,
   EmittedRiskFinding,
-  EmittedTarget,
   ExecutionContext,
   GitRisk,
+  OperationFact,
   OperationIdentity,
+  OperationTarget,
   ProtectedHit,
 } from '../../core/facts.js'
 
 // types — evidence 适配器共享的结构类型（evidence/index.ts +
 // evidence/inventory.ts）。
 //
-// 这些接口描述跨越“分析 → 证据”边界以及“证据编排 → 盘存”边界的对象。它们刻意保持
-// 结构化：分析层构建普通对象，而这些类型只命名 evidence 层读取或修改的字段。
-// 动态/未经证明的值保持 `unknown`，由消费方代码（规则、守卫）收窄，绝不盲目断言。
-//
-// 归一化目标与执行上下文不再在此重复定义：`EvidenceTarget`/`OperationContext` 均转出
-// `src/core/facts.ts` 的单一契约。
+// 这些接口描述跨越“分析 → 证据”边界以及“证据编排 → 盘存”边界的对象。目标与上下文
+// 均转出 `src/core/facts.ts` 的单一契约；目标在分析入口已归一，取证直接消费同一对象。
 
-/** 分析层产出的一个操作目标——公共契约 `EmittedTarget`（规范化前的结构投影；
- * 唯一规范化点为 `core/decision.ts` 的 `readTarget`）。 */
-export type EvidenceTarget = EmittedTarget
+/** 操作目标——公共契约 `OperationTarget`（分析入口归一，取证不再独立解释宽松形态）。 */
+export type EvidenceTarget = OperationTarget
 
 /** 操作携带的执行上下文（结构化；所有字段可选）；唯一权威定义见 `core/facts.ts`。 */
 export type OperationContext = ExecutionContext
@@ -31,12 +26,10 @@ export type OperationContext = ExecutionContext
 /**
  * 一个已分析的操作在证据层的只读读取投影。
  *
- * 不是平行模型：字段名称与含义全部取自公共契约 `EmittedOperationFact`，仅把证据层会
- * 读取的字段收窄成只读视图（`target` 收窄为 `EmittedTarget`，`details` 收窄为可读的
- * 对象视图），并去掉过宽的索引签名。证据层只读取、不改写，故 `preview`/`recursive`
- * 保持可缺席以容忍分析边界的宽松形态。
+ * 字段名称与含义全部取自公共契约 `OperationFact`；`target` 即其已归一的
+ * `OperationTarget`。证据层只读取、不改写，故 `preview`/`recursive` 保持可缺席。
  */
-export type EvidenceOperation = Readonly<Pick<EmittedOperationFact, 'action' | 'recursive' | 'preview'>> & {
+export type EvidenceOperation = Readonly<Pick<OperationFact, 'action' | 'recursive' | 'preview'>> & {
   readonly target?: EvidenceTarget
   readonly context?: OperationContext
   readonly details?: Readonly<Record<string, unknown>>

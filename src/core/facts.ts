@@ -1,5 +1,6 @@
-// 分析、取证和判定共享操作事实。解析器可发出尚未规范化的目标，
-// 取证按需读取其字段，判定时再收窄为 OperationTarget。事实本身不授予执行权限。
+// 分析、取证和判定共享操作事实。合法内部事实在分析入口一次性构造：目标在此经
+// `constructOperationTarget` 归一为 `OperationTarget`，取证与判定直接消费同一对象，
+// 不再各自解释宽松形态。事实本身不授予执行权限。
 
 /** 归一化参数向量：已解析的词是字符串，动态解析的词（变量、替换、展开）是 null。 */
 export type Argv = (string | null)[]
@@ -52,40 +53,77 @@ export interface CoverageIssue {
  * 归一化的操作目标判别联合。
  *
  * `exact` 精确路径集合；`subtree` 子树根（可选 `maxDepth` 供证据层递归观察）；
- * `pattern` 通配基准 + 模式（`glob` 为部分提供者给出的原始通配串别名）；
- * `unknown` 无法枚举的目标，携带已证明的 `knownScope`。
+ * `pattern` 通配基准 + 模式（`glob` 为部分提供者给出的原始通配串别名，`dialect` 为产出
+ * 方言标注）；`unknown` 无法枚举的目标，携带原因与（若已证明的）`knownScope`。
  */
 export type OperationTarget =
   | { kind: 'exact'; paths: string[] }
   | { kind: 'subtree'; root: string; maxDepth?: number | null }
-  | { kind: 'pattern'; base: string; pattern: string; glob?: string }
-  | { kind: 'unknown'; reason: string; knownScope: string[] }
+  | { kind: 'pattern'; base: string; pattern: string; glob?: string; dialect?: string }
+  | { kind: 'unknown'; reason: string; knownScope?: string[] }
 
-/**
- * 分析层发出、尚未规范化的操作目标读取视图（动态边界的结构投影）。
- *
- * 解析器与提供者产出的目标可能是 `{ kind: 'pattern', base, glob }`、只带 `base` 的
- * pattern、带 `maxDepth` 的 subtree 等尚未满足 `OperationTarget` 严格联合的形态。
- * 证据层在规范化之前读取这些字段；唯一规范化点是决策层的 `readTarget`。本类型即
- * `EmittedOperationFact.target` 的非空视图，字段保持宽松（`reason` 可为错误对象摘要）。
- */
-export interface EmittedTarget {
-  [key: string]: unknown
-  kind: string
-  paths?: unknown[]
-  root?: unknown
-  base?: unknown
-  maxDepth?: unknown
-  pattern?: unknown
-  glob?: unknown
-  reason?: unknown
-  knownScope?: unknown[]
+/** 把字符串列表按原样复制为 string[]（跳过非字符串），不做数量截断——取证输入必须完整。 */
+function stringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  const out: string[] = []
+  for (const entry of value) if (typeof entry === 'string') out.push(entry)
+  return out
 }
 
-/** 分析层发出的原始操作事实：`target` 尚未规范化（动态边界）。 */
-export interface EmittedOperationFact {
+/**
+ * 构造归一化的 `OperationTarget`——分析入口产出事实与判定消费外部动态输入共用的唯一构造
+ * 函数。对已归一的目标幂等，故可安全地在每条消费边界再次调用。
+ *
+ * 逐分支显式读取并校验确实被消费的字段（exact.paths、subtree.root/maxDepth、
+ * pattern.base/pattern/glob/dialect、unknown.reason/knownScope），不信任任意附加属性。
+ * exact 路径只要含一个非字符串/空串即整体降级为 unknown（绝不“过滤坏元素后把剩余当完整
+ * 确证”）。`base`/`pattern` 皆空时判为 unknown（与既有判定一致，不因 glob 放宽）。
+ */
+export function constructOperationTarget(raw: unknown): OperationTarget {
+  if (typeof raw !== 'object' || raw === null) return { kind: 'unknown', reason: 'malformed target expression' }
+  const r = raw as Record<string, unknown>
+  if (r.kind === 'exact') {
+    if (!Array.isArray(r.paths) || r.paths.length === 0)
+      return { kind: 'unknown', reason: 'exact target carried no paths' }
+    const paths: string[] = []
+    for (const entry of r.paths) {
+      if (typeof entry !== 'string' || entry === '')
+        return { kind: 'unknown', reason: 'exact target carried a non-text path' }
+      paths.push(entry)
+    }
+    return { kind: 'exact', paths }
+  }
+  if (r.kind === 'subtree') {
+    if (typeof r.root !== 'string' || r.root === '') return { kind: 'unknown', reason: 'subtree root unresolved' }
+    const target: { kind: 'subtree'; root: string; maxDepth?: number | null } = { kind: 'subtree', root: r.root }
+    if (typeof r.maxDepth === 'number' && Number.isInteger(r.maxDepth) && r.maxDepth >= 0) target.maxDepth = r.maxDepth
+    else if (r.maxDepth === null) target.maxDepth = null
+    return target
+  }
+  if (r.kind === 'pattern') {
+    const base = typeof r.base === 'string' ? r.base : ''
+    const pattern = typeof r.pattern === 'string' ? r.pattern : ''
+    if (!base && !pattern) return { kind: 'unknown', reason: 'pattern target carried no base or pattern' }
+    const target: { kind: 'pattern'; base: string; pattern: string; glob?: string; dialect?: string } = {
+      kind: 'pattern',
+      base,
+      pattern,
+    }
+    if (typeof r.glob === 'string') target.glob = r.glob
+    if (typeof r.dialect === 'string') target.dialect = r.dialect
+    return target
+  }
+  const reason = typeof r.reason === 'string' ? r.reason : 'unresolved target'
+  // knownScope 仅在提供者确实给出字符串数组时保留（不凭空添加必填属性）。
+  return Array.isArray(r.knownScope)
+    ? { kind: 'unknown', reason, knownScope: stringList(r.knownScope) }
+    : { kind: 'unknown', reason }
+}
+
+/** 操作事实：目标已在分析入口归一为 `OperationTarget`，供取证/判定直接消费。 */
+export interface OperationFact {
   readonly action: string
-  readonly target: unknown
+  readonly target: OperationTarget
   readonly recursive: boolean | 'unknown'
   readonly preview: boolean
   readonly condition: ExecutionCondition
@@ -93,11 +131,6 @@ export interface EmittedOperationFact {
   readonly origin?: Record<string, unknown>
   readonly domain?: ExecutionDomain
   readonly details?: unknown
-}
-
-/** 结构化操作事实：`target` 已收窄为 `OperationTarget`，供原生包/证据/决策消费。 */
-export interface OperationFact extends Omit<EmittedOperationFact, 'target'> {
-  readonly target: OperationTarget
 }
 
 /** 一条结构化风险发现（`env.candidate` 形状），绝不是决策。 */
@@ -142,11 +175,8 @@ export type SourceKind = 'argv' | 'inline' | 'file' | 'package-script'
 /**
  * 一次分析的统一结果形状（覆盖状态 + 操作事实 + 风险发现 + 缺口）。
  *
- * 操作与发现都参数化，允许同一契约在两级事实间复用而不必各建一套：
- *   - 分析层发出：`AnalysisResult<EmittedOperationFact, EmittedRiskFinding>`（`target`、
- *     `kind`/`reason` 等仍是解析器产出的动态值）。
- *   - 证据/决策侧：`AnalysisResult<OperationFact, RiskFinding>`（操作目标已归一化、
- *     风险发现已收窄）。
+ * 操作侧恒为已归一的 `OperationFact`（目标在分析入口构造）；风险发现侧在发出时仍是
+ * 解析器动态值（`EmittedRiskFinding`），由证据/决策侧收窄为 `RiskFinding`。
  * 数组保持可变：分析层在构建期 push 事实；证据层只读消费，用 `ReadonlyAnalysisResult`
  * 取得只读投影，不据此改写上游事实。
  */
