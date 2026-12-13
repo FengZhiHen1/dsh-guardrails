@@ -1,8 +1,8 @@
-// Pulumi 试点规则包（Issue #6 阶段 1）。`pulumi stack rm [stack]` 以声明式表达；
+// Pulumi 规则包。`pulumi stack rm [stack]` 以声明式表达；
 // 声明与当前 `pulumiCommand` 相同的标志表，使操作数角色与既有行为一致。动态操作数
 // 和未建模标志通过 `createPulumiAnalyzer` 委托给既有的受信任处理器。
 //
-// 自 Issue #6 阶段 2 起，本规则包是 pulumi 的生产前门；非命中形态回退到该处理器。
+// 本规则包是 pulumi 的生产前门；非命中形态回退到该处理器。
 
 import type { CommandRule, Pack, PolicyRule, SemanticAnalyzer } from '../types.js'
 import { delegateRemote } from './delegate.js'

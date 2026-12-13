@@ -10,7 +10,7 @@
 //   盘存，以及针对不透明 `domain: 'fs'` 目标的 fsProvider.stat。没有任何东西修改文件系统；
 //   被分析的命令文本是数据，绝不执行。
 // - 域隔离：宿主机探测只对 `domain: 'host'` 且声明平台与宿主机匹配的操作作答。`domain: 'fs'`
-//   目标保持不透明（除非存在已校验的宿主机映射，否则不做宿主机探测——本切片未接线任何映射）。
+//   目标保持不透明（除非存在已校验的宿主机映射，否则不做宿主机探测——目前未接线任何映射）。
 //   其他域（WSL……）被记录为未探测。
 // - 保护匹配是注入的（`isProtectedPath(path, policy, platform)`）；适配器绝不自行编造受保护
 //   列表，缺失注入是显式阶段问题，绝不是静默的“没有任何东西受保护”。
@@ -366,7 +366,7 @@ async function collect({
   // 目录级可重建证据在遍历之后于同一个共享状态上运行：合格目录只报告一次，并涵盖其逐文件记录。
   grantDirectoryExemptions(state, ctx)
 
-  // #10：把每个操作的证据层展示范围补充作为独立观测交付（与分析事实索引对齐），不改写分析事实。
+  // 把每个操作的证据层展示范围补充作为独立观测交付（与分析事实索引对齐），不改写分析事实。
   const operationScopes = analysis.operations.map((operation) => [
     ...(state.operationScopes.get(operation as object) ?? []),
   ])

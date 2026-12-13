@@ -1,4 +1,4 @@
-// 目标路径解析（#11/#10）：从 evidence/index 抽离的纯目标解析辅助——把分析事实的 target
+// 目标路径解析：纯目标解析辅助——把分析事实的 target
 // 结构解析为身份候选路径、选择器或首个精确路径。无 I/O、无共享状态。
 
 import { absoluteCwd } from './internal.js'
