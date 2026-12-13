@@ -31,13 +31,15 @@ export type ExecutionCondition = 'certain' | 'possible' | 'unknown'
 /** 一次分析的覆盖状态：complete=完整、partial=有缺口、fault=分析失败。 */
 export type CoverageStatus = 'complete' | 'partial' | 'fault'
 
-/** 一条覆盖缺口（分析层上报“某单元未被覆盖”的声明，不是失败）。 */
-export interface CoverageGap {
-  kind: string
-  recognition?: 'preview' | 'recognized-no-risk' | 'deferred' | 'unmodeled'
-  unitId?: string
-  origin?: unknown
-}
+/** 结构化工具使用宿主错误码，命令分析使用覆盖种类。复核时保留各自的诊断标识。 */
+export type CoverageGap =
+  | { code: string; kind?: never; recognition?: never }
+  | {
+      kind: string
+      recognition?: 'preview' | 'recognized-no-risk' | 'deferred' | 'unmodeled'
+      unitId?: string
+      origin?: unknown
+    }
 
 /** 一条结构化检查问题（取证或分析在具体阶段发现的故障/降级）。
  *
@@ -126,16 +128,7 @@ export interface RiskFinding {
   kind: string
   reason: string
   knownScope?: string[]
-}
-
-/** 分析层发出的原始风险发现：`kind`/`reason`/`knownScope` 尚未规范化的动态值
- * （`env.candidate` 直接接收解析器产出的任意值），另带来源。是 `RiskFinding` 的
- * 动态发出边界形态，由分析入口消费；规范化为 `RiskFinding` 在证据/决策侧完成。 */
-export interface EmittedRiskFinding {
-  kind: unknown
-  reason: unknown
-  knownScope: unknown
-  origin: Record<string, unknown>
+  origin?: Record<string, unknown>
 }
 
 /** 一条灾难性身份命中（规则 id + 观察到的路径 + 动作）。 */
@@ -163,10 +156,9 @@ export type SourceKind = 'argv' | 'inline' | 'file' | 'package-script'
 /**
  * 一次分析的统一结果形状（覆盖状态 + 操作事实 + 风险发现 + 缺口）。
  *
- * 操作侧恒为已归一的 `OperationFact`（目标在分析入口构造）；风险发现侧在发出时仍是
- * 解析器动态值（`EmittedRiskFinding`），由证据/决策侧收窄为 `RiskFinding`。
- * 数组保持可变：分析层在构建期 push 事实；证据层只读消费，用 `ReadonlyAnalysisResult`
- * 取得只读投影，不据此改写上游事实。
+ * 操作事实与风险发现都在分析入口完成归一：目标经 `constructOperationTarget` 构造，
+ * 提供方的动态候选值在同一处收窄为 `RiskFinding`。数组保持可变：分析层在构建期 push；
+ * 证据层只读消费，用 `ReadonlyAnalysisResult` 取得只读投影，不据此改写上游事实。
  */
 export interface AnalysisResult<TOperation = OperationFact, TCandidate = RiskFinding> {
   status: CoverageStatus

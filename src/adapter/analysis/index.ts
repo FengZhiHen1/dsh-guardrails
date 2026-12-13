@@ -9,13 +9,7 @@ import { createProgramAnalyzer } from './program.js'
 import { inlineCredentialDecision } from '../../core/redaction.js'
 import { textMentionsCredential } from '../../core/rules.js'
 import { constructOperationTarget } from '../../core/facts.js'
-import type {
-  AnalysisResult as SharedAnalysisResult,
-  CoverageGap,
-  EmittedRiskFinding,
-  ExecutionCondition,
-  OperationFact,
-} from '../../core/facts.js'
+import type { AnalysisResult, CoverageGap, RiskFinding, ExecutionCondition, OperationFact } from '../../core/facts.js'
 import type { ExecutionContext } from '../context.js'
 
 /** 单个分析器实例的有界资源包络。 */
@@ -77,10 +71,6 @@ interface Frame {
 /** 一条已发出的操作事实——公共契约 `OperationFact`（`target` 已在入口归一为
  * `OperationTarget`）。唯一权威定义见 `src/core/facts.ts`。 */
 type Operation = OperationFact
-
-/** 分析层的统一结果——公共契约 `AnalysisResult`，在此实例化为分析层真实边界的形态
- *（操作事实 `OperationFact` / 动态风险发现 `EmittedRiskFinding`），不再本地另定义形状。 */
-type AnalysisResult = SharedAnalysisResult<OperationFact, EmittedRiskFinding>
 
 /** env.operation/env.command 接受的选项。 */
 interface FactOptions {
@@ -390,7 +380,17 @@ export function createExecutionAnalyzer({
         }
         const candidate = (kind: unknown, reason: unknown, knownScope: unknown, origin: unknown): void => {
           if (result.candidates.length >= limits.maxOperations) throw new LocalBudgetError('candidate-budget')
-          result.candidates.push({ kind, reason, knownScope, origin: scope(origin as Record<string, unknown>) })
+          if (typeof kind !== 'string' || kind === '') return
+          const finding: RiskFinding = {
+            kind,
+            reason: typeof reason === 'string' && reason !== '' ? reason : `${kind} candidate without a stated reason`,
+            origin: scope(origin as Record<string, unknown>),
+          }
+          if (Array.isArray(knownScope)) {
+            const known = knownScope.filter((entry): entry is string => typeof entry === 'string')
+            if (known.length > 0) finding.knownScope = known
+          }
+          result.candidates.push(finding)
         }
         const child = (input: UnitInput): void => enqueue(input, unit!.depth + 1)
         const env: AnalyzerEnv = {

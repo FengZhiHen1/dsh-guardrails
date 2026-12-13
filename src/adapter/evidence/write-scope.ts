@@ -16,7 +16,7 @@ export const MUTATING_ACTIONS = new Set(['write-content', 'truncate-content'])
 
 /** 一个操作目标的可解析已知范围；fs 域或无法解析时失败关闭为 unknown。 */
 export function knownScopeOf(operation: EvidenceOperation): ScopeLike {
-  const target = (operation.target ?? { kind: 'unknown' }) as Record<string, unknown>
+  const target = operation.target ?? { kind: 'unknown' }
   // fs 域范围在宿主机侧是不透明的：能否与稍后的删除重叠在此无法证明，因此像无法解析的范围一样失败关闭。
   if ((operation.context?.domain ?? 'unknown') === 'fs') return { unknown: true, paths: [], roots: [] }
   const cwd = absoluteCwd(operation.context?.cwd)

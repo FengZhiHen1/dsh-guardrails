@@ -25,7 +25,7 @@ import { matchSystemTree, RULES } from '../dist/src/adapter/evidence/identity.js
 import { COUNT_THRESHOLD } from '../dist/src/adapter/evidence/inventory.js'
 import { proveClean, proveRestore } from '../dist/src/adapter/evidence/git-proof.js'
 
-/** Create an isolated fixture directory; every entry is created by this task. */
+/** 每项测试独占临时目录，清理范围只包含本次创建的文件。 */
 async function makeFixture(t, { files = [], dirs = [] } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'guardrails-evidence-'))
   t.after(() => fs.rm(root, { recursive: true, force: true }))
@@ -41,6 +41,34 @@ const hostContext = (cwd) => ({ domain: 'host', cwd, platform: process.platform 
 const analysisWith = (operations, extra = {}) => ({ status: 'complete', operations, candidates: [], gaps: [], ...extra })
 const deleteOp = (target, context, extra = {}) => ({
   action: 'delete', target, context, condition: 'certain', recursive: false, preview: false, ...extra,
+})
+
+test('受管文件目标在上限内全部解析，超过上限不得将前缀当作精确结果', async () => {
+  for (const size of [1024, 1025]) {
+    let resolved = 0
+    const fsProvider = {
+      async resolve(raw) {
+        resolved++
+        return { targetKey: raw, displayPath: raw }
+      },
+      async stat() { return { type: 'file' } },
+    }
+    const paths = Array.from({ length: size }, (_, i) => `fixture/${i}.txt`)
+    const operation = deleteOp({ kind: 'exact', paths }, { domain: 'fs' }, { action: 'read-content' })
+    const evidence = await collectEvidence(analysisWith([operation]), { fsProvider, isProtectedPath: () => false })
+    const decision = decide(evidence, {})
+    if (size === 1024) {
+      assert.equal(resolved, size)
+      assert.equal(evidence.inventory.kind, 'exact')
+      assert.equal(decision.kind, 'allow')
+    } else {
+      assert.equal(evidence.inventory.kind, 'unreliable')
+      assert.ok(evidence.inventory.unknown.includes('exact-target-budget'))
+      assert.equal(decision.kind, 'deny')
+      assert.equal(decision.ruleId, 'execution.check-failed')
+      assert.equal(resolved, 0)
+    }
+  }
 })
 
 // --- 清点：精确目标 -------------------------------------------------
