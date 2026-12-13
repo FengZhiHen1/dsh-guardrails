@@ -662,8 +662,13 @@ export function installGate(
     hit: SelfProtectHit,
   ): Promise<{ kind: 'allow' } | { kind: 'deny'; reason: string }> {
     // 自保护只需策略部分（审批预算与询问上下文）；从有效配置快照取策略，与其它判定
-    // 消费同一来源。
-    const policy = readEffective().policy
+    // 消费同一来源。配置不可读时失败关闭。
+    let policy: PolicyLike
+    try {
+      policy = readEffective().policy
+    } catch {
+      return { kind: 'deny', reason: APPROVAL_DENIALS.failed }
+    }
     const confirmInfo: ConfirmInfo = { ruleIds: [hit.ruleId], scope: hit.scope }
     const verdict: Verdict = {
       kind: 'confirm',
