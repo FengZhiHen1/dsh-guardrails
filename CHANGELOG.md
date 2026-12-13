@@ -1,6 +1,6 @@
 # Changelog
 
-本文件记录 dsh-guardrails 面向用户的可见变更，结构遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。只记录影响用户的行为、兼容性、配置迁移与重要安全变更；内部实现、测试与验证过程不在此列，机制细节见[部署](docs/technical-details/部署.md)与[规则模型](docs/technical-details/规则模型.md)。
+本文件记录 dsh-guardrails 面向用户的可见变更，结构遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。只记录影响用户的行为、兼容性、配置迁移与重要安全变更；内部实现、测试与验证过程不在此列，机制细节见[部署](https://github.com/FengZhiHen1/dsh-guardrails/blob/main/docs/technical-details/部署.md)与[规则模型](https://github.com/FengZhiHen1/dsh-guardrails/blob/main/docs/technical-details/规则模型.md)。
 
 版本事实以 Git 标签（`vX.Y.Z`）与 `package.json` 的 `version` 为准，标签与版本号逐一对应（`v0.1.0`…`v0.3.0`），日期取自对应标签的提交时间。发布渠道现状：本仓库尚未创建 GitHub Release，npm 上的 `dsh-guardrails` 只有 2026-10-07 的旧占位版本 `0.0.1`，与当前 0.x 版本线无关。因此下面各版本是**打了 git 标签的版本**，不等于已发布到 npm 或已建 GitHub Release；是否正式对外发布由维护者决定，本文件不推定。
 
@@ -8,18 +8,18 @@
 
 ## [Unreleased]
 
-> 下列内容已在源码实现，并由进程内测试（含 `pnpm verify`）覆盖；**真实宿主安装激活、设置页视觉走查与跨平台实跑仍为现场项**（见 `docs/technical-details/规则包配置设计.md` 与 `docs/test-matrix.md`）。本节不把这些现场门禁描述为已验收。
+> 本节区分「**已生效**（源码路径已接线并有可观察证据）」与「**仅保存配置**（可解析、可保存，但尚未改变实际判定）」两类状态。**真实宿主安装激活、设置页视觉走查与跨平台实跑仍是现场项**，本文件不把这些描述为已验收（见 `docs/technical-details/规则包配置设计.md` 与 `docs/test-matrix.md`）。
 
 ### 新增
 
-- **防护预设与旧版配置迁移**：提供 Minimal / Standard / Extended 三种防护预设（加法分层，只组合启用规则与可选领域识别包，不新增独立判定引擎）；设置页可选择预设并展示三类防护能力。Standard 与既有出厂默认行为等价，升级不降级；旧版扁平配置自动迁移到等效的新结构，强制安全底线（灾难性拒绝、必检故障、受保护凭据）在任何预设或覆盖下都不可削弱。详见[规则包配置设计](docs/technical-details/规则包配置设计.md)。
-- **可选领域识别包**：按包启停针对特定工具域的识别与语义分析（当前试点 Terraform / Pulumi），命中只产出结构化事实与风险候选，不改变其他规则，也不削弱强制保护。
-- **插件自有确认通道**：会话审批策略为 `never` 或审批 seam 缺失时，`alwaysAsk` 开启且问答服务可用则改经官方问答通道弹一次确认。新增归因码 `APPROVAL_POLICY_NEVER`（策略/开关禁止）与 `APPROVAL_DELEGATED`（委派子会话），`APPROVAL_REJECTED` 仅表示真实拒绝。新增配置项 `alwaysAsk`（默认 `true`，可热改）。
-- **确认卡**：Web 端复用平台共享审批卡（标题、说明、「拒绝」「允许一次」），按中英界面本地化，说明为单段人话摘要、长列表按数量截断；非 Web 客户端回退最小卡片。经应答方放行后，向模型下一步注入一条一次性确认记录。
-- **完整 Git 仓库删除改为确认**：删除 `.git` 元数据主体、其子目录、bare 仓库或包含 `.git` 的目录树时产出确认（范围注明会销毁 `.git` 元数据），不再一律拒绝；销毁 Git 历史的子命令仍为拒绝。
-- **凭据遮罩**：可识别凭据按类别标记 `[REDACTED:<类别>]`（`pem`/`bearer`/`jwt`/`provider`）；输出 schema 受约束或无法安全原位替换时整体 withhold，安全优先。
-- **覆盖扩展**：隧道与传输执行通道（`nc`/`socat -e`/`ssh -R`/`-D`/`ProxyCommand`/`sftp -b`）、归档内删除（`zip -d`/`tar --delete`/`7z d`）、分区工具（`sgdisk`/`parted`）、`cmd.exe` 控制流删除族、`unshare` 透明解包、云 / 数据库 / IaC 删除子命令、WSL 与 heredoc 远端脚本分析，分别按确认或拒绝分档。
-- **最小自保护**：拦截通过 `plugin_manager` 削弱或卸载本插件的操作。设计边界（非 OS 沙箱、非抗同身份、「无人通道即拒绝」）见[分级自保护设计](docs/technical-details/分级自保护设计.md)。
+- **防护预设**（已生效）：提供 Minimal / Standard / Extended 三种防护预设（加法分层，只组合启用规则，不新增独立判定引擎）；设置页可保存预设。预设的可配置规则开关经 `normalizePolicy` 产出的策略被门禁读取，Standard 与既有出厂默认等价，升级不降级；强制安全底线（灾难性拒绝、必检故障、受保护凭据）在任何预设或覆盖下都不可削弱。详见[规则包配置设计](https://github.com/FengZhiHen1/dsh-guardrails/blob/main/docs/technical-details/规则包配置设计.md)。
+- **领域识别包（Terraform / Pulumi）**：作为原生规则包前门运行，命中回放为结构化操作事实（不用于决策）（已生效）。设置页可按包启停并保存该配置；但**「按包启停」开关目前只保存配置、尚不改变实际分析或判定**——领域包的启用/停用尚未接入判定链路（当前前门对 `terraform`/`pulumi` 始终运行）。旧版扁平配置到新结构的迁移目前只是经测试的纯函数，宿主运行路径尚未调用它，因此**不构成本版本对用户的自动迁移行为**。
+- **插件自有确认通道**（已生效）：会话审批策略为 `never` 或审批 seam 缺失时，`alwaysAsk` 开启且问答服务可用则改经官方问答通道弹一次确认。新增归因码 `APPROVAL_POLICY_NEVER`（策略/开关禁止）与 `APPROVAL_DELEGATED`（委派子会话），`APPROVAL_REJECTED` 仅表示真实拒绝。新增配置项 `alwaysAsk`（默认 `true`，可热改）。
+- **确认卡**（已生效）：Web 端复用平台共享审批卡（标题、说明、「拒绝」「允许一次」），按中英界面本地化，说明为单段人话摘要、长列表按数量截断；非 Web 客户端回退最小卡片。经应答方放行后，向模型下一步注入一条一次性确认记录。
+- **完整 Git 仓库删除改为确认**（已生效）：删除 `.git` 元数据主体、其子目录、bare 仓库或包含 `.git` 的目录树时产出确认（范围注明会销毁 `.git` 元数据），不再一律拒绝；销毁 Git 历史的子命令仍为拒绝。
+- **凭据遮罩**（已生效）：可识别凭据按类别标记 `[REDACTED:<类别>]`（`pem`/`bearer`/`jwt`/`provider`）；输出 schema 受约束或无法安全原位替换时整体 withhold，安全优先。
+- **覆盖扩展**（已生效）：隧道与传输执行通道（`nc`/`socat -e`/`ssh -R`/`-D`/`ProxyCommand`/`sftp -b`）、归档内删除（`zip -d`/`tar --delete`/`7z d`）、分区工具（`sgdisk`/`parted`）、`cmd.exe` 控制流删除族、`unshare` 透明解包、云 / 数据库 / IaC 删除子命令、WSL 与 heredoc 远端脚本分析，分别按确认或拒绝分档。
+- **最小自保护**（已生效）：拦截通过 `plugin_manager` 削弱或卸载本插件的操作。设计边界（非 OS 沙箱、非抗同身份、「无人通道即拒绝」）见[分级自保护设计](https://github.com/FengZhiHen1/dsh-guardrails/blob/main/docs/technical-details/分级自保护设计.md)；真实 GUI 弹窗与 profile `sandboxPolicy` 现场验证仍为缺口。
 
 ### 变更
 
@@ -38,7 +38,7 @@
 
 ### 安全
 
-- **遮罩与 withhold 全面化**：错误结果、拒绝块、决策内容、一次性确认记录与补充上下文等各出口，以及非文本字段（如思考文本、工具调用参数）与未知块类型，均按「干净 / 命中 / 无法判定」三态处理；命中或无法判定即整体 withhold，宁可不显示也不回显原文。具体字段与出口契约见[规则模型](docs/technical-details/规则模型.md)「输出面与文案分层」。
+- **遮罩与 withhold 全面化**：错误结果、拒绝块、决策内容、一次性确认记录与补充上下文等各出口，以及非文本字段（如思考文本、工具调用参数）与未知块类型，均按「干净 / 命中 / 无法判定」三态处理；命中或无法判定即整体 withhold，宁可不显示也不回显原文。具体字段与出口契约见[规则模型](https://github.com/FengZhiHen1/dsh-guardrails/blob/main/docs/technical-details/规则模型.md)「输出面与文案分层」。
 - **超限与特殊对象**：超过深度 / 键数 / 字符串大小上限，或含 `Map`/`Set`/`Buffer`/`Date`/类实例等非纯值对象时，按「无法判定」不安全处理。
 - **PTC durable log**：对每条记录的 JSON 字符串值整体遮罩，不依赖字段白名单；未知块类型、非 JSON、循环或超上限时整块占位。
 
