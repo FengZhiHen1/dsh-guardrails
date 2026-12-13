@@ -93,7 +93,7 @@ function fakeDeps({ policy = { askTimeoutMs: 50, alwaysAsk: true }, verdict = { 
     },
     decide() { return verdict },
     renderDecision,
-    readPolicy() { return policy },
+    readEffectiveConfig() { return { policy } },
     isProtectedPath() { return false },
   }
 }

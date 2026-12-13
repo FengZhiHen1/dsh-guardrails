@@ -94,10 +94,10 @@ interface GateDeps {
   collectEvidence(analysis: unknown, options: Record<string, unknown>): Promise<unknown>
   decide(evidence: unknown, policy: PolicyLike): unknown
   renderDecision(verdict: unknown): unknown
-  readPolicy(): PolicyLike
-  /** 读取本次调用生效的完整有效配置快照（策略 + 可选领域包）。提供时优先于
-   * `readPolicy`，使分析与判定消费同一份快照；审批后复查会再次调用它以取得最新值。 */
-  readEffectiveConfig?(): { policy: PolicyLike; domainPacks?: readonly string[] }
+  /** 读取本次调用生效的完整有效配置快照（策略 + 可选领域包）。这是门禁唯一的配置
+   * 读取缝隙：分析、策略判定与审批后复查都消费同一快照形状；审批后复查会再次调用
+   * 它以取得调用期的最新值（热更新）。必填——缺失即配置不完整，安装期直接报错。 */
+  readEffectiveConfig(): { policy: PolicyLike; domainPacks?: readonly string[] }
   isProtectedPath(value: string, policy: unknown, platform: string): boolean
   parsePatch?: (patch: string) => unknown
   diagnose?: (gaps: unknown[]) => unknown
@@ -126,7 +126,9 @@ interface GateCtx extends DshCtx {
  *   - collectEvidence(analysis, {policy, signal, workspaceRoot, fsProvider, isProtectedPath}) → evidence
  *   - decide(evidence, policy) → { kind:'allow'|'confirm'|'deny', ruleId?, ruleIds?, reason?, scope?, gaps? }
  *   - renderDecision(verdict) → string（净化后的固定区块文本）
- *   - readPolicy() → 实时归一化策略快照（同步读取，无修改）
+ *   - readEffectiveConfig() → { policy, domainPacks? }：本次调用生效的完整有效配置快照
+ *     （策略 + 可选领域包），同步读取、无修改；分析与判定消费同一快照，审批后复查再次
+ *     读取以取得最新值。必填。
  *   - isProtectedPath(path) → boolean
  *   - parsePatch? (patch: string) → operations[] | Promise<operations[]> —— 官方风格
  *     解析器注入；失败降级为显式故障分析
@@ -140,7 +142,13 @@ export function installGate(
   if (!deps || typeof deps !== 'object') {
     throw new TypeError('guardrails: installGate requires a dependency object')
   }
-  for (const key of ['collectEvidence', 'decide', 'renderDecision', 'readPolicy', 'isProtectedPath'] as const) {
+  for (const key of [
+    'collectEvidence',
+    'decide',
+    'renderDecision',
+    'readEffectiveConfig',
+    'isProtectedPath',
+  ] as const) {
     if (typeof deps[key] !== 'function') {
       throw new TypeError(`guardrails: installGate dependency "${key}" must be a function`)
     }
@@ -155,26 +163,26 @@ export function installGate(
   if (typeof deps.analyzer.dispose !== 'function') {
     throw new TypeError('guardrails: installGate dependency "analyzer.dispose" must be a function')
   }
-  const { analyzer, collectEvidence, decide, renderDecision, readPolicy, isProtectedPath } = deps
-  const readEffectiveConfig = typeof deps.readEffectiveConfig === 'function' ? deps.readEffectiveConfig : undefined
+  const { analyzer, collectEvidence, decide, renderDecision, readEffectiveConfig, isProtectedPath } = deps
   const parsePatch = typeof deps.parsePatch === 'function' ? deps.parsePatch : undefined
   const diagnose = typeof deps.diagnose === 'function' ? deps.diagnose : undefined
 
   /**
-   * 本次调用的有效配置快照：策略与可选领域包集合。存在 `readEffectiveConfig` 时一次
-   * 读取两者，保证分析与判定消费同一快照；否则退回 `readPolicy`（领域包为空，与既有
-   * 行为一致）。审批后复查调用它取得最新值，使调用期的配置变化（热更新）真正生效。
+   * 本次调用的有效配置快照：策略与可选领域包集合一次读取，保证分析与判定消费同一
+   * 快照。审批后复查再次调用它取得最新值，使调用期的配置变化（热更新）真正生效。
+   * `readEffectiveConfig` 是必填依赖（安装期已校验），不存在回退路径。
    */
   function readEffective(): { policy: PolicyLike; domainPacks: readonly string[] } {
-    if (readEffectiveConfig) {
-      const effective = readEffectiveConfig()
-      const policy = effective && typeof effective === 'object' && effective.policy ? effective.policy : readPolicy()
-      const domainPacks = Array.isArray(effective?.domainPacks)
-        ? effective.domainPacks.filter((id): id is string => typeof id === 'string')
-        : []
-      return { policy, domainPacks }
+    const effective = readEffectiveConfig()
+    if (!effective || typeof effective !== 'object' || !effective.policy) {
+      // 违反必填契约：返回的有效配置缺少策略。抛出以让调用方失败关闭，绝不按空策略放行。
+      throw new TypeError('guardrails: readEffectiveConfig must return a policy object')
     }
-    return { policy: readPolicy(), domainPacks: [] }
+    const policy = effective.policy
+    const domainPacks = Array.isArray(effective.domainPacks)
+      ? effective.domainPacks.filter((id): id is string => typeof id === 'string')
+      : []
+    return { policy, domainPacks }
   }
 
   /** 恰好属于本次调用的已完成决策；最终守卫的唯一来源。 */
@@ -653,7 +661,9 @@ export function installGate(
     execution: Execution,
     hit: SelfProtectHit,
   ): Promise<{ kind: 'allow' } | { kind: 'deny'; reason: string }> {
-    const policy = readPolicy()
+    // 自保护只需策略部分（审批预算与询问上下文）；从有效配置快照取策略，与其它判定
+    // 消费同一来源。
+    const policy = readEffective().policy
     const confirmInfo: ConfirmInfo = { ruleIds: [hit.ruleId], scope: hit.scope }
     const verdict: Verdict = {
       kind: 'confirm',
@@ -744,7 +754,20 @@ export function installGate(
     execution: Execution,
     firstPlan: AnalyzedPlan,
   ): Promise<{ kind: 'allow' } | { kind: 'deny'; decision: Verdict }> {
-    const { policy, domainPacks } = readEffective()
+    let policy: PolicyLike
+    let domainPacks: readonly string[]
+    try {
+      ;({ policy, domainPacks } = readEffective())
+    } catch {
+      // 有效配置不可读取时失败关闭：拒绝本次调用，绝不按放行处理。
+      return {
+        kind: 'deny',
+        decision: fault(
+          'CONFIG_UNAVAILABLE',
+          'guardrails effective configuration could not be read; invocation refused.',
+        ),
+      }
+    }
     const signal = AbortSignal.any(
       [lifetime.signal, execution.signal].filter((value): value is AbortSignal => Boolean(value)),
     )

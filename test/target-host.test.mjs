@@ -161,7 +161,7 @@ function fakeDeps(overrides = {}) {
   }
   const collectEvidenceCalls = []
   const decideCalls = []
-  const state = { fingerprint: undefined, verdict: undefined, policy: undefined, readPolicyCalls: 0 }
+  const state = { fingerprint: undefined, verdict: undefined, policy: undefined, readEffectiveCalls: 0 }
   const defaultPolicy = { askTimeoutMs: 120000 }
   const deps = {
     analyzer,
@@ -178,11 +178,11 @@ function fakeDeps(overrides = {}) {
     renderDecision(verdict) {
       return `[GUARDRAILS] ${String(verdict.kind).toUpperCase()} ${verdict.ruleId ?? ''}\n${verdict.reason ?? ''}`.trim()
     },
-    readPolicyCalls: 0,
-    readPolicy() {
-      state.readPolicyCalls += 1
-      deps.readPolicyCalls = state.readPolicyCalls
-      return state.policy ?? defaultPolicy
+    readEffectiveCalls: 0,
+    readEffectiveConfig() {
+      state.readEffectiveCalls += 1
+      deps.readEffectiveCalls = state.readEffectiveCalls
+      return { policy: state.policy ?? defaultPolicy }
     },
     isProtectedPath() {
       return false
@@ -614,7 +614,7 @@ test('allow 判定运行完整管道；evidence 成员获得实际 FsProvider', 
   const decision = await listener(exec, async () => { nexted = true; return { kind: 'allow' } })
   assert.equal(nexted, true)
   const options = deps.collectEvidenceCalls[0].options
-  assert.equal(options.policy, deps.readPolicy())
+  assert.equal(options.policy, deps.readEffectiveConfig().policy)
   assert.ok(options.signal instanceof AbortSignal)
   assert.equal(options.signal.aborted, false)
   assert.equal(options.workspaceRoot, undefined)
@@ -985,9 +985,11 @@ function scenarioDeps({ analyses, verdicts, fingerprints = ['fp-1', 'fp-1', 'fp-
     return { analysis, options, inventory: { fingerprint } }
   }
   let policyRead = 0
-  deps.readPolicy = () => {
-    deps.readPolicyCalls = policyRead += 1
-    return policies ? policies[Math.min(policyRead - 1, policies.length - 1)] : { askTimeoutMs: 120000 }
+  deps.readEffectiveConfig = () => {
+    deps.readEffectiveCalls = policyRead += 1
+    return {
+      policy: policies ? policies[Math.min(policyRead - 1, policies.length - 1)] : { askTimeoutMs: 120000 },
+    }
   }
   deps.approvalLog = []
   return deps
@@ -1012,7 +1014,7 @@ test('审批后复查重跑 planning、分析、实时策略与证据', async ()
   assert.equal(decision.kind, 'allow')
   // 分析运行两次（含 planning 重跑），策略读取两次（实时），证据两次。
   assert.equal(deps.analyzer.analyzeCalls, 2)
-  assert.equal(deps.readPolicyCalls, 2)
+  assert.equal(deps.readEffectiveCalls, 2)
   assert.equal(deps.collectEvidenceCalls.length, 2)
   assert.deepEqual(deps.decideCalls[1].policy, { askTimeoutMs: 120000 })
 })
