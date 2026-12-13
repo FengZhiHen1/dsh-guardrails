@@ -1093,10 +1093,11 @@ async function observeGitOperation(
   if (action === 'git-restore') {
     if (abortCommand) return observeAbortProbe(state, operation, ctx, cwd, abortCommand)
     const command = operation.details?.command
-    if (command === 'checkout' && operation.target?.reason === 'git-checkout-ambiguous') {
+    const targetReason = operation.target?.kind === 'unknown' ? operation.target.reason : undefined
+    if (command === 'checkout' && targetReason === 'git-checkout-ambiguous') {
       return observeCheckoutAmbiguous(state, operation, ctx, cwd)
     }
-    if (command === 'checkout' && operation.target?.reason === 'git-state-scope') {
+    if (command === 'checkout' && targetReason === 'git-state-scope') {
       // 事实层已为强制分支切换划定范围（它会丢弃未提交工作区变更）。像 branch -D / switch 一样
       // 用该命名范围确认：没有可探测的路径集，且它绝不能变成检查失败。
       noteUnknown(state, 'git-ref-or-state-scope')

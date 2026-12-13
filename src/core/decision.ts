@@ -81,6 +81,7 @@
 import { CRED_BASENAMES, CRED_BASENAME_PREFIXES, CRED_COMBOS, PUBLIC_KEY_SUFFIX } from './rules.js'
 import { redactText } from './redaction.js'
 import { isAbsolutePath, segmentsOf, slash } from './path-check.js'
+import { constructOperationTarget } from './facts.js'
 import type {
   CoverageIssue,
   GitRisk as GitRiskBase,
@@ -839,6 +840,7 @@ function readOperations(value: unknown, operationScopes: string[][] = [], gitEvi
     // 把分析事实自带的范围与证据层的独立观测合并（顺序与去重同旧的追加语义），
     // 不改写原始事实。
     if (target.kind === 'unknown') {
+      target.knownScope ??= []
       for (const known of operationScopes[index] ?? []) {
         if (!target.knownScope.includes(known)) target.knownScope.push(known)
       }
@@ -857,29 +859,18 @@ function readOperations(value: unknown, operationScopes: string[][] = [], gitEvi
 }
 
 function readTarget(raw: unknown): OperationTarget {
-  if (!isPlainObject(raw)) return { kind: 'unknown', reason: 'malformed target expression', knownScope: [] }
-  if (raw.kind === 'exact') {
-    const [paths] = copyStrings(raw.paths)
+  // 外部动态输入与内部分析事实共用同一核心构造；随后仅对本判定侧的列表施加既有防御性上限，
+  // 不改动已归一的目标形态（maxDepth/glob 等原样保留）。
+  const target = constructOperationTarget(raw)
+  if (target.kind === 'exact') {
+    const [paths] = copyStrings(target.paths)
     if (paths.length === 0) return { kind: 'unknown', reason: 'exact target carried no paths', knownScope: [] }
     return { kind: 'exact', paths }
   }
-  if (raw.kind === 'subtree') {
-    const root = asString(raw.root)
-    if (!root) return { kind: 'unknown', reason: 'subtree root unresolved', knownScope: [] }
-    return { kind: 'subtree', root }
+  if (target.kind === 'unknown') {
+    return { kind: 'unknown', reason: target.reason, knownScope: copyStrings(target.knownScope)[0] }
   }
-  if (raw.kind === 'pattern') {
-    const base = asString(raw.base)
-    const pattern = asString(raw.pattern)
-    if (!base && !pattern)
-      return { kind: 'unknown', reason: 'pattern target carried no base or pattern', knownScope: [] }
-    return { kind: 'pattern', base, pattern }
-  }
-  return {
-    kind: 'unknown',
-    reason: asString(raw.reason, 'unresolved target'),
-    knownScope: copyStrings(raw.knownScope)[0],
-  }
+  return target
 }
 
 function readCandidates(value: unknown): Candidate[] {
