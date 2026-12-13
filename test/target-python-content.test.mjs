@@ -43,7 +43,7 @@ const analyzer = createProgramAnalyzer({ pythonExecutable: explicitPython })
 test.after(() => analyzer.dispose())
 
 let pythonReady = false
-let pythonSkipReason = 'python runtime unavailable'
+let pythonSkipReason = 'python 运行时不可用'
 test.before(async () => {
   const { env, facts } = makeEnv()
   await analyzer.analyze(unit('python', 'x = 1\n'), env)

@@ -758,7 +758,7 @@ test('matchSystemTree 仅匹配整树 realpath（纯）', () => {
 
 test('真实 Windows 系统树获得根身份（仅 Windows）', { skip: process.platform !== 'win32' }, async (t) => {
   const systemRoot = process.env.SystemRoot
-  if (!systemRoot) return t.skip('SystemRoot is unavailable')
+  if (!systemRoot) return t.skip('SystemRoot 不可用')
   const root = await makeFixture(t, {})
   const real = await fs.realpath(systemRoot)
   const evidence = await collectEvidence(analysisWith([

@@ -1,7 +1,7 @@
 # 交付产物冒烟检查
 
-这些独立检查针对**随包交付的产物**（已安装/解包后的 `index.js` 与
-`src/client/settings.js`）运行，而不只是仓库源码。`spike/` 不在根 `package.json` 的
+这些独立检查针对**随包交付的产物**（已安装/解包后的 `dist/index.js` 与
+`dist/src/client/settings.js`）运行，而不只是仓库源码。`spike/` 不在根 `package.json` 的
 `files` 中，因此这里的内容不会发布。
 
 两个脚本都通过 `test/fixtures/target-runtime/runtime-harness.mjs` 在**进程内**挂载真实的
@@ -19,7 +19,7 @@ DSH `0.2.2-rc.2` 运行时。不启动任何 DSH 实例，也不写入 profile�
 
 ```powershell
 $env:DSH_RUNTIME_PATH   = '<目标 DSH 包内的 package.json>'
-$env:GR_DELIVERY_ENTRY  = '<已安装或解包的包>/index.js'
+$env:GR_DELIVERY_ENTRY  = '<已安装或解包的包>/dist/index.js'
 node --test spike/delivery-smoke/verify-delivery.mjs
 ```
 
@@ -31,14 +31,14 @@ peer 的 DSH loader）时，需要让宿主提供的同一份 `3.19.0` 副本能
 
 ## `verify-client.mjs`
 
-- 用一个打桩的 `window.__ModuleLoader__` 加载交付的 `src/client/settings.js`，断言注册的入口
+- 用一个打桩的 `window.__ModuleLoader__` 加载交付的 `dist/src/client/settings.js`，断言注册的入口
   （`id: 'dsh-guardrails'`）与工厂导出形状
   （`inject: ['slots','locale']`、`apply`、`toDraft`、`parseDraft`、`selectGuardrailsApproval`）。
 - 解析 `locale/en.json` 与 `locale/zh.json`，断言二者都是合法 JSON，键集一致且完整，并带有
   `meta.title`/`meta.description`。
 
 ```powershell
-$env:GR_CLIENT_ENTRY = '<package>/src/client/settings.js'
+$env:GR_CLIENT_ENTRY = '<package>/dist/src/client/settings.js'
 $env:GR_LOCALE_DIR   = '<package>/locale'
 node --test spike/delivery-smoke/verify-client.mjs
 ```

@@ -75,14 +75,14 @@ async function e1ToolExecutionFields() {
   const { agent, session } = harness.makeAgent(root, ctx)
   const res = await harness.runTool(ctx, agent, 'read', { file_path: join(root, 'missing.txt') })
   const execution = log[0]?.execution
-  assert.ok(execution, 'tools/pre-execute observed the call')
+  assert.ok(execution, 'tools/pre-execute 观察到了该调用')
   assert.equal(execution.name, 'read')
   assert.equal(typeof execution.callId, 'string')
   assert.equal(typeof execution.arguments, 'object')
-  assert.ok(execution.agent, 'execution.agent is present')
+  assert.ok(execution.agent, 'execution.agent 存在')
   const agentSessionId = execution.agent.session?.id ?? execution.agent.id
-  assert.equal(agentSessionId, session.id, 'agent identity is the SessionId')
-  assert.equal(execution.parent, undefined, 'a root call has no parent token')
+  assert.equal(agentSessionId, session.id, 'agent 身份即 SessionId')
+  assert.equal(execution.parent, undefined, '根调用没有 parent 令牌')
   assert.equal(typeof execution.rootCallId, 'string')
   assert.equal(res.isError, false)
   record('E1', `name=read callId=string arguments=object agent.sessionId=${agentSessionId} parent=undefined rootCallId=string`)
@@ -119,9 +119,9 @@ async function e2FsWriteIntent() {
   const agentA = harness.makeAgent(a.root, a.ctx).agent
   const targetA = join(a.root, 'e2a.txt')
   const resA = await harness.runTool(a.ctx, agentA, 'write', { file_path: targetA, content: 'hello' })
-  assert.equal(intents.length, 1, 'fs/write-intent fired once')
-  assert.equal(intents[0].actor?.name, 'write', 'actor is the write ToolExecution')
-  assert.ok(intents[0].actor?.agent, 'actor carries the calling agent')
+  assert.equal(intents.length, 1, 'fs/write-intent 触发一次')
+  assert.equal(intents[0].actor?.name, 'write', 'actor 即 write ToolExecution')
+  assert.ok(intents[0].actor?.agent, 'actor 携带调用方 agent')
   assert.equal(resA.isError, false)
   assert.equal(readFileSync(targetA, 'utf8'), 'hello')
 
@@ -133,8 +133,8 @@ async function e2FsWriteIntent() {
   const agentB = harness.makeAgent(b.root, b.ctx).agent
   const targetB = join(b.root, 'e2b.txt')
   const resB = await harness.runTool(b.ctx, agentB, 'write', { file_path: targetB, content: 'hello' })
-  assert.equal(resB.isError, true, 'a throwing fs/write-intent listener blocks the write')
-  assert.equal(existsSync(targetB), false, 'the blocked write never landed')
+  assert.equal(resB.isError, true, '抛错的 fs/write-intent 监听器阻断写入')
+  assert.equal(existsSync(targetB), false, '被阻断的写入从未落地')
 
   // E2c: 直接的 node fs 写入（代替 shell 黑盒）不发出 intent。
   const c = await harness.mount(t, { label: 'e2c' })
@@ -161,7 +161,7 @@ async function e2FsWriteIntent() {
   const targetC = join(c.root, 'e2c.txt')
   const resC = await harness.runTool(c.ctx, agentC, 'shellish', { file_path: targetC, content: 'x' })
   assert.equal(resC.isError, false)
-  assert.equal(direct.length, 0, 'a non-ctx.fs direct write emits no fs/write-intent (shell gap)')
+  assert.equal(direct.length, 0, '非 ctx.fs 的直接写入不发出 fs/write-intent（shell 缺口）')
   assert.equal(existsSync(targetC), true)
 
   record('E2', `write-intent actor=exec; throwing listener blocks (isError=true, file absent); direct node-fs write emits 0 intents (shell black box)`)
@@ -172,8 +172,8 @@ async function e6ApprovalOutcome() {
   const session = harness.realSession('e6-session')
   const agent = { session, ctx }
   const outcome = await ctx.approval.request({ agent, toolName: 'plugin_manager', reason: 'probe escalation' })
-  assert.equal(typeof outcome, 'string', 'ApprovalOutcome is a primitive enum string')
-  assert.ok(['allowed-once', 'rejected', 'cancelled', 'unavailable'].includes(outcome), `closed set: ${outcome}`)
+  assert.equal(typeof outcome, 'string', 'ApprovalOutcome 是原始枚举字符串')
+  assert.ok(['allowed-once', 'rejected', 'cancelled', 'unavailable'].includes(outcome), `封闭集合：${outcome}`)
   record('E6', `real ApprovalService (policy=never) returned outcome=${JSON.stringify(outcome)}; no user identity in the return value`)
 }
 
@@ -200,7 +200,7 @@ async function e8EscalationShortCircuit() {
     { approver: same.approver, agent: { id: 'agent' }, callId: 'call', toolName: 'plugin_manager' },
   )
   assert.equal(granted, 'danger-full-access')
-  assert.equal(same.calls.count, 0, 'equal modes short-circuit without asking for approval')
+  assert.equal(same.calls.count, 0, '相同模式短路，不请求审批')
 
   // 严格更宽的模式 -> 请求一次审批。
   const wider = makeApprover('allowed-once')
@@ -209,7 +209,7 @@ async function e8EscalationShortCircuit() {
     { approver: wider.approver, agent: { id: 'agent' }, callId: 'call', toolName: 'plugin_manager' },
   )
   assert.equal(grantedWide, 'danger-full-access')
-  assert.equal(wider.calls.count, 1, 'a strictly wider mode asks for approval once')
+  assert.equal(wider.calls.count, 1, '严格更宽的模式请求一次审批')
 
   // 被拒绝的审批在执行前抛错。
   await assert.rejects(

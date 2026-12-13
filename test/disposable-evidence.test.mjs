@@ -252,7 +252,7 @@ test('产物路径处的符号链接不豁免（链接逃逸 / 非普通文件�
   try {
     await fs.symlink(realPyc, linkPath, 'file')
   } catch (error) {
-    t.skip(`symlink unavailable: ${error.code}`)
+    t.skip(`符号链接不可用：${error.code}`)
     return
   }
   const ev = makeEvidence(root)
@@ -375,7 +375,7 @@ test('符号链接到项目外的 Maven 源目录不合格', async (t) => {
   try {
     await fs.symlink(outside, path.join(root, 'src', 'main'), 'dir')
   } catch (error) {
-    t.skip(`symlink unavailable: ${error.code}`)
+    t.skip(`符号链接不可用：${error.code}`)
     return
   }
   const ev = makeEvidence(root)
@@ -487,7 +487,7 @@ test('包含关系区分大小写：大小写不同的边界不授予豁免', as
   const parent = path.dirname(root)
   const leaf = path.basename(root)
   const upper = leaf.toUpperCase()
-  if (upper === leaf) { t.skip('leaf already uppercase'); return }
+  if (upper === leaf) { t.skip('末段已是大写'); return }
   const oddBoundary = path.join(parent, upper)
   // 大写后的边界不存在；即便存在，包含关系也必须精确。
   const ev = makeEvidence(oddBoundary)

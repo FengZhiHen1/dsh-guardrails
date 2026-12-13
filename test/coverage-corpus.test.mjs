@@ -104,7 +104,7 @@ test('覆盖语料格式良好，并涵盖所需领域', () => {
     if (entry.mode === 'argv') assert.equal(typeof entry.executable, 'string', `${entry.id}: argv 需要可执行文件`)
     else assert.equal(typeof entry.text, 'string', `${entry.id}: inline 需要文本`)
     assert.equal(typeof entry.evidence, 'string', `${entry.id}: 需要证据说明`)
-    assert.ok(entry.expect && typeof entry.expect.status === 'string', `${entry.id}: needs expect.status`)
+    assert.ok(entry.expect && typeof entry.expect.status === 'string', `${entry.id}: 需要 expect.status`)
     for (const operation of entry.expect.operations) {
       assert.ok(typeof operation.action === 'string', `${entry.id}: 操作 action`)
       assert.ok(operation.target && typeof operation.target.kind === 'string', `${entry.id}: 操作 target.kind`)

@@ -28,7 +28,7 @@ const anchor = process.env.DSH_RUNTIME_PATH
 
 export let runtimeSkipReason = anchor
   ? undefined
-  : 'Set DSH_RUNTIME_PATH to the installed DSH runtime (launcher versions/0.2.2-rc.2, its package dir, or a package.json)'
+  : '请将 DSH_RUNTIME_PATH 指向已安装的 DSH 运行时（启动器 versions/0.2.2-rc.2、其包目录，或一个 package.json）'
 
 /** 解析一个锚定在运行时真实包树内部的 require。 */
 function anchorRequire(anchor) {
@@ -71,7 +71,7 @@ if (!runtimeSkipReason) {
     runtime = { cordis, tools, prompt, native, ptcExecutor, userApproval, projections, session }
   } catch (error) {
     runtime = undefined
-    runtimeSkipReason = `Runtime packages under DSH_RUNTIME_PATH could not be loaded: ${error?.message ?? error}`
+    runtimeSkipReason = `无法加载 DSH_RUNTIME_PATH 下的运行时包：${error?.message ?? error}`
   }
 }
 

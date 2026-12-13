@@ -2,7 +2,7 @@
 // 在没有浏览器的情况下被导入 / 格式正确？
 //
 // 运行方式（在插件根目录）：
-//   $env:GR_CLIENT_ENTRY = '<指向 package/src/client/settings.js 的绝对路径>'
+//   $env:GR_CLIENT_ENTRY = '<指向 package/dist/src/client/settings.js 的绝对路径>'
 //   $env:GR_LOCALE_DIR   = '<指向 package/locale 的绝对路径>'
 //   node --test spike/delivery-smoke/verify-client.mjs
 //

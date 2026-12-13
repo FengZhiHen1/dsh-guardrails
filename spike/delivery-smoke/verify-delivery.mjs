@@ -1,8 +1,8 @@
-// 交付冒烟检查：随包交付的入口（已安装包的 index.js，即真实 tarball 产物）
+// 交付冒烟检查：随包交付的入口（已安装包的 dist/index.js，即真实 tarball 产物）
 // 能否在真实的 DSH 0.2.2-rc.2 运行时中激活，并在四条可观察路径上表现正确？
 //
 // 运行方式（在插件根目录）：
-//   $env:GR_DELIVERY_ENTRY = '<指向已安装|解包包的 index.js 绝对路径>'
+//   $env:GR_DELIVERY_ENTRY = '<指向已安装|解包包的 dist/index.js 绝对路径>'
 //   $env:DSH_RUNTIME_PATH = '<目标 DSH 包内的 package.json>'
 //   node --test spike/delivery-smoke/verify-delivery.mjs
 //
@@ -20,7 +20,7 @@ const entryPath = process.env.GR_DELIVERY_ENTRY
 const skip = !harness.runtime
   ? harness.runtimeSkipReason
   : !entryPath
-    ? '设置 GR_DELIVERY_ENTRY 指向打包/已安装的 index.js'
+    ? '设置 GR_DELIVERY_ENTRY 指向打包/已安装的 dist/index.js'
     : undefined
 
 let gate
@@ -34,7 +34,7 @@ if (!skip) {
 }
 function gateOrThrow() {
   if (gateImportError) throw gateImportError
-  if (!gate) throw new Error('交付入口 index.js 未加载')
+  if (!gate) throw new Error('交付入口 dist/index.js 未加载')
   return gate
 }
 
