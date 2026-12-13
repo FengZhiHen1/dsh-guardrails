@@ -340,40 +340,28 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
     let release: (() => void) | undefined
     let unit: Frame | undefined
 
-    // 本次分析已累计在预算之外花费的冷启动等待；受 startupTimeoutMs 封顶，
-    // 保证一次分析的总时长为 timeoutMs + startupTimeoutMs（有界）。
-    let startupSpent = 0
+    let startupRemaining = limits.startupTimeoutMs
 
-    /** 暂停预算计时；返回的恢复函数把（受冷启动预算封顶的）等待时长补回截止。 */
+    // 等待时只借用尚未花掉的启动预算。即使解析器一直不报告就绪，总截止时间也始终有效。
     function pauseBudget(): () => void {
-      if (budgetTimer) {
-        clearTimeout(budgetTimer)
-        budgetTimer = undefined
-      }
       const started = performance.now()
+      clearTimeout(budgetTimer)
+      budgetTimer = setTimeout(expire, Math.max(0, deadline + startupRemaining - started))
       return () => {
-        const waited = performance.now() - started
-        const remaining = Math.max(0, limits.startupTimeoutMs - startupSpent)
-        const credited = Math.min(waited, remaining)
-        startupSpent += credited
-        if (credited > 0) {
-          deadline += credited
-          deadlineMs += credited
-        }
-        if (!budget.signal.aborted) budgetTimer = setTimeout(expire, Math.max(0, deadline - performance.now()))
+        clearTimeout(budgetTimer)
+        const credited = Math.min(performance.now() - started, startupRemaining)
+        startupRemaining -= credited
+        deadline += credited
+        deadlineMs += credited
+        if (!signal.aborted) budgetTimer = setTimeout(expire, Math.max(0, deadline - performance.now()))
       }
     }
 
-    // 冷启动不计入分析预算：仅当单元实际需要尚未就绪的持久 PowerShell helper 时，在预算
-    // 之外等待其就绪。等待受两重约束：单次及累计冷启动预算（startupTimeoutMs，超出后不再
-    // 暂停，冷启动转入紧预算并按 deadline 收口），以及调用方/生命周期的取消。取消必须及时
-    // 生效——不能让一个分析卡在冷启动等待里无视取消、长期占用队列槽与预算。
+    // 启动预算耗尽后，仍以剩余分析预算约束就绪等待。
     let startupFailed = false
     async function awaitShellReady(language: string | undefined): Promise<void> {
       if (!shellReady || (language !== 'powershell' && language !== 'pwsh')) return
-      if (signal.aborted) return
-      // 累计冷启动预算已耗尽：不再暂停，交由常规 deadline/取消收口。
-      if (startupSpent >= limits.startupTimeoutMs) return
+      signal.throwIfAborted()
       const resume = pauseBudget()
       let onAbort = () => {}
       const aborted = new Promise<never>((_resolve, reject) => {

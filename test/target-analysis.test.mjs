@@ -611,9 +611,21 @@ test('冷启动等待期间取消及时生效，不等待整个冷启动结束',
   assert.ok(elapsed < 800, `取消应在冷启动结束前生效，实际耗时 ${Math.round(elapsed)}ms`)
 })
 
-test('分析器接受并校验 startupTimeoutMs（冷启动预算），与解析器共用同一上限', async () => {
-  // startupTimeoutMs 是本次新增的分析级上限：默认存在、为正、且拒绝非法值。它不是
-  // 可随意放宽的资源开关——validator 与其它上限同规则，非正/非整数即拒绝。
+test('等待就绪超过分析与启动的总预算时，分析器能独立结束等待', async (t) => {
+  const shell = createShellAnalyzer({
+    limits: { spawnProcess: fakeShell()({ ready: false }), startupTimeoutMs: 5000 },
+  })
+  const analyzer = createExecutionAnalyzer({ limits: { timeoutMs: 100, startupTimeoutMs: 50 }, shell })
+  t.after(() => analyzer.dispose())
+  const result = await analyzer.analyze(
+    { source: { kind: 'inline', text: 'Write-Output ok' }, language: 'powershell', context },
+    { signal: AbortSignal.timeout(2500) },
+  )
+  assert.equal(result.status, 'fault')
+  assert.ok(result.gaps.some((entry) => entry.kind === 'analysis-deadline'))
+})
+
+test('冷启动预算只接受正整数', async () => {
   const analyzer = createExecutionAnalyzer()
   assert.doesNotThrow(() => analyzer.dispose())
   assert.throws(() => createExecutionAnalyzer({ limits: { startupTimeoutMs: 0 } }), RangeError)

@@ -22,10 +22,6 @@ export function createShellParsers(options = {}) {
   // 256 KiB 输入与 8 MiB 输出覆盖工具命令，同时限制 AST 扩张。
   // timeoutMs 只约束 helper 就绪之后的一次往返；startupTimeoutMs 单独约束一次性
   // 冷启动（进程启动 + 初始化），使慢冷启动不会消耗或触发单次解析预算。
-  // startupTimeoutMs 取 10s：CI 观测到的首个 pwsh 冷启动约 8s（filesystem 语料首例
-  // 实测 ~8.0s），本地热机约 0.5s；10s 覆盖观测值并留余量。它不是可随意放宽的资源
-  // 上限——单次分析内累计的冷启动等待也受同值封顶（见 analysis/index.ts），保证
-  // 「一次分析总时间 = 分析预算 + 有界冷启动预算」，冷启动再慢也不会无限延长。
   const limits = {
     timeoutMs: 5000,
     startupTimeoutMs: 10000,
