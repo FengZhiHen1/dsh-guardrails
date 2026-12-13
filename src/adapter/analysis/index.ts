@@ -11,6 +11,7 @@ import { textMentionsCredential } from '../../core/rules.js'
 import { constructOperationTarget } from '../../core/facts.js'
 import type {
   AnalysisResult as SharedAnalysisResult,
+  CoverageGap,
   EmittedRiskFinding,
   ExecutionCondition,
   OperationFact,
@@ -97,7 +98,7 @@ interface AnalyzerEnv {
   [key: string]: unknown
   signal: AbortSignal
   readonly registry: NativeRegistry
-  gap(kind: string, origin?: unknown): void
+  gap(kind: string, origin?: unknown, recognition?: CoverageGap['recognition']): void
   operation(action: string, target: unknown, options?: FactOptions): void
   candidate(kind: unknown, reason: unknown, knownScope?: unknown, origin?: unknown): void
   child(input: unknown): void
@@ -318,7 +319,7 @@ export function createExecutionAnalyzer({
     let release: (() => void) | undefined
     let unit: Frame | undefined
 
-    function gap(kind: string, origin: unknown = unit?.origin, recognition?: string): void {
+    function gap(kind: string, origin: unknown = unit?.origin, recognition?: CoverageGap['recognition']): void {
       if (result.status === 'complete') result.status = 'partial'
       if (result.gaps.length < limits.maxOperations) {
         result.gaps.push({ kind, unitId: unit?.unitId, origin, ...(recognition && { recognition }) })

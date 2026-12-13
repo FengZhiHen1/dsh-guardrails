@@ -89,7 +89,7 @@ test('仅声明式规则即可在简单字面量 argv 上复现现有事实', ()
 })
 
 test('原生注册表（声明式 + 委托处理器）处处与现有事实一致', () => {
-  const registry = createNativeRegistry()
+  const registry = createNativeRegistry(['native.terraform', 'native.pulumi'])
   for (const [program, args] of [...DECLARATIVE_LITERAL, ...DELEGATED]) {
     assert.deepEqual(registryFacts(registry, program, args), existingFacts(program, args),
       `${program} ${JSON.stringify(args)}: 注册表事实必须等于现有分析器`)
@@ -97,7 +97,7 @@ test('原生注册表（声明式 + 委托处理器）处处与现有事实一�
 })
 
 test('简单字面量形态由声明式规则解析，而非处理器', () => {
-  const registry = createNativeRegistry()
+  const registry = createNativeRegistry(['native.terraform', 'native.pulumi'])
   const expectedRuleId = new Map([
     ['terraform destroy', 'native.terraform.destroy'],
     ['terraform destroy -auto-approve', 'native.terraform.destroy'],
@@ -117,7 +117,7 @@ test('简单字面量形态由声明式规则解析，而非处理器', () => {
 })
 
 test('动态与未建模形态委托给受信处理器', () => {
-  const registry = createNativeRegistry()
+  const registry = createNativeRegistry(['native.terraform', 'native.pulumi'])
   // 动态地址是真实删除；处理器复现该事实。
   const dynamic = registry.match({ program: 'terraform', args: ['state', 'rm', null], dialect: 'posix', domain: 'host', context: CONTEXT, origin: ORIGIN })
   assert.equal(dynamic.status, 'hit')
@@ -131,7 +131,7 @@ test('动态与未建模形态委托给受信处理器', () => {
 })
 
 test('原生事实携带共享的 target/details 契约', () => {
-  const registry = createNativeRegistry()
+  const registry = createNativeRegistry(['native.terraform', 'native.pulumi'])
   const { facts } = registry.collect({ program: 'terraform', args: ['destroy'], dialect: 'posix', domain: 'host', context: CONTEXT, origin: ORIGIN })
   assert.equal(facts.length, 1)
   const fact = facts[0]

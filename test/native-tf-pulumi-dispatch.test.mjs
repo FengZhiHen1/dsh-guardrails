@@ -13,7 +13,6 @@ const ANALYSIS_CONTEXT = { domain: 'host', cwd: process.cwd(), platform: process
 const ORIGIN = { entry: 'tf-pulumi-dispatch' }
 const EMPTY_INVENTORY = { kind: 'exact', count: 0, files: [], links: [], directories: [], roots: [], unknown: [] }
 
-/** The slice of a fact that defines the operation. */
 function project(fact) {
   return {
     action: fact.action,
@@ -24,28 +23,42 @@ function project(fact) {
   }
 }
 
-function legacyFacts(program, args) {
+function remoteFacts(program, args) {
   const facts = []
-  resolveRemoteCommand(program, args, { context: CONTEXT, origin: ORIGIN, condition: 'certain' }, {
-    operation(action, target, options = {}) {
-      facts.push(project({
-        action,
-        target,
-        recursive: options.recursive ?? false,
-        preview: options.preview === true,
-        details: options.details,
-      }))
+  resolveRemoteCommand(
+    program,
+    args,
+    { context: CONTEXT, origin: ORIGIN, condition: 'certain' },
+    {
+      operation(action, target, options = {}) {
+        facts.push(
+          project({
+            action,
+            target,
+            recursive: options.recursive ?? false,
+            preview: options.preview === true,
+            details: options.details,
+          }),
+        )
+      },
+      candidate() {},
+      gap() {},
+      child() {},
     },
-    candidate() {},
-    gap() {},
-    child() {},
-  })
+  )
   return facts
 }
 
-function frontDoorFacts(program, args) {
+function nativeFacts(program, args) {
   const outcome = matchNativeCommand({
-    registry: createNativeRegistry(), program, args, dialect: 'posix', domain: 'host', context: CONTEXT, origin: ORIGIN, condition: 'certain',
+    registry: createNativeRegistry(['native.terraform', 'native.pulumi']),
+    program,
+    args,
+    dialect: 'posix',
+    domain: 'host',
+    context: CONTEXT,
+    origin: ORIGIN,
+    condition: 'certain',
   })
   return outcome.kind === 'hit' ? outcome.facts.map(project) : null
 }
@@ -76,7 +89,7 @@ const CORPUS = [
   ['pulumi', ['stack', 'select', 'prod']],
   ['pulumi', ['preview']],
   ['pulumi', ['stack', 'rm', '--help']],
-  // 边界形态：这些延迟到旧处理器；前门绝不可
+  // 边界形态：这些延迟到远程处理器；原生分派绝不可
   // 为它们产出偏离的事实。
   ['terraform', ['state', 'rm', '--', 'foo']],
   ['terraform', ['state', 'rm', '--', '-weird']],
@@ -85,16 +98,6 @@ const CORPUS = [
   ['pulumi', ['stack', 'rm', '-Y']],
   ['pulumi', ['stack', 'rm', '-S']],
 ]
-
-test('对每个语料 argv，前门事实与旧处理器事实相等', () => {
-  for (const [program, args] of CORPUS) {
-    const got = frontDoorFacts(program, args)
-    const want = legacyFacts(program, args)
-    // Null 表示「回退到旧实现」，它精确复现 `want`。
-    assert.deepEqual(got === null ? want : got, want,
-      `${program} ${JSON.stringify(args)}: 前门事实必须等于旧处理器`)
-  }
-})
 
 test('简单的字面量子命令由原生注册表解析，而非处理器', () => {
   const handledNatively = [
@@ -106,24 +109,22 @@ test('简单的字面量子命令由原生注册表解析，而非处理器', ()
     ['pulumi', ['stack', 'rm']],
   ]
   for (const [program, args] of handledNatively) {
-    const facts = frontDoorFacts(program, args)
-    assert.ok(facts && facts.length === 1,
-      `${program} ${JSON.stringify(args)}: 原生注册表必须处理此简单形态`)
-    assert.deepEqual(facts, legacyFacts(program, args))
+    const facts = nativeFacts(program, args)
+    assert.ok(facts && facts.length === 1, `${program} ${JSON.stringify(args)}: 原生注册表必须处理此简单形态`)
+    assert.deepEqual(facts, remoteFacts(program, args))
   }
 })
 
-test('选项结束符与大写短标志延迟到旧处理器', () => {
+test('选项结束符与大写短标志延迟到远程处理器', () => {
   // 这是两种朴素声明式遍历会偏离的形态；
-  // 前门返回 null，由旧处理器负责（等价门禁）。
+  // 原生分派返回 null，由远程处理器负责（等价门禁）。
   for (const [program, args] of [
     ['terraform', ['state', 'rm', '--', '-weird']],
     ['pulumi', ['stack', 'rm', '--', 'foo']],
     ['pulumi', ['stack', 'rm', '-Y']],
     ['pulumi', ['stack', 'rm', '--']],
   ]) {
-    assert.equal(frontDoorFacts(program, args), null,
-      `${program} ${JSON.stringify(args)}: 必须延迟到旧处理器`)
+    assert.equal(nativeFacts(program, args), null, `${program} ${JSON.stringify(args)}: 必须延迟到远程处理器`)
   }
 })
 
@@ -132,62 +133,103 @@ test('选项结束符与大写短标志延迟到旧处理器', () => {
 const analyzer = createExecutionAnalyzer()
 test.after(() => analyzer.dispose())
 
-async function analyzeArgv(program, args) {
-  return analyzer.analyze({
-    source: { kind: 'argv', executable: program, args },
-    language: 'unknown',
-    context: ANALYSIS_CONTEXT,
-    origin: ORIGIN,
+async function analyzeArgv(program, args, domainPacks) {
+  return analyzer.analyze(
+    {
+      source: { kind: 'argv', executable: program, args },
+      language: 'unknown',
+      context: ANALYSIS_CONTEXT,
+      origin: ORIGIN,
+    },
+    { domainPacks },
+  )
+}
+
+for (const domainPacks of [[], ['native.terraform', 'native.pulumi']]) {
+  test(`规则包${domainPacks.length ? '启用' : '停用'}时基础操作、缺口与判定保持一致`, async () => {
+    for (const [program, args] of CORPUS) {
+      const want = remoteFacts(program, args)
+      const analysis = await analyzeArgv(program, args, domainPacks)
+      assert.deepEqual(
+        (analysis.operations ?? []).map(project),
+        want,
+        `${program} ${JSON.stringify(args)}: 分析器操作必须等于远程处理器事实`,
+      )
+      assert.deepEqual(analysis.candidates, [], `${program} ${JSON.stringify(args)}: 无候选`)
+      const hasGap = (analysis.gaps ?? []).some((gap) => gap.kind === 'unmodeled-command')
+      assert.equal(
+        hasGap,
+        want.length === 0,
+        `${program} ${JSON.stringify(args)}: 非命中形态恰好增加一个 unmodeled-command 缺口`,
+      )
+      assert.equal(
+        analysis.status,
+        want.length === 0 ? 'partial' : 'complete',
+        `${program} ${JSON.stringify(args)}: 分析状态`,
+      )
+      const decision = decide(
+        {
+          analysisStatus: analysis.status,
+          operations: analysis.operations,
+          candidates: analysis.candidates,
+          gaps: analysis.gaps,
+          identities: [],
+          inventory: EMPTY_INVENTORY,
+          protectedHits: [],
+          exemptions: [],
+          issues: [],
+        },
+        {},
+      )
+      assert.equal(
+        decision.kind,
+        want.length === 0 ? 'allow' : 'confirm',
+        `${program} ${JSON.stringify(args)}: 判定必须匹配基线语义`,
+      )
+      if (want.length > 0) assert.equal(decision.ruleId, 'data.delete.dynamic')
+    }
   })
 }
 
-test('派发层操作、缺口与判定与旧语义相等', async () => {
-  for (const [program, args] of CORPUS) {
-    const want = legacyFacts(program, args)
-    const analysis = await analyzeArgv(program, args)
-    assert.deepEqual((analysis.operations ?? []).map(project), want,
-      `${program} ${JSON.stringify(args)}: 分析器操作必须等于旧事实`)
-    assert.deepEqual(analysis.candidates, [],
-      `${program} ${JSON.stringify(args)}: 无候选`)
-    const hasGap = (analysis.gaps ?? []).some((gap) => gap.kind === 'unmodeled-command')
-    assert.equal(hasGap, want.length === 0,
-      `${program} ${JSON.stringify(args)}: 非命中形态恰好增加一个 unmodeled-command 缺口`)
-    assert.equal(analysis.status, want.length === 0 ? 'partial' : 'complete',
-      `${program} ${JSON.stringify(args)}: 分析状态`)
-    const decision = decide({
-      analysisStatus: analysis.status,
-      operations: analysis.operations,
-      candidates: analysis.candidates,
-      gaps: analysis.gaps,
-      identities: [],
-      inventory: EMPTY_INVENTORY,
-      protectedHits: [],
-      exemptions: [],
-      issues: [],
-    }, {})
-    assert.equal(decision.kind, want.length === 0 ? 'allow' : 'confirm',
-      `${program} ${JSON.stringify(args)}: 判定必须匹配旧语义`)
-    if (want.length > 0) assert.equal(decision.ruleId, 'data.delete.dynamic')
-  }
-})
-
 test('包装器与非 posix dialect 仍解析为相同的删除 scope', async () => {
   const cases = [
-    { source: { kind: 'argv', executable: 'terraform', args: ['destroy'] }, powershell: false, pseudo: false, scope: 'terraform state (destroy)' },
-    { source: { kind: 'argv', executable: 'terraform', args: ['destroy'] }, powershell: true, pseudo: false, scope: 'terraform state (destroy)' },
+    {
+      source: { kind: 'argv', executable: 'terraform', args: ['destroy'] },
+      powershell: false,
+      pseudo: false,
+      scope: 'terraform state (destroy)',
+    },
+    {
+      source: { kind: 'argv', executable: 'terraform', args: ['destroy'] },
+      powershell: true,
+      pseudo: false,
+      scope: 'terraform state (destroy)',
+    },
   ]
   for (const { source, powershell, scope } of cases) {
-    const analysis = await analyzer.analyze({ source, language: 'unknown', context: ANALYSIS_CONTEXT, origin: ORIGIN, powershell })
+    const analysis = await analyzer.analyze(
+      { source, language: 'unknown', context: ANALYSIS_CONTEXT, origin: ORIGIN, powershell },
+      { domainPacks: ['native.terraform'] },
+    )
     const deletes = (analysis.operations ?? []).filter((operation) => operation.action === 'delete')
     assert.equal(deletes.length, 1, `期望 ${JSON.stringify(source)} 有一个删除事实`)
     assert.deepEqual(deletes[0].target, { kind: 'unknown', reason: 'remote-target', knownScope: [scope] })
   }
   // 透明包装器运行内层程序；事实即内层删除。
-  const wrapped = await analyzer.analyze({
-    source: { kind: 'inline', text: 'sudo terraform destroy', language: 'bash' },
-    language: 'bash', context: ANALYSIS_CONTEXT, origin: ORIGIN,
-  })
+  const wrapped = await analyzer.analyze(
+    {
+      source: { kind: 'inline', text: 'sudo terraform destroy', language: 'bash' },
+      language: 'bash',
+      context: ANALYSIS_CONTEXT,
+      origin: ORIGIN,
+    },
+    { domainPacks: ['native.terraform'] },
+  )
   const wrappedDeletes = (wrapped.operations ?? []).filter((operation) => operation.action === 'delete')
   assert.equal(wrappedDeletes.length, 1, '被包装的 terraform destroy 必须保留其删除事实')
-  assert.deepEqual(wrappedDeletes[0].target, { kind: 'unknown', reason: 'remote-target', knownScope: ['terraform state (destroy)'] })
+  assert.deepEqual(wrappedDeletes[0].target, {
+    kind: 'unknown',
+    reason: 'remote-target',
+    knownScope: ['terraform state (destroy)'],
+  })
 })

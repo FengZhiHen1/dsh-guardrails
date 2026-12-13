@@ -34,7 +34,7 @@ export type CoverageStatus = 'complete' | 'partial' | 'fault'
 /** 一条覆盖缺口（分析层上报“某单元未被覆盖”的声明，不是失败）。 */
 export interface CoverageGap {
   kind: string
-  recognition?: string
+  recognition?: 'preview' | 'recognized-no-risk' | 'deferred' | 'unmodeled'
   unitId?: string
   origin?: unknown
 }
@@ -62,29 +62,15 @@ export type OperationTarget =
   | { kind: 'pattern'; base: string; pattern: string; glob?: string; dialect?: string }
   | { kind: 'unknown'; reason: string; knownScope?: string[] }
 
-/** 把字符串列表按原样复制为 string[]（跳过非字符串），不做数量截断——取证输入必须完整。 */
-function stringList(value: unknown): string[] {
-  if (!Array.isArray(value)) return []
-  const out: string[] = []
-  for (const entry of value) if (typeof entry === 'string') out.push(entry)
-  return out
-}
-
-/**
- * 构造归一化的 `OperationTarget`——分析入口产出事实与判定消费外部动态输入共用的唯一构造
- * 函数。对已归一的目标幂等，故可安全地在每条消费边界再次调用。
- *
- * 逐分支显式读取并校验确实被消费的字段（exact.paths、subtree.root/maxDepth、
- * pattern.base/pattern/glob/dialect、unknown.reason/knownScope），不信任任意附加属性。
- * exact 路径只要含一个非字符串/空串即整体降级为 unknown（绝不“过滤坏元素后把剩余当完整
- * 确证”）。`base`/`pattern` 皆空时判为 unknown（与既有判定一致，不因 glob 放宽）。
- */
-export function constructOperationTarget(raw: unknown): OperationTarget {
-  if (typeof raw !== 'object' || raw === null) return { kind: 'unknown', reason: 'malformed target expression' }
+/** 分析阶段保留完整路径供盘存。判定入口限制外部数组的读取量，不能将部分有效的列表当作完整目标。 */
+export function constructOperationTarget(raw: unknown, limit = Infinity): OperationTarget {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
+    return { kind: 'unknown', reason: 'malformed target expression' }
   const r = raw as Record<string, unknown>
   if (r.kind === 'exact') {
     if (!Array.isArray(r.paths) || r.paths.length === 0)
       return { kind: 'unknown', reason: 'exact target carried no paths' }
+    if (r.paths.length > limit) return { kind: 'unknown', reason: 'exact target exceeds path limit' }
     const paths: string[] = []
     for (const entry of r.paths) {
       if (typeof entry !== 'string' || entry === '')
@@ -114,10 +100,12 @@ export function constructOperationTarget(raw: unknown): OperationTarget {
     return target
   }
   const reason = typeof r.reason === 'string' ? r.reason : 'unresolved target'
-  // knownScope 仅在提供者确实给出字符串数组时保留（不凭空添加必填属性）。
-  return Array.isArray(r.knownScope)
-    ? { kind: 'unknown', reason, knownScope: stringList(r.knownScope) }
-    : { kind: 'unknown', reason }
+  if (!Array.isArray(r.knownScope) || r.knownScope.length > limit) return { kind: 'unknown', reason }
+  return {
+    kind: 'unknown',
+    reason,
+    knownScope: r.knownScope.filter((entry): entry is string => typeof entry === 'string'),
+  }
 }
 
 /** 操作事实：目标已在分析入口归一为 `OperationTarget`，供取证/判定直接消费。 */

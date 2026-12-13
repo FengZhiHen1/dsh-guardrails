@@ -76,8 +76,8 @@ test('预设定义绝不禁用强制或受保护规则', () => {
   assert.deepEqual(PRESETS.extended.disabledRules, [])
 })
 
-test('已知领域包镜像原生注册表（#6）——漂移保护', () => {
-  const registry = createNativeRegistry()
+test('已知领域包都能在原生注册表中启用', () => {
+  const registry = createNativeRegistry(KNOWN_DOMAIN_PACKS)
   const packIds = sorted(registry.list().map((pack) => pack.id))
   assert.deepEqual(packIds, sorted(KNOWN_DOMAIN_PACKS))
 })

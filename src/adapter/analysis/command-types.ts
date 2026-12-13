@@ -1,5 +1,5 @@
 import type { ExecutionContext } from '../context.js'
-import type { Argv, OperationTarget } from '../../core/facts.js'
+import type { Argv, CoverageGap, OperationTarget } from '../../core/facts.js'
 import type { NativeRegistry } from './native/registry.js'
 
 // 命令目录分发层的共享结构类型。
@@ -50,7 +50,7 @@ export interface ResolveUnit extends CommandOptions {
 
 /** 交给解析器的环境（结构化的分析器边界）。 */
 export interface CommandEnv {
-  gap(kind: string, origin?: unknown, recognition?: string): void
+  gap(kind: string, origin?: unknown, recognition?: CoverageGap['recognition']): void
   operation(action: string, target: unknown, options?: Record<string, unknown>): void
   candidate(kind: unknown, reason: unknown, knownScope?: unknown, origin?: unknown): void
   child(input: unknown): void

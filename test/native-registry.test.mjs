@@ -50,7 +50,7 @@ test('稳定 id 接受 <pack>.<rule> 并拒绝畸形 id', () => {
 // --- 注册表：原生干净注册 ------------------------------------
 
 test('原生注册表注册 Terraform 与 Pulumi 规则包', () => {
-  const registry = createNativeRegistry()
+  const registry = createNativeRegistry(['native.terraform', 'native.pulumi'])
   assert.equal(registry.list().length, 2)
   const ids = registry.ids()
   assert.ok(ids.includes('native.terraform.destroy'))
