@@ -164,8 +164,8 @@ interface GateDeps {
    * 失败关闭（不静默过滤、不放行）。 */
   readEffectiveConfig(): { policy: PolicyLike; domainPacks: readonly string[] }
   isProtectedPath(value: string, policy: unknown, platform: string): boolean
-  /** 可选：把原始策略一次性规范化为调用级只读保护匹配视图，供取证逐路径复用（避免热路径
-   * 重复规范化）。缺省时取证回退到逐路径 `isProtectedPath`。 */
+  /** 可选：由原始策略构造一次性只读保护匹配视图。注入后门禁每轮取证前用它构造绑定谓词；
+   * 缺省时回退到 isProtectedPath。 */
   prepareProtection?(policy: unknown, platform: string): { matches(value: unknown): boolean }
   parsePatch?: (patch: string) => unknown
   diagnose?: (gaps: unknown[]) => unknown
@@ -1095,13 +1095,21 @@ export function installGate(
     const analysis =
       plan.kind === 'command' ? await analyzer.analyze(plan.unit, { signal, domainPacks }) : plan.analysis
     noteAnalysisGaps(analysis)
+    // 每轮取证前用本轮策略构造一次只读保护匹配视图，经既有 isProtectedPath 注入口传入绑定谓词，
+    // 逐路径复用（避免热路径重复规范化）。复查时使用最新策略重新构造，取得热更新。宿主未注入
+    // 工厂时回退到注入的 isProtectedPath，互不影响、绝不丢失匹配。
+    const protectedMatcher = prepareProtection
+      ? (() => {
+          const view = prepareProtection(policy, process.platform)
+          return (value: string): boolean => view.matches(value)
+        })()
+      : isProtectedPath
     const evidence = await collectEvidence(analysis, {
       policy,
       signal,
       workspaceRoot: workspaceRootOf(ctx, execution),
       fsProvider: ctx.get('fs'),
-      isProtectedPath,
-      ...(prepareProtection ? { _prepareProtection: prepareProtection } : {}),
+      isProtectedPath: protectedMatcher,
     })
     return { analysis, evidence }
   }

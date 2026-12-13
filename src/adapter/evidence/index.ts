@@ -72,9 +72,6 @@ interface CollectOptions {
   fsProvider?: FsProvider
   platform?: string
   isProtectedPath?: (value: string, policy: unknown, platform: string) => boolean
-  /** 可选：把原始策略一次性规范化为调用级只读匹配视图（逐路径复用，避免热路径重复规范化）。
-   * 未提供时回退到逐路径调用 `isProtectedPath`（保留自定义注入缝与既有语义）。 */
-  _prepareProtection?: (policy: unknown, platform: string) => { matches(value: unknown): boolean }
   gitRun?: EvidenceGitRun
   _windowsInventory?: WindowsInventory
   _evidence?: DisposableAdapter | null
@@ -109,7 +106,6 @@ export async function collectEvidence(
     fsProvider,
     platform = process.platform,
     isProtectedPath,
-    _prepareProtection,
     gitRun,
     _windowsInventory,
     _evidence,
@@ -164,7 +160,6 @@ export async function collectEvidence(
         fsProvider,
         platform,
         isProtectedPath,
-        _prepareProtection,
         gitRun,
         _windowsInventory,
         _evidence,
@@ -188,7 +183,6 @@ async function collect({
   fsProvider,
   platform,
   isProtectedPath,
-  _prepareProtection,
   gitRun,
   _windowsInventory,
   _evidence,
@@ -196,14 +190,6 @@ async function collect({
   deadlineAt,
 }: CollectArgs): Promise<EvidenceSnapshot> {
   const windows = platform === 'win32'
-  // 调用级一次性构造只读保护匹配视图（规范化一次、逐路径复用）。审批后的新一轮 collect
-  // 会重新构造，从而取得热更新后的策略；未提供工厂时回退到逐路径 `isProtectedPath`。
-  const preparedProtection = _prepareProtection ? _prepareProtection(policy, platform) : null
-  const matchProtected: ((path: string) => boolean) | null = preparedProtection
-    ? (path: string): boolean => preparedProtection.matches(path)
-    : typeof isProtectedPath === 'function'
-      ? (path: string): boolean => isProtectedPath(path, policy, platform) === true
-      : null
   const identities: EvidenceIdentity[] = []
   const issues: EvidenceIssue[] = []
   const protectedHits: EvidenceProtectedHit[] = []
@@ -220,10 +206,10 @@ async function collect({
     if (issues.length < limits.maxOperations) issues.push(issue)
   }
 
-  /** 受保护路径匹配：优先用调用级预构造视图（规范化一次），否则回退到逐路径注入匹配器。 */
+  /** 仅通过注入的匹配器进行去重的受保护路径匹配。 */
   const noteProtected = (value: unknown, action: string): boolean | undefined => {
     if (typeof value !== 'string' || value === '') return undefined
-    if (!matchProtected) {
+    if (typeof isProtectedPath !== 'function') {
       if (!matcherMissingNoted) {
         matcherMissingNoted = true
         noteIssue({
@@ -235,7 +221,7 @@ async function collect({
     }
     let hit = false
     try {
-      hit = matchProtected(value)
+      hit = isProtectedPath(value, policy, platform) === true
     } catch (error) {
       noteIssue({
         kind: 'protected-matcher-failed',

@@ -788,19 +788,16 @@ function matchesBuiltin(rawPath: string, fold: boolean): boolean {
   )
 }
 
-/** 一次策略规范化后得到的只读保护匹配视图：平台折叠语义、内置开关与预折叠的标记键集合
- * 都在此固定，逐路径匹配不再重复规范化配置或重算标记键。 */
+/** 一次规范化后固定的只读保护匹配视图：折叠语义、内置开关与预折叠标记键都在此固定，
+ * 逐路径匹配不再重复规范化配置或重算标记键。 */
 export interface PreparedProtection {
   /** 该路径在固定策略下是否为受保护文件（内置载体或标记精确路径）。 */
   matches(rawPath: unknown): boolean
 }
 
-/**
- * 把原始策略规范化为一次性的只读匹配视图。规范化本身即对外部输入做完整校验（丢弃非法
- * 敏感文件、报告未知键、保护性默认不变），因此视图可信；调用级构造一次、逐路径复用，
- * 避免热路径上每次重新解析配置与线性重算标记键。审批后的新一轮观察应重新构造，以取得
- * 热更新后的策略。
- */
+/** 把原始策略规范化为一次性只读匹配视图。规范化即对外部输入做完整校验（丢弃非法敏感
+ * 文件、报告未知键、保护性默认不变），视图因此可信；每轮取证前构造一次、逐路径复用。
+ * 策略热更新后应重新构造。 */
 export function prepareProtection(rawPolicy: unknown, platform: unknown): PreparedProtection {
   const policy = normalizePolicy(rawPolicy)
   const fold = foldsCase(platform)
