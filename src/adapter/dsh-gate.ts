@@ -740,7 +740,10 @@ export function installGate(
   async function runAuthorization(
     execution: Execution,
     decideFirst: () => Promise<InitialDecision>,
-    recheck: (signal: AbortSignal) => Promise<RecheckOutcome>,
+    recheck: (
+      signal: AbortSignal,
+      snapshot: { policy: PolicyLike; domainPacks: readonly string[] },
+    ) => Promise<RecheckOutcome>,
   ): Promise<AuthOutcome> {
     let initial: InitialDecision
     try {
@@ -825,11 +828,21 @@ export function installGate(
         }
         case 'recheck': {
           const record: ConfirmedGrant = current.record
-          // 异步复查必须可主动中止：用剩余总预算 + 调用/卸载信号约束，向复查传递信号，
-          // 使永不返回的复查能及时收敛，且不残留定时器。此处以"已收紧的总预算上限"
-          // （tightenedCeiling，含上一轮再询问可能造成的收紧）计算剩余，避免二次复查等待过久；
-          // 更精确的最新配置判定在复查内部与放行前进行。
-          const remainingForRecheck = tightenedCeiling - (now() - startedAt)
+          // 复查开始前由驱动读取一次最新有效配置快照：既用于计算复查等待上限，也原样传给复查回调，
+          // 保证"计时上限"与"复查判定"消费同一份配置。若批准期间配置被缩短，本次读取即收紧
+          // tightenedCeiling（单调 min），使已挂起的复查按更严格的新上限及时停止，而非拖到旧时限。
+          let snapshot: { policy: PolicyLike; domainPacks: readonly string[] }
+          try {
+            snapshot = readEffective()
+          } catch {
+            stage = {
+              stage: 'refused',
+              reason: APPROVAL_DENIALS.failed,
+              decision: fault('CONFIG_UNAVAILABLE', 'effective configuration is unavailable during re-check.'),
+            }
+            break
+          }
+          const remainingForRecheck = remainingOf(snapshot.policy)
           if (remainingForRecheck <= 0) {
             stage = {
               stage: 'refused',
@@ -861,7 +874,7 @@ export function installGate(
               () => recheckController.abort(new Error('re-check budget expired')),
               remainingForRecheck,
             )
-            outcome = await Promise.race([recheck(recheckSignal), interrupted])
+            outcome = await Promise.race([recheck(recheckSignal, snapshot), interrupted])
           } catch {
             outcome = {
               kind: 'faulted',
@@ -1038,12 +1051,14 @@ export function installGate(
         evidence: undefined,
       }
     }
-    // 自保护没有可分析的目标，但复查必须：① 重读当前有效配置（不沿用初始 policy，也不编造 {} 兜底）；
-    // ② 重新归类当前调用，按真实语义身份（动作 + 包/版本）与批准时捕获的 approvedIdentity 比对，
-    //    批准后若已不是同一次削弱操作即拒绝。
-    const recheck = async (recheckSignal: AbortSignal): Promise<RecheckOutcome> => {
+    // 自保护没有可分析的目标，但复查必须：① 使用驱动在复查开始前读取的最新有效配置快照
+    // （不沿用初始 policy，也不编造 {} 兜底）；② 重新归类当前调用，按真实语义身份（动作 + 包/版本）
+    // 与批准时捕获的 approvedIdentity 比对，批准后若已不是同一次削弱操作即拒绝。
+    const recheck = async (
+      recheckSignal: AbortSignal,
+      snapshot: { policy: PolicyLike; domainPacks: readonly string[] },
+    ): Promise<RecheckOutcome> => {
       if (recheckSignal.aborted || lifetime.signal.aborted || execution.signal?.aborted) return { kind: 'aborted' }
-      const { policy: livePolicy } = readEffective()
       const liveIdentity = selfProtectIdentity(execution.arguments)
       if (liveIdentity === null || liveIdentity !== approvedIdentity) return { kind: 'changed' }
       return {
@@ -1051,7 +1066,7 @@ export function installGate(
         analysis: undefined,
         evidence: undefined,
         verdict: { kind: 'allow' },
-        policy: livePolicy,
+        policy: snapshot.policy,
       }
     }
     const outcome = await runAuthorization(execution, decideFirst, recheck)
@@ -1145,12 +1160,15 @@ export function installGate(
       }
     }
 
-    // 批准后完整复查：重新规划（重读 manifest）、重新分析（重读脚本源码）、重新读取最新有效配置、
-    // 重新取证、重新裁决。任何一步失败都交由驱动收敛为有界拒绝，绝不静默继续。
-    // 复查接收驱动传入的 signal（含剩余总预算与调用/卸载约束），并把它并入分析信号，
-    // 使永不返回的分析/取证能被及时中止。
-    const recheck = async (recheckSignal: AbortSignal): Promise<RecheckOutcome> => {
-      const { policy: revisitPolicy, domainPacks: revisitDomainPacks } = readEffective()
+    // 批准后完整复查：重新规划（重读 manifest）、重新分析（重读脚本源码）、重新取证、重新裁决。
+    // 配置由驱动在复查开始前读取一次并作为快照传入（与复查等待计时使用同一份），此处不再二次读取。
+    // 任何一步失败都交由驱动收敛为有界拒绝，绝不静默继续。复查接收驱动传入的 signal（含剩余总预算
+    // 与调用/卸载约束），并把它并入分析信号，使永不返回的分析/取证能被及时中止。
+    const recheck = async (
+      recheckSignal: AbortSignal,
+      snapshot: { policy: PolicyLike; domainPacks: readonly string[] },
+    ): Promise<RecheckOutcome> => {
+      const { policy: revisitPolicy, domainPacks: revisitDomainPacks } = snapshot
       const revisitSignal = AbortSignal.any(
         [recheckSignal, lifetime.signal, execution.signal].filter((value): value is AbortSignal => Boolean(value)),
       )
