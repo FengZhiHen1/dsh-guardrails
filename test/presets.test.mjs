@@ -449,4 +449,3 @@ test('迁移非对象返回保护性默认且不抛出', () => {
     assert.deepEqual(result.effective.forcedRules, EXPECTED_FORCED)
   }
 })
-

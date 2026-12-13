@@ -141,4 +141,3 @@ test('原生事实携带共享的 target/details 契约', () => {
   assert.equal(fact.preview, false)
   assert.equal(fact.domain, 'host')
 })
-

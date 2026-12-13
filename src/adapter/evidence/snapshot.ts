@@ -36,8 +36,25 @@ function freezeEvidenceSnapshot(snapshot: EvidenceSnapshot): void {
 }
 
 /**
+ * 深拷贝一份证据快照自有的事实数组，使快照与上游分析结果**不共享任何可变嵌套值**
+ *（数组、元素对象、`target`/`knownScope`/`details`/`gaps` 等嵌套结构全部隔开）。
+ *
+ * 用 `structuredClone`：它正确处理嵌套对象/数组、循环引用与 `undefined`，且对不支持的
+ * 值（函数、符号等）**抛出 `DataCloneError`**，而不是静默降级或走 JSON（JSON 会丢
+ * undefined/特殊值、把循环拍平、把非字符串键转字符串）。分析层产出的操作/候选/缺口都是
+ * 纯数据（对象/数组/字符串/数字/布尔/null），故不会触发该异常；若未来某提供者传入不可克隆
+ * 值，异常会如实上抛而不是被吞掉。拷贝后再 `deepFreeze`，因此快照只读而**不冻结上游**。
+ */
+function cloneFacts<T>(value: readonly T[]): T[] {
+  const cloned = structuredClone(value) as T[]
+  deepFreeze(cloned)
+  return cloned
+}
+
+/**
  * 把盘存状态与分析事实组装成只读的结构化证据快照（单一快照装配点，降低 collect 耦合）。
- * 证据层自身产出的观察结果在此深冻结；上游分析事实与外部输入只读转发、不冻结也不改写。
+ * 证据层自身产出的观察结果在此深冻结；上游分析事实与外部输入**深拷贝后**再冻结（快照
+ * 独占、递归只读），既隔离嵌套可变值，又不冻结上游持有对象——上游保持原样、可继续使用。
  */
 export function assembleEvidenceSnapshot(
   state: InventoryState,
@@ -53,12 +70,12 @@ export function assembleEvidenceSnapshot(
 ): EvidenceSnapshot {
   const snapshot: EvidenceSnapshot = {
     analysisStatus: analysis.status,
-    // 明晰所有权：快照持有操作/候选/缺口数组的**独立副本**（浅拷贝数组容器），不再与
-    // 分析结果共享同一可变数组。装配后调用方再改动源引用（push/pop/重排/reassign）都不会
-    // 改变快照，判定也因此不漂移；元素对象本身仍按只读转发处理，不在此冻结或改写上游。
-    operations: [...analysis.operations],
-    candidates: [...analysis.candidates],
-    gaps: [...analysis.gaps],
+    // 明晰所有权：深拷贝操作/候选/缺口（隔离嵌套可变值），并冻结副本使其递归只读。
+    // 上游分析结果不被冻结、不被改写，装配后任意改动源（含嵌套 target/knownScope/... 或
+    // 重排/push/reassign）都不会改变快照，判定也因此不漂移。
+    operations: cloneFacts(analysis.operations),
+    candidates: cloneFacts(analysis.candidates),
+    gaps: cloneFacts(analysis.gaps),
     identities: extras.identities,
     inventory: finalizeInventory(state),
     protectedHits: extras.protectedHits,

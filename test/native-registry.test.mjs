@@ -240,4 +240,3 @@ test('可注册语义分析器，并驱动延迟路径', () => {
   assert.equal(outcome.ruleId, 'native.widget.handler')
   assert.equal(scopeOf(outcome), 'widget wipe')
 })
-
