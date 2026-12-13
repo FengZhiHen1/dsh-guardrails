@@ -431,7 +431,7 @@ async function observeSubtree(
   try {
     info = await fs.lstat(root)
   } catch (error) {
-    if (errorCode(error) === 'ENOENT' || errorCode(error) === 'ENOTDIR') return // known zero
+    if (errorCode(error) === 'ENOENT' || errorCode(error) === 'ENOTDIR') return // 确定为 0
     ctx.noteIssue({ kind: 'inventory-failed', reason: errorCode(error), path: root })
     noteFailure(state, 'entry-unreadable')
     return
@@ -645,7 +645,7 @@ async function countFile(state: InventoryState, absolute: string, action: string
   if (outcome) {
     state.exemptions.push(outcome)
     state.exemptPaths.add(key)
-    return // established: does not count toward the threshold
+    return // 已确证：不计入阈值
   }
   state.files.push(absolute)
   state.counted += 1
@@ -919,7 +919,7 @@ function restorePathsFromDetails(operation: EvidenceOperation): string[] | null 
   if (command === 'restore') return restorePathspecsFromArgs(args)
   if (command !== 'checkout') return null
   const marker = args.indexOf('--')
-  if (marker < 0) return null // checkout operands may be a branch: ambiguous
+  if (marker < 0) return null // checkout 操作数可能是分支，语义不明确
   return args.slice(marker + 1).filter((value): value is string => typeof value === 'string' && value !== '')
 }
 
@@ -932,7 +932,7 @@ function restorePathspecsFromArgs(args: unknown[]): string[] | null {
   const paths: string[] = []
   for (let i = 0; i < end; i++) {
     const value = args[i]
-    if (typeof value !== 'string') return null // unresolved token: scope cannot be proven
+    if (typeof value !== 'string') return null // token 无法解析：范围不可证明
     if (value === '--source' || value === '-s') {
       i += 1
       continue
