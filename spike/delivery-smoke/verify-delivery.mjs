@@ -1,10 +1,14 @@
-// 交付冒烟检查：随包交付的入口（已安装包的 dist/index.js，即真实 tarball 产物）
+// 交付冒烟检查：随包交付的入口（已安装/解包包的 dist/index.js，即真实 tarball 产物）
 // 能否在真实的 DSH 0.2.2-rc.2 运行时中激活，并在四条可观察路径上表现正确？
 //
 // 运行方式（在插件根目录）：
-//   $env:GR_DELIVERY_ENTRY = '<指向已安装|解包包的 dist/index.js 绝对路径>'
-//   $env:DSH_RUNTIME_PATH = '<目标 DSH 包内的 package.json>'
+//   $env:GR_DELIVERY_ENTRY = '<指向已安装/解包包的 dist/index.js 绝对路径>'
+//   $env:DSH_RUNTIME_PATH  = '<目标 DSH 包内的 package.json>'
 //   node --test spike/delivery-smoke/verify-delivery.mjs
+//
+// 显式"必须核验"模式：设置 GR_DELIVERY_REQUIRE=1 时，任何所需宿主依赖、入口或产物
+// 缺失都会**失败**而不是跳过——这是发布/CI 里"已安装产物核验"必须过的路径。未设置该
+// 变量时（普通测试），缺少环境会带明确原因跳过并声明覆盖范围，绝不把跳过计为通过。
 //
 // 不启动任何 DSH 实例，也不写入 profile：本检查通过 test/fixtures/target-runtime/runtime-harness.mjs
 // 在进程内挂载真实运行时。每个 fixture 都是受管的 mkdtemp 目录，每个工具主体都是计数用的空操作，
@@ -12,22 +16,29 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import * as harness from '../../test/fixtures/target-runtime/runtime-harness.mjs'
+import {
+  installPeerResolution,
+  resolveHostContext,
+  settle,
+} from './delivery-config.mjs'
 
 const entryPath = process.env.GR_DELIVERY_ENTRY
-const skip = !harness.runtime
-  ? harness.runtimeSkipReason
-  : !entryPath
-    ? '设置 GR_DELIVERY_ENTRY 指向打包/已安装的 dist/index.js'
-    : undefined
+const runtimePath = process.env.DSH_RUNTIME_PATH
+
+const host = resolveHostContext({ entry: entryPath, runtime: runtimePath })
+const { skip } = settle(host.problems, {
+  label: '已安装产物核验',
+  scope: '进程内真实运行时组合 + 合成工具，不覆盖实例启动/GUI',
+})
 
 let gate
 let gateImportError
 if (!skip) {
   try {
-    gate = await import(pathToFileURL(entryPath).href)
+    installPeerResolution({ runtime: runtimePath, pkgRoot: host.pkgRoot })
+    gate = await import(pathToFileURL(host.hostEntry).href)
   } catch (error) {
     gateImportError = error
   }

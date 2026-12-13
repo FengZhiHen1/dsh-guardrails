@@ -24,6 +24,16 @@
 
 > 未完成事项与验收跟踪以 **GitHub Issues** 为唯一权威（<https://github.com/FengZhiHen1/dsh-guardrails/issues>），本仓库不维护第二套任务清单。
 
+## 历史产物保留依据与依赖
+
+| 目录 / 文件 | 保留依据 | 依赖（改动前先查） |
+|---|---|---|
+| `decisions/`（DSR 原文） | 记录决策理由、安全边界与取舍；历史原文不改，现行约束以技术细节与需求为准 | 各 DSR 的「前向指针」在本页表格；被技术细节引用时以符号为准，不复制结论 |
+| `verification/`（按时间归档） | 保留可复现证据与真实运行观察；**非当前验收证据**，当前验收以 `pnpm verify` / `pnpm test` 与最新记录为准 | `tools/selfprotect-feasibility/probe.mjs`、`test/fixtures/target-runtime/`、`spike/*` 的复现入口仍在仓库 |
+| `verification/oracle-report.md`、`test-quality-report.md` | 历史快照（文首已标注）：特定提交上的强度/差分结论，保留作方法学与残余缺口证据 | 结论只对当时基线成立，不冒充当前验收；追加新审计须另附基线提交 |
+| `spike/`（`delivery-smoke`、`ts-esm-sample`） | 构建/交付流程的可复现样例；不进入 `package.json` `files`，`pnpm pack` 不含 | 被 [2026-12-03 交付验证](verification/2026-12-03-ts-bundle-delivery.md) 引用；删除前先核对该记录的可复现性 |
+| `reports/*.json`（质量/解析器基线） | 历史机器可读基线快照，被 [2026-10-17 重构验证](verification/2026-10-17-v2-refactor.md) 引用 | 非当前门禁输入；其生成器（`quality_floor.py`）已不在本仓库，保留作历史证据，勿据其推断当前质量 |
+
 ## 历史章节索引
 
 | 历史主题 | 现行设计位置 |
@@ -71,6 +81,6 @@
 | [DSR-034](decisions/DSR-034-插件自有确认通道与never策略回退.md) | 插件自有确认通道与 `never` 策略回退 | 新增 `alwaysAsk`；`never`/缺审批 seam 时经问答 seam 弹问答卡；新增 `APPROVAL_POLICY_NEVER`、`APPROVAL_DELEGATED`，`APPROVAL_REJECTED` 仅表示真实拒绝 |
 | [DSR-035](decisions/DSR-035-确认卡外观与模型可见确认记录.md) | 确认卡外观与模型可见确认记录 | 客户端半区复用 `conversation.approval.card` 渲染标准审批卡；`intent.display` 中英；`additionalContexts` 注入一次性确认记录（字段见 DSR-036） |
 | [DSR-036](decisions/DSR-036-输出面契约与文案分层.md) | 输出面契约与文案分层 | 拒绝块/通知/拒绝码与用户文案按受众分层；真实 stage 码与 `STAGE_META`、`[REDACTED:<kind>]` 与 `value` 原位替换/withhold、`configIssues` 日志；确认卡 worktree/move 句式与 notes 渲染 |
-| [DSR-037](decisions/DSR-037-分级自保护设计边界与默认取值.md) | 分级自保护设计边界与默认取值 | Issue #9 阶段 A 设计基线：无人通道 fail-closed、human-by-channel、保护随插件存废（建议后续宿主强制面）、非 OS 沙箱 / 非抗同身份；宿主 `approveEscalation` 短路为已知边界 |
+| [DSR-037](decisions/DSR-037-分级自保护设计边界与默认取值.md) | 分级自保护设计边界与默认取值 | Issue #9 阶段 A 设计基线：无人通道 fail-closed、human-by-channel、保护随插件存废（建议后续宿主强制面）、非 OS 沙箱 / 非抗同身份；宿主 `approveEscalation` 短路为已知边界。**当前实现状态**：阶段 B 最小自保护（`tools/pre-execute` 拦截 `plugin_manager` 对本插件的削弱/卸载，非可配置、无人通道 fail-closed）已落地，权威说明见 [分级自保护设计 §11](technical-details/分级自保护设计.md) 与 `src/adapter/selfprotect.ts`；真实 GUI 弹窗与 profile `sandboxPolicy` 现场验证仍为缺口 |
 
 其余历史 DSR 按当时语境阅读。DSR-010 与 DSR-012 引用的历史 Shell 章节可通过本页「历史章节索引」定位现行语法角色与数据位置。

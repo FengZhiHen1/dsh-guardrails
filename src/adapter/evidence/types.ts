@@ -62,8 +62,8 @@ export interface FsProvider {
   processPath?(target: unknown): unknown
 }
 
-/** 有界的只读 git 探测缝隙：`(argv, { timeout }) => { stdout }`。 */
-export type EvidenceGitRun = (argv: string[], options: { timeout: number }) => Promise<{ stdout?: unknown }>
+/** 有界的只读 git 探测缝隙——仅供既有导入路径复用，唯一权威定义见 git-runner 的 `GitRun`。 */
+export type EvidenceGitRun = import('./git-runner.js').GitRun
 
 /** Linux 挂载边界检查器（在其他平台为空操作）。 */
 export interface MountBoundary {

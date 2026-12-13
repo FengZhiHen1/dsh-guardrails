@@ -193,3 +193,41 @@ test('worktree remove: 不可解析的 worktree 列表为未知', async (t) => {
   })
   assert.equal(result.kind, 'unknown', JSON.stringify(result))
 })
+
+test('worktree remove: 取消信号被尊重（前中止不启动 git，中途 abort 重新抛出）', async (t) => {
+  const { main, worktree } = await worktreeFixture(t, 'wt-cancel')
+  // 前中止：直接以 signal.reason 拒绝，绝不启动注入的 run。
+  const pre = new AbortController()
+  const reason = new Error('cancel-before-probe')
+  pre.abort(reason)
+  let called = false
+  await assert.rejects(
+    gitWorktreeRemoveDecision({
+      cwd: main,
+      path: worktree,
+      signal: pre.signal,
+      run: async () => {
+        called = true
+        return { stdout: '' }
+      },
+    }),
+    (error) => error === reason,
+  )
+  assert.equal(called, false, '前中止不得启动任何 git 探测')
+
+  // 中途取消：注入的 run 在收到 signal 后 abort 并拒绝——决策必须以取消原因抛出，而非 unknown。
+  const mid = new AbortController()
+  const midReason = new Error('cancel-mid-probe')
+  await assert.rejects(
+    gitWorktreeRemoveDecision({
+      cwd: main,
+      path: worktree,
+      signal: mid.signal,
+      run: async () => {
+        mid.abort(midReason)
+        throw Object.assign(new Error('killed'), { code: 143 })
+      },
+    }),
+    (error) => error === midReason,
+  )
+})
