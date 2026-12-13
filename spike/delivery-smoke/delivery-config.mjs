@@ -52,7 +52,7 @@ export function resolveHostContext({ entry, runtime }) {
   return { pkgRoot, hostEntry: pkgRoot ? join(pkgRoot, HOST_ENTRY) : undefined, problems }
 }
 
-/** 客户端交付上下文：同包推导优先；给了 host 入口却不合布局不回退；混用记冲突。 */
+/** 客户端交付上下文：同包推导优先；给了 host 入口却不合布局不回退；显式覆盖须与推导一致，混用记冲突。 */
 export function resolveClientContext({ hostEntry, clientEntry, localeDir }) {
   const problems = []
   const conflicts = []
@@ -64,11 +64,15 @@ export function resolveClientContext({ hostEntry, clientEntry, localeDir }) {
     else {
       entry = join(hostRoot, CLIENT_ENTRY)
       locale = join(hostRoot, 'locale')
-      if (clientEntry && packageRootOfClient(clientEntry) && packageRootOfClient(clientEntry) !== hostRoot) {
-        conflicts.push('GR_CLIENT_ENTRY 与 GR_DELIVERY_ENTRY 不属于同一个包')
+      // 显式 clientEntry：形态畸形记问题；属于其它包记冲突；与推导入口一致则放行。
+      if (clientEntry) {
+        const clientRoot = packageRootOfClient(clientEntry)
+        if (!clientRoot) problems.push('GR_CLIENT_ENTRY 必须精确指向 <pkgRoot>/dist/src/client/settings.js')
+        else if (clientRoot !== hostRoot) conflicts.push('GR_CLIENT_ENTRY 与 GR_DELIVERY_ENTRY 不属于同一个包')
       }
-      if (localeDir && dirname(resolve(localeDir)) !== hostRoot) {
-        conflicts.push('GR_LOCALE_DIR 与 GR_DELIVERY_ENTRY 不属于同一个包')
+      // 显式 localeDir：必须精确等于同包推导的 <pkgRoot>/locale；同父但 basename 错误（或其它目录）记冲突。
+      if (localeDir && resolve(localeDir) !== resolve(locale)) {
+        conflicts.push('GR_LOCALE_DIR 必须指向 <pkgRoot>/locale（与 GR_DELIVERY_ENTRY 同一包）')
       }
     }
   } else {
