@@ -268,6 +268,8 @@ export function createShellParsers(options = {}) {
         work = parseBash(task.source, task)
       } else {
         pwshBusy = true
+        // 任务真正出队、开始等待 helper 就绪时才武装冷启动计时器，排除排队等待时间。
+        task.armStartup?.()
         work = new Promise((resolve, reject) => {
           const { child, ready } = ensurePwsh()
           const reqId = ++requestSequence
@@ -339,11 +341,17 @@ export function createShellParsers(options = {}) {
           clearTimeout(timer)
           timer = setTimeout(() => stop(failure('TIMEOUT', 'Shell parser deadline exceeded')), limits.timeoutMs)
         }
-        if (dialect === 'powershell') {
+        // 冷启动预算：仅在任务真正出队、开始等待 helper 就绪时武装（见 pump），不把排队
+        // 等待计入单任务冷启动预算。排队期间的时长由队列上限与调用方整体预算约束。
+        const armStartup = () => {
+          clearTimeout(timer)
           timer = setTimeout(
             () => stop(failure('STARTUP_TIMEOUT', 'PowerShell helper startup deadline exceeded')),
             limits.startupTimeoutMs,
           )
+        }
+        if (dialect === 'powershell') {
+          task.armStartup = armStartup
           task.armRoundTrip = armRoundTrip
         } else {
           armRoundTrip()

@@ -343,3 +343,22 @@ test('冷启动期间销毁：挂起请求被拒绝，helper 进程被真实释�
   assert.ok(counter.kills >= 1, '销毁必须真实终止卡在冷启动的 helper 进程');
 });
 
+test('排队等待不计入单任务冷启动预算：前序慢请求超过 startupTimeoutMs 后，排队请求仍在 helper 就绪后成功', async (t) => {
+  // helper 很快就绪（10ms），但每个应答慢 600ms：前序请求占用 helper 远超 startupTimeoutMs(300ms)，
+  // 第二请求在队列里等待同样超 300ms。冷启动计时器只在出队等待 helper 就绪时才武装，故排队等待
+  // 不得让第二请求被判 STARTUP_TIMEOUT；helper 已 ready 后它应正常完成。
+  const spawnCounter = { count: 0 };
+  const parser = createShellParsers({
+    timeoutMs: 2000, // 往返预算充足（> 600ms 应答）
+    startupTimeoutMs: 300, // 冷启动预算（紧，远小于排队/前序占用时长）
+    spawnProcess: countingHelper({ startupDelayMs: 10, answerDelayMs: 600 }, spawnCounter),
+  });
+  t.after(() => parser.dispose());
+  const first = parser.parse('powershell', 'a');
+  const second = parser.parse('powershell', 'b'); // 在队列等待，累计等待 > 300ms
+  const [r1, r2] = await Promise.all([first, second]);
+  assert.equal(r1.commands[0].args[0], 'ok');
+  assert.equal(r2.commands[0].args[0], 'ok', '排队请求在 helper 就绪后仍应成功，不因排队超冷启动预算被误杀');
+  assert.equal(spawnCounter.count, 1, '共享 helper 复用，不重启');
+});
+
