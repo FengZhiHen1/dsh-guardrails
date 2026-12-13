@@ -125,7 +125,7 @@ export interface HandlerInput {
   readonly domain: ExecutionDomain
   readonly context: Readonly<Record<string, unknown>>
   readonly origin: Readonly<Record<string, unknown>>
-  readonly condition: string
+  readonly condition: NativeFact['condition']
 }
 
 /** 处理器的结构化输出：仅事实以及（可选的）风险发现。 */
@@ -176,7 +176,7 @@ export interface MatchInput {
   readonly domain?: ExecutionDomain
   readonly context?: Readonly<Record<string, unknown>>
   readonly origin?: Readonly<Record<string, unknown>>
-  readonly condition?: string
+  readonly condition?: NativeFact['condition']
 }
 
 /**

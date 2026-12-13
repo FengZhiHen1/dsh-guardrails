@@ -1,9 +1,4 @@
-// #6 注册表结果全链路回归。
-//
-// 锁定生产前门把注册表 `MatchOutcome` 归类为 `NativeDispatchOutcome` 的契约：
-// 明确区分 hit / no-risk / unmodeled / fault / unhandled，保留事实的来源、执行域与
-// 条件，并在命中时携带代码处理器产出的结构化发现（候选）。fault 由真实可触发的
-// 分析器抛错路径产生。全部在内存构造，不触真实数据。
+// 命令目录根据注册表结果决定是否回退。故障和未建模必须保持可区分。
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -52,6 +47,20 @@ test('归类：hit 保留事实的来源、执行域与条件', async () => {
   assert.equal(fact.condition, 'possible', '条件应随事实保留')
   assert.equal(fact.domain, 'wsl', '执行域应随事实保留')
   assert.deepEqual(fact.origin, { entry: 'tf', commandIndex: 3 }, '来源应随事实保留')
+})
+
+test('注册表将不支持的执行域和条件保留为未知', async () => {
+  const { matchNativeCommand } = await import('../dist/src/adapter/analysis/native/dispatch.js')
+  const outcome = matchNativeCommand({
+    ...BASE,
+    program: 'terraform',
+    args: ['destroy'],
+    domain: 'unrecognized',
+    condition: 'unrecognized',
+  })
+  assert.equal(outcome.kind, 'hit')
+  assert.equal(outcome.facts[0].domain, 'unknown')
+  assert.equal(outcome.facts[0].condition, 'unknown')
 })
 
 test('hit 携带代码处理器产出的结构化发现（候选）', async () => {

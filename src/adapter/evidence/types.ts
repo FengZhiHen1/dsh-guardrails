@@ -62,8 +62,8 @@ export interface FsProvider {
   processPath?(target: unknown): unknown
 }
 
-/** 有界的只读 git 探测缝隙：`(argv, { timeout }) => { stdout }`。 */
-export type EvidenceGitRun = (argv: string[], options: { timeout: number }) => Promise<{ stdout?: unknown }>
+/** 有界的只读 git 探测缝隙——仅供既有导入路径复用，唯一权威定义见 git-runner 的 `GitRun`。 */
+export type EvidenceGitRun = import('./git-runner.js').GitRun
 
 /** Linux 挂载边界检查器（在其他平台为空操作）。 */
 export interface MountBoundary {
@@ -195,13 +195,13 @@ export type EvidenceGitRisk = GitRisk
  *
  * 区分“裁决证据”（operations / inventory / identities / protectedHits / 逐操作观测）与
  * “仅显示或转发”的信息（exemptions / issues / 凭据标志）。分析状态、操作事实、风险发现
- * 与缺口以分析层发出的原始形态原样转发（只读视图，不冻结、不改写上游输入）；证据层自身
+ * 与缺口保持分析层的原始形态，复制后冻结，不改写或冻结上游输入。证据层自身
  * 产出的观察结果（inventory / identities / protectedHits / exemptions / issues /
  * operationScopes / operationGitEvidence / gitRisk）在装配时深冻结。
  * 本快照由证据层产出后视为只读，不据其展示文本做权限判定（权限归 core/decision）。
  */
 export interface EvidenceSnapshot {
-  analysisStatus: CoverageStatus
+  readonly analysisStatus: CoverageStatus
   readonly operations: readonly EvidenceOperation[]
   readonly candidates: readonly EmittedRiskFinding[]
   readonly gaps: readonly CoverageGap[]

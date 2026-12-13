@@ -1,16 +1,4 @@
-// #10/#11 事实契约回归：固化“分析事实只读、证据观察分离且冻结”的契约细节。
-//
-// 覆盖用户要求的判据：
-// - 冻结：证据层自身产出的观察结果（inventory/identities/protectedHits/exemptions/
-//   issues/operationScopes 含内层数组/operationGitEvidence）深冻结；上游分析事实
-//   （operations/candidates/gaps）与外部输入既不冻结也不改写。
-// - 关联：operationScopes / operationGitEvidence 按分析操作索引对齐。
-// - 重复目标：相同目标出现多次仍是逐索引观测，折不并、不错位。
-// - 顺序：观测顺序与分析操作顺序一致。
-// - 跨域/条件/来源、不同范围与故障：动态发现的 kind/reason/knownScope/origin 原样转发，
-//   各目标形态与“故障/畸形”操作语义不变。
-//
-// 一律在隔离内存对象上运行，绝不触碰真实数据。
+// 分析事实与取证快照分别持有数据。逐操作观测按原始索引关联，不能因目标重复而合并。
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -136,9 +124,7 @@ test('动态候选（跨域/条件/来源）原样转发；不同目标范围与
   assert.ok(malformed.issues.some((issue) => issue.kind === 'malformed-operation'), '缺 action 的操作应记为 malformed-operation')
 })
 
-// #11：快照明晰所有权——持有的操作/候选/缺口是深拷贝，与源不共享任何可变嵌套值。
-// 装配后改动源引用（push/重排/reassign）**以及嵌套值**（target/paths/knownScope/details/
-// origin/gap）都不得改变快照，判定也不得漂移；上游不被冻结。
+// 仅复制数组容器无法隔离目标、来源与候选详情的后续变化。
 test('装配后改动源（含嵌套值）不改变快照，判定不漂移', () => {
   const state = createInventoryState()
   const op = {
@@ -171,6 +157,8 @@ test('装配后改动源（含嵌套值）不改变快照，判定不漂移', ()
   assert.notEqual(snapshot.candidates[0], sourceCandidates[0], 'candidate 元素应为深拷贝')
   assert.notEqual(snapshot.candidates[0].knownScope, sourceCandidates[0].knownScope, 'knownScope 应为深拷贝')
   assert.notEqual(snapshot.gaps[0], sourceGaps[0], 'gap 元素应为深拷贝')
+  assert.throws(() => { snapshot.analysisStatus = 'complete' }, TypeError, '不允许替换分析状态')
+  assert.throws(() => { snapshot.operations = [] }, TypeError, '不允许替换事实数组')
   assert.ok(Object.isFrozen(snapshot.operations[0]), '快照 operation 元素应冻结')
   assert.ok(Object.isFrozen(snapshot.operations[0].target), '快照 operation.target 应冻结')
   assert.ok(Object.isFrozen(snapshot.operations[0].target.extra.deep), '快照深层嵌套数组应冻结')

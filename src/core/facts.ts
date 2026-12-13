@@ -1,24 +1,5 @@
-// facts — 分析事实与观测的**唯一公共契约**。
-//
-// 本模块是“操作事实 / 目标 / 执行上下文 / 条件 / 来源 / 覆盖状态 / 风险发现”的唯一
-// 权威定义。其余模块（`core/decision.ts`、`adapter/analysis/native/types.ts`、
-// `adapter/evidence/types.ts`、`adapter/analysis/command-types.ts`、
-// `adapter/analysis/index.ts`）一律 **import 或别名** 这些类型，不各自定义、不保留
-// 平行模型。
-//
-// 分层约束：本文件位于 `src/core`，**绝不** import `src/adapter/**` 或
-// `@deepseek-ai/*`；方向恒为 adapter → core。`decision.ts` 只依赖 core 模块。
-//
-// 两段式事实：
-//   - `EmittedOperationFact`：分析层“发出”的原始事实。`target` 是解析器/提供者产出
-//     的动态值（可能是尚未规范化的 `{ kind: 'pattern', base, glob }` 等形态），因此
-//     此处的 `target` 类型为 `unknown`。这是分析的动态输入边界。
-//   - `OperationFact`：把 `target` 收窄为规范化判别联合 `OperationTarget` 之后的
-//     结构化事实；由原生规则包（`NativeFact`）、证据层（`EvidenceOperation`）与决策层
-//     共同消费。二者是同一契约的两级细化，不是竞争模型。
-//
-// 事实只承载“发生了什么”（action/target/condition/preview…），**不含任何**
-// decision/effect/allow 字段：授权判定仍只属于 `core/decision.ts` 的单一决策点。
+// 分析、取证和判定共享操作事实。解析器可发出尚未规范化的目标，
+// 取证按需读取其字段，判定时再收窄为 OperationTarget。事实本身不授予执行权限。
 
 /** 归一化参数向量：已解析的词是字符串，动态解析的词（变量、替换、展开）是 null。 */
 export type Argv = (string | null)[]

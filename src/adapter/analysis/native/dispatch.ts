@@ -26,10 +26,29 @@ function registryFor(enabledPacks?: readonly string[]): NativeRegistry {
   return registry
 }
 
+// 命令目录也接收外部提供者的字符串。只将契约中的值交给规则，缺省值沿用注册表默认行为。
+function executionDomain(value?: string): ExecutionDomain | undefined {
+  switch (value) {
+    case undefined:
+    case 'host':
+    case 'wsl':
+    case 'ssh':
+    case 'container':
+    case 'remote':
+      return value
+    default:
+      return 'unknown'
+  }
+}
+
+function executionCondition(value?: string) {
+  return value === undefined || value === 'certain' || value === 'possible' ? value : 'unknown'
+}
+
 export interface NativeMatchInput {
   program: string
   args: readonly (string | null)[]
-  dialect?: string
+  dialect?: Dialect
   domain?: string
   context?: Readonly<Record<string, unknown>>
   origin?: Readonly<Record<string, unknown>>
@@ -60,11 +79,11 @@ export function matchNativeCommand(input: NativeMatchInput): NativeDispatchOutco
     outcome = registry.match({
       program,
       args: input.args,
-      dialect: input.dialect as Dialect | undefined,
-      domain: input.domain as ExecutionDomain | undefined,
+      dialect: input.dialect,
+      domain: executionDomain(input.domain),
       context: input.context,
       origin: input.origin,
-      condition: input.condition,
+      condition: executionCondition(input.condition),
     })
   } catch (error) {
     return {
