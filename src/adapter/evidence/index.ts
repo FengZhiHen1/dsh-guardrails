@@ -320,7 +320,7 @@ async function collect({
   // 稍后删除会移除的条目。失效判定是 SCOPE 限定的：只有当写入的已知范围可能与删除的已知范围
   // 重叠（精确路径、pattern 基准与子树根、任一方向的包含）时才适用。无法解析范围的写入是真实
   // 不确定性并失败关闭：它可能影响稍后的删除，因此稍后的盘存被标记为 unknown（有意为之，不是
-  // I/O 失败），且每个受影响的操作记录一条 issue（架构重构设计 stage 5: 记录受影响的操作和原因）。
+  // I/O 失败）。每个受影响的操作都要记录原因。
   const MUTATING = MUTATING_ACTIONS
   const writeScopes: ScopeLike[] = []
   const scopesOverlap = (write: ScopeLike, del: ScopeLike): boolean => scopesOverlapWith(write, del, ctx.windows)

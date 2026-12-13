@@ -20,13 +20,13 @@
 #   read_bytes / write_text / write_bytes 产出 'read-content' / 'write-content'
 #   并附带字面路径与模式；未知模式或目标得到有界缺口
 #   （'content-mode-unknown' / 'content-target-unknown'）且不宣称动作
-# - 喂给 sink 的只读枚举（os.listdir/scandir/walk、glob.glob、
-#   Path.iterdir/glob）→ 以经核验的 base 作为已知范围的候选
+# - 若删除目标来自 os.listdir/scandir/walk、glob.glob 或 Path.iterdir/glob 枚举，
+#   以可验证的起始目录作为候选风险的已知范围
 # - 别名：普通 `import`、`import as`、`from ... import [as]`、模块级
 #   与单次赋值的局部常量、小型局部清理函数
 #   （单调用点参数绑定）、对注册表已知名的星号导入
-# - reachability：模块顶层，以及在任何位置被调用或引用的函数；
-#   未被触达的函数会被跳过，若其函数体含已注册的 sink/exec 调用则报告为缺口
+# - 可达性：分析模块顶层和所有被调用或引用的函数。跳过的函数若含已注册的
+#   删除或执行调用，则记录覆盖缺口
 # - eval/exec/compile 报告为动态执行候选
 
 import ast
@@ -87,9 +87,8 @@ PATH_FUNC_NAMES = {
     "pathlib.Path", "pathlib.PurePath", "pathlib.PosixPath", "pathlib.WindowsPath",
 }
 
-# 裸语言运行时：对这些名字之一（未限定、无路径、无盘符）的静态 argv 派生，
-# 命名了一个入口识别器必须处理的程序单元，因此 helper 报告 'child-script' 事实
-# 而不是一条普通命令。
+# 若静态 argv 直接使用下列运行时名称（不含路径或盘符），报告 'child-script'，
+# 由入口识别器继续分析脚本。
 BARE_RUNTIMES = {"python", "python3", "pythonw", "py", "node", "nodejs", "tsx", "ts-node", "deno", "bun"}
 RUNTIME_RUN_WRAPPERS = {"uv", "npm", "pnpm", "yarn"}
 
