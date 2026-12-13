@@ -13,7 +13,7 @@ import {
   matchDeclarative,
   terraformPack,
   pulumiPack,
-  createPilotRegistry,
+  createNativeRegistry,
 } from '../dist/src/adapter/analysis/native/index.js'
 
 const DIALECTS = ['posix', 'powershell', 'cmd', 'unknown']
@@ -47,10 +47,10 @@ test('稳定 id 接受 <pack>.<rule> 并拒绝畸形 id', () => {
   assert.equal(isStableId(42), false)
 })
 
-// --- 注册表：pilot 干净注册 ------------------------------------
+// --- 注册表：原生干净注册 ------------------------------------
 
-test('pilot 注册表注册 Terraform 与 Pulumi 规则包', () => {
-  const registry = createPilotRegistry()
+test('原生注册表注册 Terraform 与 Pulumi 规则包', () => {
+  const registry = createNativeRegistry()
   assert.equal(registry.list().length, 2)
   const ids = registry.ids()
   assert.ok(ids.includes('native.terraform.destroy'))
@@ -240,3 +240,4 @@ test('可注册语义分析器，并驱动延迟路径', () => {
   assert.equal(outcome.ruleId, 'native.widget.handler')
   assert.equal(scopeOf(outcome), 'widget wipe')
 })
+

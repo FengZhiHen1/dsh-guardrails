@@ -6,13 +6,13 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { NativeRegistry, createPilotRegistry, pulumiPack, terraformPack } from '../dist/src/adapter/analysis/native/index.js'
-import { matchPilotCommand } from '../dist/src/adapter/analysis/native/dispatch.js'
+import { NativeRegistry, createNativeRegistry, pulumiPack, terraformPack } from '../dist/src/adapter/analysis/native/index.js'
+import { matchNativeCommand } from '../dist/src/adapter/analysis/native/dispatch.js'
 
 const BASE = { dialect: 'posix', domain: 'host', context: { domain: 'host' } }
 
 test('注册表按已注册条目回答程序覆盖，无需外部程序名清单', () => {
-  const registry = createPilotRegistry()
+  const registry = createNativeRegistry()
   assert.equal(registry.handlesProgram('terraform'), true)
   assert.equal(registry.handlesProgram('pulumi'), true)
   // 大小写不敏感，与匹配器一致。
@@ -53,28 +53,29 @@ test('新增规则包只需注册即可被识别，无需改主分派', () => {
   assert.equal(outcome.ruleId, 'native.widget.wipe')
 })
 
-test('前门对未覆盖程序返回 null（回退既有处理器），不依赖程序名分支', () => {
+test('前门对未覆盖程序返回 unhandled（回退既有处理器），不依赖程序名分支', () => {
   for (const program of ['kubectl', 'tofu', 'git', 'npm']) {
-    assert.equal(matchPilotCommand({ ...BASE, program, args: ['get', 'pods'] }), null,
+    assert.equal(matchNativeCommand({ ...BASE, program, args: ['get', 'pods'] }).kind, 'unhandled',
       `${program}: 未覆盖程序必须交给既有处理器`)
   }
 })
 
 test('前门覆盖范围由启用的领域包决定（空集合 → 不产出）', () => {
   // 启用集合不含 pulumi 时，即使 pulumi 是内置包也不产出。
-  assert.equal(matchPilotCommand({ ...BASE, program: 'pulumi', args: ['destroy'], enabledPacks: [] }), null)
-  assert.equal(
-    matchPilotCommand({ ...BASE, program: 'pulumi', args: ['destroy'], enabledPacks: ['native.terraform'] }),
-    null,
+  assert.notEqual(matchNativeCommand({ ...BASE, program: 'pulumi', args: ['destroy'], enabledPacks: [] }).kind, 'hit')
+  assert.notEqual(
+    matchNativeCommand({ ...BASE, program: 'pulumi', args: ['destroy'], enabledPacks: ['native.terraform'] }).kind,
+    'hit',
     '只启用 terraform 不影响 pulumi',
   )
-  const facts = matchPilotCommand({ ...BASE, program: 'pulumi', args: ['destroy'], enabledPacks: ['native.pulumi'] })
-  assert.ok(facts && facts.length === 1)
-  assert.equal(facts[0].action, 'delete')
+  const outcome = matchNativeCommand({ ...BASE, program: 'pulumi', args: ['destroy'], enabledPacks: ['native.pulumi'] })
+  assert.equal(outcome.kind, 'hit')
+  assert.equal(outcome.facts.length, 1)
+  assert.equal(outcome.facts[0].action, 'delete')
   // 内置包集合与直接调用（省略 enabledPacks）一致。
   assert.deepEqual(
-    matchPilotCommand({ ...BASE, program: 'pulumi', args: ['destroy'] }),
-    facts,
+    matchNativeCommand({ ...BASE, program: 'pulumi', args: ['destroy'] }),
+    outcome,
     '省略 enabledPacks 等于启用全部内置包',
   )
 })
@@ -86,17 +87,21 @@ test('terraform/pulumi 与旧处理器事实仍等价（去硬编码不改变事
     ['terraform', ['state', 'rm', 'a', 'b']],
     ['pulumi', ['stack', 'rm', 'prod']],
   ]) {
-    const facts = matchPilotCommand({ ...BASE, program, args })
-    assert.ok(facts && facts.length === 1, `${program} ${args.join(' ')}: 简单形态应命中`)
-    assert.equal(facts[0].action, 'delete')
-    assert.equal(facts[0].target.kind, 'unknown')
-    assert.equal(facts[0].target.reason, 'remote-target')
+    const outcome = matchNativeCommand({ ...BASE, program, args })
+    assert.equal(outcome.kind, 'hit', `${program} ${args.join(' ')}: 简单形态应命中`)
+    assert.equal(outcome.facts.length, 1)
+    assert.equal(outcome.facts[0].action, 'delete')
+    assert.equal(outcome.facts[0].target.kind, 'unknown')
+    assert.equal(outcome.facts[0].target.reason, 'remote-target')
   }
-  assert.equal(matchPilotCommand({ ...BASE, program: 'terraform', args: ['state', 'rm', '--', 'x'] }), null)
+  assert.equal(
+    matchNativeCommand({ ...BASE, program: 'terraform', args: ['state', 'rm', '--', 'x'] }).kind,
+    'unhandled',
+  )
 })
 
 // 保持对 pack 引用的静态可达性（避免未使用告警并锁定两包仍在随附集合内）。
 test('随附集合仍包含 Terraform 与 Pulumi 两个规则包', () => {
-  const ids = createPilotRegistry().list().map((pack) => pack.id)
+  const ids = createNativeRegistry().list().map((pack) => pack.id)
   assert.deepEqual(ids.sort(), [terraformPack.id, pulumiPack.id].sort())
 })

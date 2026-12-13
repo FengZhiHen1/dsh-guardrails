@@ -200,3 +200,28 @@ export type MatchOutcome =
   | { readonly status: 'deferred'; readonly ruleId: string; readonly reason: string }
   | { readonly status: 'unmodeled'; readonly reason: string }
   | { readonly status: 'no-match' }
+
+/**
+ * 生产前门把注册表结果交给命令目录的判别结果——`MatchOutcome` 的归类投影，供调用方
+ * 明确区分各类结局而不必再次解构。每个 `kind` 对应命令目录的一个真实分支：
+ *   - `hit`      已识别并产出结构化事实/发现；调用方直接发出，不回退。
+ *   - `no-risk`  已识别为预览/无破坏性范围（preview / recognized-no-risk）；不产事实、
+ *                不回退。
+ *   - `unmodeled` 工具已知但此形态未建模，或需代码处理器（unmodeled / deferred）；
+ *                代码处理器可能已咨询既有 handler，调用方保留覆盖缺口、不再回退重跑。
+ *   - `fault`    原生匹配/处理器抛错；调用方按分析故障（fault）处理。
+ *   - `unhandled` 本注册表对该程序不处理（未覆盖 / 包未启用 / 选项结束符 `--`）；
+ *                调用方回退既有处理器，等价于“未命中”。
+ * 事实与发现只在 `hit` 携带，来源/执行域/条件保留在每个事实自身。
+ */
+export type NativeDispatchOutcome =
+  | {
+      readonly kind: 'hit'
+      readonly ruleId: string
+      readonly facts: readonly NativeFact[]
+      readonly findings: readonly NativeFinding[]
+    }
+  | { readonly kind: 'no-risk'; readonly status: 'preview' | 'recognized-no-risk'; readonly ruleId: string }
+  | { readonly kind: 'unmodeled'; readonly status: 'unmodeled' | 'deferred'; readonly reason: string }
+  | { readonly kind: 'fault'; readonly reason: string; readonly error?: unknown }
+  | { readonly kind: 'unhandled' }

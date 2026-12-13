@@ -19,7 +19,7 @@ import { Config, resolveProfileConfig } from '../dist/src/adapter/host.js'
 import { decide, normalizePolicy, renderDecision } from '../dist/src/core/decision.js'
 import { KNOWN_DOMAIN_PACKS, migrateLegacyConfig } from '../dist/src/core/presets.js'
 import { createExecutionAnalyzer } from '../dist/src/adapter/analysis/index.js'
-import { matchPilotCommand } from '../dist/src/adapter/analysis/native/dispatch.js'
+import { matchNativeCommand } from '../dist/src/adapter/analysis/native/dispatch.js'
 import { installGate } from '../dist/src/adapter/dsh-gate.js'
 
 const ANALYSIS_CONTEXT = { domain: 'host', cwd: process.cwd(), platform: process.platform }
@@ -176,6 +176,37 @@ test('非法预设名回退 standard 且不启用任何包', () => {
   assert.deepEqual(effective.domainPacks, [])
 })
 
+test('官方预览形态不产出删除事实：pulumi destroy --preview-only 放行', async () => {
+  const { deletes, decision } = await analyzeAndDecide('pulumi', ['destroy', '--preview-only'], ['native.pulumi'])
+  assert.equal(deletes.length, 0, '--preview-only 是官方预览开关，不产生删除事实')
+  assert.equal(decision.kind, 'allow')
+})
+
+test('动态操作数仍属删除意图：terraform state push / pulumi state delete 以非字面量范围确认', async () => {
+  // null 表示无法解析为字面量的动态 token（如 `$FILE` / `$URN`）。
+  const push = await analyzeAndDecide('terraform', ['state', 'push', null], ['native.terraform'])
+  assert.equal(push.deletes.length, 1, '动态 state 文件仍产出删除事实')
+  assert.equal(push.decision.kind, 'confirm')
+
+  const del = await analyzeAndDecide('pulumi', ['state', 'delete', null], ['native.pulumi'])
+  assert.equal(del.deletes.length, 1, '动态 URN 仍产出删除事实')
+  assert.equal(del.decision.kind, 'confirm')
+})
+
+test('pulumi state delete 破坏性选择标志（--all / --target-dependents）被识别为删除', async () => {
+  const all = await analyzeAndDecide('pulumi', ['state', 'delete', '--all'], ['native.pulumi'])
+  assert.equal(all.deletes.length, 1, '--all 删除栈内全部资源，属删除意图')
+  assert.equal(all.decision.kind, 'confirm')
+
+  const dep = await analyzeAndDecide(
+    'pulumi',
+    ['state', 'delete', '--target-dependents', 'urn:pulumi:prod::app::x::y'],
+    ['native.pulumi'],
+  )
+  assert.equal(dep.deletes.length, 1)
+  assert.equal(dep.decision.kind, 'confirm')
+})
+
 // ---------------------------------------------------------------------------
 // 六、旧版扁平配置迁移：不引入任何可选领域包，行为等价
 // ---------------------------------------------------------------------------
@@ -196,13 +227,18 @@ test('旧版扁平配置迁移后不启用可选包，pulumi destroy 仍放行�
 // 七、前门按启用包过滤（原生增量分析不产出 / 不参与）
 // ---------------------------------------------------------------------------
 
-test('matchPilotCommand 仅查询已启用的领域包', () => {
+test('matchNativeCommand 仅查询已启用的领域包', () => {
   const base = { program: 'pulumi', args: ['destroy'], dialect: 'posix', domain: 'host', context: { domain: 'host' } }
-  assert.equal(matchPilotCommand({ ...base, enabledPacks: [] }), null, '无启用包 → 原生不产出')
-  assert.equal(matchPilotCommand({ ...base, enabledPacks: ['native.terraform'] }), null, '他包启用不影响本程序')
-  const facts = matchPilotCommand({ ...base, enabledPacks: ['native.pulumi'] })
-  assert.ok(facts && facts.length === 1, '本包启用 → 原生产出')
-  assert.equal(facts[0].action, 'delete')
+  assert.notEqual(matchNativeCommand({ ...base, enabledPacks: [] }).kind, 'hit', '无启用包 → 原生不产出')
+  assert.notEqual(
+    matchNativeCommand({ ...base, enabledPacks: ['native.terraform'] }).kind,
+    'hit',
+    '他包启用不影响本程序',
+  )
+  const outcome = matchNativeCommand({ ...base, enabledPacks: ['native.pulumi'] })
+  assert.equal(outcome.kind, 'hit', '本包启用 → 原生产出')
+  assert.equal(outcome.facts.length, 1)
+  assert.equal(outcome.facts[0].action, 'delete')
 })
 
 // ---------------------------------------------------------------------------

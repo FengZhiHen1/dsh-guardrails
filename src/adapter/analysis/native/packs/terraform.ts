@@ -107,15 +107,28 @@ const rules: CommandRule[] = [
     match: {
       subcommands: ['state', 'push'],
       caseInsensitiveTokens: true,
+      // 动态/未知来源的本地 state（如 `$FILE` 或 `-` 之外无法解析的 token）仍属覆盖远端
+      // 状态的删除意图：不因动态操作数落空放行，改以非字面量范围产出删除事实交由判定确认。
+      literalOnly: false,
       globalFlags: { skipAssigned: true },
-      operandFlags: { valueFlags: ['-lock', '-lock-timeout'], boolFlags: ['-force'] },
+      // 官方 CLI：`terraform state push [options] PATH` 接受 `-force`、`-var`、`-var-file`、
+      // `-ignore-remote-version` 以及后端通用 `-lock`/`-lock-timeout`。
+      operandFlags: {
+        valueFlags: ['-lock', '-lock-timeout', '-var', '-var-file'],
+        boolFlags: ['-force', '-ignore-remote-version'],
+      },
       previewFlags: [...HELP_VERSION],
     },
     emit: {
       action: 'delete',
       targetReason: 'remote-target',
       provider: 'terraform',
-      scope: { kind: 'operands', prefix: 'terraform state push ', separator: ' ' },
+      scope: {
+        kind: 'operands',
+        prefix: 'terraform state push ',
+        separator: ' ',
+        fallback: 'terraform state push (state not literal)',
+      },
     },
   },
 ]

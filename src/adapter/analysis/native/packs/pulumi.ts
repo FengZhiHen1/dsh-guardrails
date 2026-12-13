@@ -45,9 +45,20 @@ const PULUMI_BOOL_FLAGS = [
   '-h',
   '--help',
 ] as const
-// 全局选项（子命令之前）与操作数选项（子命令之后）解析规则相同：只定义一次，三条
-// 规则共享同一张表，避免重复参数定义。该表逐字对齐遗留 `collectNames` 的已知选项。
-const PULUMI_FLAGS = { valueFlags: [...PULUMI_VALUE_FLAGS], boolFlags: [...PULUMI_BOOL_FLAGS] }
+// 全局选项（子命令之前）与操作数选项（子命令之后）解析规则相同：从同一组基表派生，
+// 避免重复参数定义。基表逐字对齐遗留 `collectNames` 的已知选项。
+function baseFlags(): { valueFlags: string[]; boolFlags: string[] } {
+  return { valueFlags: [...PULUMI_VALUE_FLAGS], boolFlags: [...PULUMI_BOOL_FLAGS] }
+}
+// `pulumi state delete` 另外接受 `--all`（删除栈内全部资源）与 `--target-dependents`
+//（连同依赖一并删除）。二者都是破坏性选择，必须被识别为标志而非未知操作数，否则带它们的
+// 删除意图会落到未建模分支而放行。仅用于该规则，避免改变其它子命令的操作数遍历。
+function stateDeleteFlags(): { valueFlags: string[]; boolFlags: string[] } {
+  return {
+    valueFlags: [...PULUMI_VALUE_FLAGS],
+    boolFlags: [...PULUMI_BOOL_FLAGS, '--all', '--target-dependents'],
+  }
+}
 
 const rules: CommandRule[] = [
   {
@@ -64,8 +75,8 @@ const rules: CommandRule[] = [
       // 声明式命中。
       caseInsensitiveFlags: false,
       caseInsensitiveTokens: true,
-      globalFlags: PULUMI_FLAGS,
-      operandFlags: PULUMI_FLAGS,
+      globalFlags: baseFlags(),
+      operandFlags: baseFlags(),
       previewFlags: ['--dry-run', '--dryrun', '--help'],
     },
     emit: {
@@ -90,9 +101,11 @@ const rules: CommandRule[] = [
       subcommands: ['destroy'],
       caseInsensitiveFlags: false,
       caseInsensitiveTokens: true,
-      globalFlags: PULUMI_FLAGS,
-      operandFlags: PULUMI_FLAGS,
-      previewFlags: ['--dry-run', '--dryrun', '--help'],
+      globalFlags: baseFlags(),
+      operandFlags: baseFlags(),
+      // 官方 CLI：`pulumi destroy` 的预览开关是 `--preview-only`（并非 `--dry-run`），
+      // 以及通用 `-h/--help`。仅这两种形态视为预览、不产出删除事实。
+      previewFlags: ['--preview-only', '-h', '--help'],
     },
     emit: {
       action: 'delete',
@@ -111,15 +124,24 @@ const rules: CommandRule[] = [
       subcommands: ['state', 'delete'],
       caseInsensitiveFlags: false,
       caseInsensitiveTokens: true,
-      globalFlags: PULUMI_FLAGS,
-      operandFlags: PULUMI_FLAGS,
-      previewFlags: ['--dry-run', '--dryrun', '--help'],
+      // 动态 URN（如 `$URN` 或 `--all`）无法解析为字面量时仍属删除意图：不因动态操作数
+      // 落空放行，改以非字面量范围产出删除事实，交由判定确认（与 `state rm` 的处理一致）。
+      literalOnly: false,
+      globalFlags: baseFlags(),
+      operandFlags: stateDeleteFlags(),
+      // 官方 CLI：`pulumi state delete` 无预览/dry-run 形态；仅通用 `-h/--help`。
+      previewFlags: ['-h', '--help'],
     },
     emit: {
       action: 'delete',
       targetReason: 'remote-target',
       provider: 'pulumi',
-      scope: { kind: 'operands', prefix: 'pulumi state delete ', separator: ' ' },
+      scope: {
+        kind: 'operands',
+        prefix: 'pulumi state delete ',
+        separator: ' ',
+        fallback: 'pulumi state delete (selection not literal)',
+      },
     },
   },
 ]
