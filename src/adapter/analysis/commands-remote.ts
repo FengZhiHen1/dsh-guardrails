@@ -1632,7 +1632,7 @@ function dockerCommand(args: Argv, options: CommandOptions, env: RemoteCommandEn
 
 // --- terraform -------------------------------------------------------------
 
-function terraformCommand(args: Argv, options: CommandOptions, env: RemoteCommandEnv) {
+export function terraformCommand(args: Argv, options: CommandOptions, env: RemoteCommandEnv) {
   // help/version 探测无论出现在行内何处都是只读的。
   if (args.some((value) => TERRAFORM_HELP_VERSION_FLAGS.some((flag) => flag === value))) return false
   let index = 0
@@ -2080,7 +2080,7 @@ const PULUMI_BOOL_FLAGS = new Set<string>(PULUMI_BOOL_FLAGS_LIST)
 
 /** `pulumi stack rm [stack]` 移除该 stack 及其历史；stack 可由
  * `-s/--stack` 或位置操作数指定。`pulumi stack ls` 保持放行。 */
-function pulumiCommand(args: Argv, options: CommandOptions, env: RemoteCommandEnv) {
+export function pulumiCommand(args: Argv, options: CommandOptions, env: RemoteCommandEnv) {
   if (isPreview(args)) return false
   const start = skipGlobalFlags(args, PULUMI_VALUE_FLAGS, PULUMI_BOOL_FLAGS)
   if (start === null) return false
@@ -2676,8 +2676,6 @@ const REMOTE_PROGRAMS: Map<string, RemoteHandler> = new Map([
   ['helm', helmCommand],
   ['docker', dockerCommand],
   ['docker-compose', dockerComposeCommand],
-  ['terraform', terraformCommand],
-  ['pulumi', pulumiCommand],
   ['scp', scpCommand],
   ['sftp', sftpCommand],
   ['azcopy', azcopyCommand],

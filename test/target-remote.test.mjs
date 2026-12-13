@@ -8,7 +8,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { resolveRemoteCommand } from '../dist/src/adapter/analysis/commands-remote.js'
+import { resolveRemoteCommand, terraformCommand, pulumiCommand } from '../dist/src/adapter/analysis/commands-remote.js'
 import { createExecutionAnalyzer } from '../dist/src/adapter/analysis/index.js'
 import { decide } from '../dist/src/core/decision.js'
 
@@ -48,7 +48,7 @@ function run(name, args, extraOptions = {}) {
   const operations = []
   const candidates = []
   const gaps = []
-  const hit = resolveRemoteCommand(name, args, { ...OPTIONS, ...extraOptions }, {
+  const env = {
     // 镜像 index.js env.operation：具体化布尔字段。
     operation(action, target, options) {
       operations.push({ action, target, recursive: options.recursive ?? false,
@@ -57,7 +57,12 @@ function run(name, args, extraOptions = {}) {
     candidate(kind, reason) { candidates.push({ kind, reason }) },
     gap(kind) { gaps.push(kind) },
     child() {},
-  })
+  }
+  // 试点程序已由注册表的受信任处理器承接；此处直接调用同一处理器逻辑保持等价覆盖。
+  const pilot = name === 'terraform' ? terraformCommand : name === 'pulumi' ? pulumiCommand : undefined
+  const hit = pilot
+    ? pilot(args, { ...OPTIONS, ...extraOptions }, env) === true
+    : resolveRemoteCommand(name, args, { ...OPTIONS, ...extraOptions }, env)
   return { hit, operations, candidates, gaps }
 }
 
