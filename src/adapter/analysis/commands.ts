@@ -2,7 +2,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { resolveCmdText } from './cmd.js'
 import { resolveRemoteCommand } from './commands-remote.js'
-import { matchPilotCommand } from './native/dispatch.js'
+import { matchNativeCommand } from './native/dispatch.js'
 import type { Argv, CommandContext, CommandEnv, CommandOptions, Operand, ResolveUnit } from './command-types.js'
 
 const deleting = new Set(['rm', 'rmdir', 'unlink', 'mv'])
@@ -4140,11 +4140,10 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
   // 在这里解析；其他 docker 子命令（prune/rm/rmi/volume）留给 commands-remote.js。
   // `docker` 在每种方言中都是外部程序，包括 PowerShell。
   if (name === 'docker' && !unit.cmdDialect && dockerPayloadCommand(args, options, env)) return
-  // Terraform/Pulumi 以原生规则注册表作为前置入口。识别出的简单子命令直接从
-  // 声明式事实发出；其他所有形式（动态/未建模/预览/`--`/无匹配）落到 legacy
-  // commands-remote 处理器，那里保持权威，并使事实与决策保持一致。
-  if (name === 'terraform' || name === 'pulumi') {
-    const facts = matchPilotCommand({
+  // 同一轮分析的所有命令共享注册表。只有未接管的命令才回退，避免重复运行语义处理器。
+  if (env.registry) {
+    const outcome = matchNativeCommand({
+      registry: env.registry,
       program: name,
       args,
       dialect: unit.powershell ? 'powershell' : unit.cmdDialect === true ? 'cmd' : 'posix',
@@ -4152,19 +4151,29 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
       context: unit.context,
       origin: origin as Record<string, unknown> | undefined,
       condition: unit.condition,
-      enabledPacks: env.domainPacks,
     })
-    if (facts) {
-      for (const fact of facts) {
+    if (outcome.kind === 'hit') {
+      for (const fact of outcome.facts) {
         env.operation(fact.action, fact.target, {
           recursive: fact.recursive,
           preview: fact.preview,
           condition: fact.condition,
+          context: { ...unit.context, ...fact.context, ...(fact.domain === undefined ? {} : { domain: fact.domain }) },
+          ...(fact.origin !== undefined ? { origin: fact.origin } : {}),
           ...(fact.details !== undefined ? { details: fact.details } : {}),
         })
       }
+      for (const finding of outcome.findings) {
+        env.candidate(finding.kind, finding.reason, finding.knownScope, origin)
+      }
       return
     }
+    // 规则未发出操作时沿用目录的覆盖缺口。保留注册表状态，区分预览与尚未建模的命令。
+    if (outcome.kind === 'no-risk' || outcome.kind === 'unmodeled') {
+      env.gap(unit.cmdDialect === true ? 'cmd-inline' : 'unmodeled-command', origin, outcome.status)
+      return
+    }
+    if (outcome.kind === 'fault') throw outcome.error
   }
   if (resolveRemoteCommand(name, args, options, env)) return
   env.gap(unit.cmdDialect === true ? 'cmd-inline' : 'unmodeled-command', origin)

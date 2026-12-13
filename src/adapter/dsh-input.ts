@@ -33,6 +33,8 @@
 // （目标基准未知）时是 'partial'——绝不编造；当分析根本无法枚举时（补丁解析不可用/失败）是
 // 'fault'，它经由决策点中的统一失败语义处理。
 
+import { constructOperationTarget, type AnalysisResult, type OperationFact } from '../core/facts.js'
+
 /** 本模块读取的官方工具定义子集（结构化边界）。 */
 export interface ToolDefinition {
   [key: string]: unknown
@@ -63,9 +65,6 @@ interface PlanDeps {
   parsePatch?: (patch: string) => unknown
 }
 
-/** 与分析器成员共享的合成分析形状（结构化面）。 */
-type StructuredAnalysis = Record<string, unknown>
-
 /** 供 shell/程序分析器使用的一个内联源码分析单元。 */
 interface InlineUnit {
   [key: string]: unknown
@@ -79,7 +78,7 @@ interface InlineUnit {
 type Plan =
   | { kind: 'skip' }
   | { kind: 'command'; unit: InlineUnit }
-  | { kind: 'structured'; analysis: StructuredAnalysis }
+  | { kind: 'structured'; analysis: AnalysisResult }
   | { kind: 'fault'; code: string; reason: string }
 
 /** 官方一次性 shell 工具：工具名 → 命令方言/语言。 */
@@ -330,11 +329,11 @@ function targetOperation({
   cwd: string | undefined
   fsTarget: string
   recursive?: boolean
-}): Record<string, unknown> {
+}): OperationFact {
   return {
     action,
     context: { domain: 'fs', ...(cwd !== undefined ? { cwd } : {}) },
-    target: { kind: 'exact', paths: [fsTarget] },
+    target: constructOperationTarget({ kind: 'exact', paths: [fsTarget] }),
     recursive,
     preview: false,
     condition: 'certain',
@@ -368,12 +367,12 @@ function structuredAnalysis({
   gaps = [],
   inlineCredential,
 }: {
-  status: string
-  operations: Record<string, unknown>[]
-  candidates?: Record<string, unknown>[]
-  gaps?: Record<string, unknown>[]
+  status: AnalysisResult['status']
+  operations: OperationFact[]
+  candidates?: AnalysisResult['candidates']
+  gaps?: AnalysisResult['gaps']
   inlineCredential?: boolean
-}): StructuredAnalysis {
+}): AnalysisResult {
   return {
     status,
     operations,
@@ -429,7 +428,7 @@ async function planApplyPatch(ctx: DshCtx, execution: Execution, patch: string, 
       }),
     }
   }
-  const operations: Record<string, unknown>[] = []
+  const operations: OperationFact[] = []
   for (const operation of parsed as Record<string, unknown>[]) {
     if (!operation || typeof operation.path !== 'string' || operation.path.length === 0) continue
     if (operation.kind === 'delete') {
@@ -535,7 +534,7 @@ function planGlob(ctx: DshCtx, execution: Execution, args: Record<string, unknow
         {
           action: 'metadata',
           context: { domain: 'fs', ...(cwd !== undefined ? { cwd } : {}) },
-          target: { kind: 'pattern', base, ...(pattern !== undefined ? { pattern } : {}) },
+          target: constructOperationTarget({ kind: 'pattern', base, pattern }),
           recursive: false,
           preview: false,
           condition: 'certain',

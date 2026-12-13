@@ -17,15 +17,11 @@
 // 纯函数，事实形状没有 decision/effect/allow 字段。规则在构造上就无法放宽或禁用
 // 门禁。
 
-// 归一化的操作目标由核心决策层拥有；复用此类型可保持单一领域模型，而不是并行
-// 的第二套。
-import type { OperationTarget } from '../../../core/decision.js'
+// 归一化的操作目标、执行域、方言与操作事实由 `src/core/facts.ts` 单一契约拥有；
+// 这里复用它们（并转出给既有导入方），而不是并行维护第二套定义。
+import type { Dialect, ExecutionDomain, OperationFact, RiskFinding } from '../../../core/facts.js'
 
-/** argv 向量产出时所处的执行方言。 */
-export type Dialect = 'posix' | 'powershell' | 'cmd' | 'unknown'
-
-/** 粗略的执行 domain，对应分析约定中的 context.domain。 */
-export type ExecutionDomain = 'host' | 'wsl' | 'ssh' | 'container' | 'remote' | 'unknown'
+export type { Dialect, ExecutionDomain, OperationTarget } from '../../../core/facts.js'
 
 /** 规则职责判别符。 */
 export type RuleCategory = 'command-recognition' | 'semantic-analyzer' | 'policy'
@@ -50,27 +46,14 @@ export class RuleValidationError extends Error {
 }
 
 /**
- * 规则或处理器提交的一条结构化操作事实。与分析的 `env.operation` 事实对应
- *（action/target/recursive/preview/condition 加上可选 details），并有意不含任何
- * 决策字段。
+ * 规则或处理器提交的一条结构化操作事实——即公共契约的 `OperationFact`
+ *（action/target/recursive/preview/condition 加上可选 context/details），并有意不含
+ * 任何决策字段。
  */
-export interface NativeFact {
-  readonly action: string
-  readonly target: OperationTarget
-  readonly recursive: boolean | 'unknown'
-  readonly preview: boolean
-  readonly condition: string
-  readonly domain?: ExecutionDomain
-  readonly origin?: Readonly<Record<string, unknown>>
-  readonly details?: Readonly<Record<string, unknown>>
-}
+export type NativeFact = OperationFact
 
-/** 一条结构化风险发现（`env.candidate` 形状），绝不是决策。 */
-export interface NativeFinding {
-  readonly kind: string
-  readonly reason: string
-  readonly knownScope?: readonly string[]
-}
+/** 一条结构化风险发现（`env.candidate` 形状），绝不是决策——公共契约的 `RiskFinding`。 */
+export type NativeFinding = RiskFinding
 
 /** 声明式匹配器遍历 argv 时可跳过的标志族。 */
 export interface FlagTable {
@@ -142,7 +125,7 @@ export interface HandlerInput {
   readonly domain: ExecutionDomain
   readonly context: Readonly<Record<string, unknown>>
   readonly origin: Readonly<Record<string, unknown>>
-  readonly condition: string
+  readonly condition: NativeFact['condition']
 }
 
 /** 处理器的结构化输出：仅事实以及（可选的）风险发现。 */
@@ -193,7 +176,7 @@ export interface MatchInput {
   readonly domain?: ExecutionDomain
   readonly context?: Readonly<Record<string, unknown>>
   readonly origin?: Readonly<Record<string, unknown>>
-  readonly condition?: string
+  readonly condition?: NativeFact['condition']
 }
 
 /**
@@ -217,3 +200,28 @@ export type MatchOutcome =
   | { readonly status: 'deferred'; readonly ruleId: string; readonly reason: string }
   | { readonly status: 'unmodeled'; readonly reason: string }
   | { readonly status: 'no-match' }
+
+/**
+ * 生产前门把注册表结果交给命令目录的判别结果——`MatchOutcome` 的归类投影，供调用方
+ * 明确区分各类结局而不必再次解构。每个 `kind` 对应命令目录的一个真实分支：
+ *   - `hit`      已识别并产出结构化事实/发现；调用方直接发出，不回退。
+ *   - `no-risk`  已识别为预览/无破坏性范围（preview / recognized-no-risk）；不产事实、
+ *                不回退。
+ *   - `unmodeled` 工具已知但此形态未建模，或需代码处理器（unmodeled / deferred）；
+ *                代码处理器可能已咨询既有 handler，调用方保留覆盖缺口、不再回退重跑。
+ *   - `fault`    原生匹配/处理器抛错；调用方按分析故障（fault）处理。
+ *   - `unhandled` 本注册表对该程序不处理（未覆盖 / 包未启用 / 选项结束符 `--`）；
+ *                调用方回退既有处理器，等价于“未命中”。
+ * 事实与发现只在 `hit` 携带，来源/执行域/条件保留在每个事实自身。
+ */
+export type NativeDispatchOutcome =
+  | {
+      readonly kind: 'hit'
+      readonly ruleId: string
+      readonly facts: readonly NativeFact[]
+      readonly findings: readonly NativeFinding[]
+    }
+  | { readonly kind: 'no-risk'; readonly status: 'preview' | 'recognized-no-risk'; readonly ruleId: string }
+  | { readonly kind: 'unmodeled'; readonly status: 'unmodeled' | 'deferred'; readonly reason: string }
+  | { readonly kind: 'fault'; readonly error: unknown }
+  | { readonly kind: 'unhandled' }

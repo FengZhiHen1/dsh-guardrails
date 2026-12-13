@@ -1,4 +1,4 @@
-// 试点规则包的受信任代码处理器桥。声明式规则覆盖简单字面形态；其余/复杂形态
+// 领域规则包的受信任代码处理器桥。声明式规则覆盖简单字面形态；其余/复杂形态
 //（动态操作数、未枚举的标志组合、退出路径）委托给 commands-remote.js 中既有的
 // 受信任处理器，而不是在此重新实现。这是复用，不是并行解析器：生产模块仍是那些
 // 形态的唯一事实源。
@@ -7,6 +7,7 @@
 // 执行工具。
 
 import type { HandlerInput, HandlerResult, NativeFact, NativeFinding } from '../types.js'
+import type { RemoteCommandEnv } from '../../command-types.js'
 import { resolveRemoteCommand } from '../../commands-remote.js'
 
 interface CaptureOptions {
@@ -16,15 +17,9 @@ interface CaptureOptions {
   readonly condition: string
 }
 
-interface CaptureEnv {
-  operation(action: string, target: unknown, options?: Record<string, unknown>): void
-  candidate(kind: unknown, reason: unknown, knownScope?: unknown): void
-  gap(kind: string): void
-  child(): void
-}
-
 /** 为 `program` 运行既有的远程处理器，并返回其结构化事实/发现。domain、来源和
- * condition 来自请求信封。 */
+ * condition 来自请求信封。处理器只发出 `operation`/`candidate`（见 RemoteCommandEnv），
+ * 其 `target` 已是核心 `OperationTarget`，直接透传，无需强转。 */
 export function delegateRemote(program: string, input: HandlerInput): HandlerResult {
   const facts: NativeFact[] = []
   const findings: NativeFinding[] = []
@@ -33,14 +28,14 @@ export function delegateRemote(program: string, input: HandlerInput): HandlerRes
     origin: input.origin,
     condition: input.condition,
   }
-  const env: CaptureEnv = {
+  const env: RemoteCommandEnv = {
     operation(action, target, captured: Record<string, unknown> = {}) {
       facts.push({
         action,
-        target: target as NativeFact['target'],
+        target,
         recursive: (captured.recursive as boolean | 'unknown' | undefined) ?? false,
         preview: captured.preview === true,
-        condition: (captured.condition as string | undefined) ?? input.condition,
+        condition: input.condition,
         domain: input.domain,
         origin: input.origin,
         ...(captured.details !== undefined ? { details: captured.details as Readonly<Record<string, unknown>> } : {}),
@@ -53,8 +48,6 @@ export function delegateRemote(program: string, input: HandlerInput): HandlerRes
         ...(Array.isArray(knownScope) ? { knownScope: knownScope.map((value) => String(value)) } : {}),
       })
     },
-    gap() {},
-    child() {},
   }
   resolveRemoteCommand(program, [...input.args], options, env)
   return { facts, findings }

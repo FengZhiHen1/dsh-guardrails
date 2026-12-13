@@ -1,37 +1,15 @@
-import type { ExecutionContext } from '../context.js'
+import type {
+  CoverageGap,
+  CoverageIssue,
+  CoverageStatus,
+  RiskFinding,
+  GitRisk,
+  OperationFact,
+  OperationIdentity,
+  ProtectedHit,
+} from '../../core/facts.js'
 
-// types — evidence 适配器共享的结构类型（evidence/index.ts +
-// evidence/inventory.ts）。
-//
-// 这些接口描述跨越“分析 → 证据”边界以及“证据编排 → 盘存”边界的对象。它们刻意保持
-// 结构化：分析层构建普通对象，而这些类型只命名 evidence 层读取或修改的字段。
-// 动态/未经证明的值保持 `unknown`，由消费方代码（规则、守卫）收窄，绝不盲目断言。
-
-/** 分析层产出的一个操作目标。`reason` 用于区分未知类别。 */
-export interface EvidenceTarget {
-  [key: string]: unknown
-  kind: string
-  paths?: unknown[]
-  root?: unknown
-  base?: unknown
-  maxDepth?: unknown
-  reason?: unknown
-  knownScope?: unknown[]
-}
-
-/** 操作携带的执行上下文（结构化；所有字段可选）；唯一权威定义见 `../context.ts`。 */
-export type OperationContext = ExecutionContext
-
-/** 一个已分析的操作（仅含 evidence 层消费的字段）。 */
-export interface EvidenceOperation {
-  [key: string]: unknown
-  action: string
-  target?: EvidenceTarget
-  context?: OperationContext
-  preview?: boolean
-  recursive?: boolean | 'unknown'
-  details?: Record<string, unknown>
-}
+export type { OperationFact as EvidenceOperation } from '../../core/facts.js'
 
 /** 一次证据收集的有界资源包络。 */
 export interface EvidenceLimits {
@@ -43,12 +21,8 @@ export interface EvidenceLimits {
   threshold: number
 }
 
-/** evidence 层记录的一条结构化阶段问题。 */
-export interface EvidenceIssue {
-  kind: string
-  reason?: unknown
-  path?: string
-}
+/** evidence 层记录的一条结构化检查问题——公共契约 `CoverageIssue`。 */
+export type EvidenceIssue = CoverageIssue
 
 /** 不透明的 `domain: 'fs'` provider（DSH 受管文件服务契约）。 */
 export interface FsProvider {
@@ -176,45 +150,33 @@ export interface EvidenceContext {
   protectedPaths: Set<string>
 }
 
-/** 灾难身份命中（规则 id + 观察到的路径 + 动作）。 */
-export interface EvidenceIdentity {
-  ruleId: string
-  path: string
-  action: string
-}
+/** 灾难身份命中——公共契约 `OperationIdentity`。 */
+export type EvidenceIdentity = OperationIdentity
 
-/** 受保护路径命中。 */
-export interface EvidenceProtectedHit {
-  path: string
-  action: string
-}
+/** 受保护路径命中——公共契约 `ProtectedHit`。 */
+export type EvidenceProtectedHit = ProtectedHit
 
-/** Git 风险观察（受影响路径 + 原因）。 */
-export interface EvidenceGitRisk {
-  paths: string[]
-  reason: string
-}
+/** Git 风险观察——公共契约 `GitRisk`。 */
+export type EvidenceGitRisk = GitRisk
 
 /**
- * 一次取证的结构化快照：供风险裁决消费的只读结果。
- *
- * 区分“裁决证据”（operations / inventory / identities / protectedHits / 逐操作观测）与
- * “仅显示或转发”的信息（exemptions / issues / 凭据标志）。分析状态与缺口原样转发。
- * 本快照由证据层产出后视为只读，不据其展示文本做权限判定（权限归 core/decision）。
+ * 一次取证的结构化快照：分析事实复制后与观察结果一起冻结，证据层不修改上游输入。
+ * 判定消费 operations、candidates、gaps、inventory、identities、protectedHits 与逐操作观测；
+ * issues 参与封闭失败语义，凭据标志参与凭据规则。展示文本本身不授予权限。
  */
 export interface EvidenceSnapshot {
-  analysisStatus: 'complete' | 'partial' | 'fault'
-  operations: EvidenceOperation[]
-  candidates: unknown[]
-  gaps: unknown[]
-  identities: EvidenceIdentity[]
-  inventory: InventoryView
-  protectedHits: EvidenceProtectedHit[]
-  exemptions: ExemptionRecord[]
-  issues: EvidenceIssue[]
-  operationScopes: string[][]
-  operationGitEvidence: boolean[]
-  inlineCredential?: boolean
-  credentialTextMention?: boolean
-  gitRisk?: EvidenceGitRisk
+  readonly analysisStatus: CoverageStatus
+  readonly operations: readonly OperationFact[]
+  readonly candidates: readonly RiskFinding[]
+  readonly gaps: readonly CoverageGap[]
+  readonly identities: readonly EvidenceIdentity[]
+  readonly inventory: InventoryView
+  readonly protectedHits: readonly EvidenceProtectedHit[]
+  readonly exemptions: readonly ExemptionRecord[]
+  readonly issues: readonly EvidenceIssue[]
+  readonly operationScopes: readonly (readonly string[])[]
+  readonly operationGitEvidence: readonly boolean[]
+  readonly inlineCredential?: boolean
+  readonly credentialTextMention?: boolean
+  readonly gitRisk?: EvidenceGitRisk
 }

@@ -44,6 +44,7 @@ function errorCode(error: unknown): unknown {
 /** R-07：非豁免条目 >20 即确认。精确计数在 21 停止（“至少 21”）。
  * 派生自核心策略边界，使适配器与核心绝不会漂移。 */
 export const COUNT_THRESHOLD = ALLOW_THRESHOLD + 1
+const EXACT_PATH_LIMIT = 1024
 
 const DESTRUCTIVE = new Set(['delete', 'move-source', 'git-clean', 'git-restore', 'git-worktree-remove'])
 const GIT_ACTIONS = new Set(['git-clean', 'git-restore', 'git-worktree-remove'])
@@ -354,7 +355,7 @@ async function observeExactPaths(
     noteUnknown(state, 'empty-exact-target')
     return
   }
-  if (paths.length > 1024) {
+  if (paths.length > EXACT_PATH_LIMIT) {
     noteFailure(state, 'exact-target-budget')
     return
   }
@@ -792,7 +793,11 @@ async function observeFsOperation(
     noteUnknown(state, 'empty-exact-target')
     return
   }
-  for (const raw of rawPaths.slice(0, 1024)) {
+  if (rawPaths.length > EXACT_PATH_LIMIT) {
+    noteFailure(state, 'exact-target-budget')
+    return
+  }
+  for (const raw of rawPaths) {
     if (!ctx.consume() || pastDeadline(ctx)) {
       noteFailure(state, 'budget')
       return
@@ -905,8 +910,12 @@ function normalizeFsInfo(info: unknown): string {
 
 // --- git 操作 ---------------------------------------------------------
 
-function detailArgs(operation: EvidenceOperation): unknown[] {
-  return Array.isArray(operation.details?.args) ? operation.details.args : []
+function detailArgs({ details }: EvidenceOperation): unknown[] {
+  return details && typeof details === 'object' && 'args' in details && Array.isArray(details.args) ? details.args : []
+}
+
+function gitCommand({ details }: EvidenceOperation): unknown {
+  return details && typeof details === 'object' && 'command' in details ? details.command : undefined
 }
 
 /** `git restore` / `git checkout` 会覆盖的路径。`git restore` 的位置操作数是 pathspec
@@ -914,7 +923,7 @@ function detailArgs(operation: EvidenceOperation): unknown[] {
  * 值被消耗，`--pathspec-from-file` 使集合无法枚举（null）。`git checkout` 的位置参数可能是
  * 分支，因此只有显式 `--` 之后的 pathspec 才可证明；没有它时调用方把该操作视为含糊（null）。 */
 function restorePathsFromDetails(operation: EvidenceOperation): string[] | null {
-  const command = operation.details?.command
+  const command = gitCommand(operation)
   const args = detailArgs(operation)
   if (command === 'restore') return restorePathspecsFromArgs(args)
   if (command !== 'checkout') return null
@@ -968,7 +977,7 @@ function worktreeTargetFromDetails(operation: EvidenceOperation): string | null 
  * 到达 evidence 层（DSR-031 决定 8）。不探测其他任何东西。 */
 function abortCommandOf(operation: EvidenceOperation): string | null {
   if (operation.action !== 'git-restore') return null
-  const command = operation.details?.command
+  const command = gitCommand(operation)
   return typeof command === 'string' && command.endsWith('-abort') ? command : null
 }
 
@@ -1092,11 +1101,12 @@ async function observeGitOperation(
   }
   if (action === 'git-restore') {
     if (abortCommand) return observeAbortProbe(state, operation, ctx, cwd, abortCommand)
-    const command = operation.details?.command
-    if (command === 'checkout' && operation.target?.reason === 'git-checkout-ambiguous') {
+    const command = gitCommand(operation)
+    const targetReason = operation.target?.kind === 'unknown' ? operation.target.reason : undefined
+    if (command === 'checkout' && targetReason === 'git-checkout-ambiguous') {
       return observeCheckoutAmbiguous(state, operation, ctx, cwd)
     }
-    if (command === 'checkout' && operation.target?.reason === 'git-state-scope') {
+    if (command === 'checkout' && targetReason === 'git-state-scope') {
       // 事实层已为强制分支切换划定范围（它会丢弃未提交工作区变更）。像 branch -D / switch 一样
       // 用该命名范围确认：没有可探测的路径集，且它绝不能变成检查失败。
       noteUnknown(state, 'git-ref-or-state-scope')

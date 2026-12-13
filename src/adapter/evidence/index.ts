@@ -41,7 +41,6 @@ import type {
   EvidenceIdentity,
   EvidenceIssue,
   EvidenceLimits,
-  EvidenceOperation,
   EvidenceProtectedHit,
   EvidenceSnapshot,
   FsProvider,
@@ -50,6 +49,7 @@ import type {
 import type { WindowsInventory } from '../windows-devices.js'
 import { MUTATING_ACTIONS, knownScopeOf, scopesOverlap as scopesOverlapWith, type ScopeLike } from './write-scope.js'
 import { assembleEvidenceSnapshot } from './snapshot.js'
+import type { ReadonlyAnalysisResult } from '../../core/facts.js'
 import { firstExactPath } from './target-paths.js'
 
 const DEFAULT_LIMITS = Object.freeze({
@@ -60,15 +60,8 @@ const DEFAULT_LIMITS = Object.freeze({
   threshold: COUNT_THRESHOLD, // R-07 提前停止：“至少 21”（确认边界为 20）
 })
 
-/** evidence 层消费的统一分析结果形状。 */
-interface AnalysisLike {
-  status: 'complete' | 'partial' | 'fault'
-  operations: EvidenceOperation[]
-  candidates: unknown[]
-  gaps: unknown[]
-  inlineCredential?: boolean
-  credentialTextMention?: boolean
-}
+/** evidence 层消费的统一分析结果——公共契约 `ReadonlyAnalysisResult` 的只读投影。 */
+type AnalysisLike = ReadonlyAnalysisResult
 
 /** collectEvidence 接受的选项（全部可选；为测试保留缝隙）。 */
 interface CollectOptions {
@@ -121,7 +114,8 @@ export async function collectEvidence(
 ): Promise<EvidenceSnapshot> {
   if (!analysis || typeof analysis !== 'object' || Array.isArray(analysis))
     throw new TypeError('guardrails: analysis result object is required')
-  const { status, operations, candidates, gaps } = analysis as AnalysisLike
+  const result = analysis as AnalysisLike
+  const { status, operations, candidates, gaps } = result
   if (!['complete', 'partial', 'fault'].includes(status))
     throw new TypeError('guardrails: analysis status must be complete, partial or fault')
   for (const member of [operations, candidates, gaps]) {
@@ -159,7 +153,7 @@ export async function collectEvidence(
     merged.throwIfAborted()
     return await Promise.race([
       collect({
-        analysis: analysis as AnalysisLike,
+        analysis: result,
         policy,
         signal: merged,
         workspaceRoot,
@@ -341,7 +335,7 @@ async function collect({
         noteIssue({
           kind: 'invalidated-inventory',
           reason: 'a preceding write in the same call can change this target set before it executes',
-          path: firstExactPath((operation.target ?? {}) as Record<string, unknown>) ?? undefined,
+          path: firstExactPath(operation.target) ?? undefined,
         })
         noteUnknown(state, 'preceding-mutation')
       }

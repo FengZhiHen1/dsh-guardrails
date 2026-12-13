@@ -1,22 +1,20 @@
-// Terraform/Pulumi pilot 等价性。对同一 argv，
-// 原生注册表必须产出与 commands-remote.js 中现有分析器
-// 相同的结构化操作事实。简单的字面量形态由
-// 声明式识别；动态/复杂形态委托给现有处理器。
-// 本文件校验事实等价性；派发层集成等价性见
-// native-tf-pulumi-dispatch.test.mjs。
+// Terraform/Pulumi 原生注册表事实等价性。对同一 argv，原生注册表必须产出与
+// commands-remote.js 中现有处理器相同的结构化操作事实：简单的字面量形态由声明式
+// 规则识别；动态/复杂形态委托给现有处理器。注册表已接入为生产前门，本文件保留
+// 事实等价校验；派发层集成等价性见 native-tf-pulumi-dispatch.test.mjs。
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { resolveRemoteCommand } from '../dist/src/adapter/analysis/commands-remote.js'
 import {
   NativeRegistry,
-  createPilotRegistry,
+  createNativeRegistry,
   terraformPack,
   pulumiPack,
 } from '../dist/src/adapter/analysis/native/index.js'
 
 const CONTEXT = { domain: 'host', platform: 'linux', cwd: '/fixture' }
-const ORIGIN = { entry: 'pilot-equivalence' }
+const ORIGIN = { entry: 'native-equivalence' }
 
 /** The slice of a fact that defines the operation (shared by both paths). */
 function project(fact) {
@@ -90,8 +88,8 @@ test('仅声明式规则即可在简单字面量 argv 上复现现有事实', ()
   }
 })
 
-test('pilot 注册表（声明式 + 委托处理器）处处与现有事实一致', () => {
-  const registry = createPilotRegistry()
+test('原生注册表（声明式 + 委托处理器）处处与现有事实一致', () => {
+  const registry = createNativeRegistry(['native.terraform', 'native.pulumi'])
   for (const [program, args] of [...DECLARATIVE_LITERAL, ...DELEGATED]) {
     assert.deepEqual(registryFacts(registry, program, args), existingFacts(program, args),
       `${program} ${JSON.stringify(args)}: 注册表事实必须等于现有分析器`)
@@ -99,7 +97,7 @@ test('pilot 注册表（声明式 + 委托处理器）处处与现有事实一�
 })
 
 test('简单字面量形态由声明式规则解析，而非处理器', () => {
-  const registry = createPilotRegistry()
+  const registry = createNativeRegistry(['native.terraform', 'native.pulumi'])
   const expectedRuleId = new Map([
     ['terraform destroy', 'native.terraform.destroy'],
     ['terraform destroy -auto-approve', 'native.terraform.destroy'],
@@ -119,7 +117,7 @@ test('简单字面量形态由声明式规则解析，而非处理器', () => {
 })
 
 test('动态与未建模形态委托给受信处理器', () => {
-  const registry = createPilotRegistry()
+  const registry = createNativeRegistry(['native.terraform', 'native.pulumi'])
   // 动态地址是真实删除；处理器复现该事实。
   const dynamic = registry.match({ program: 'terraform', args: ['state', 'rm', null], dialect: 'posix', domain: 'host', context: CONTEXT, origin: ORIGIN })
   assert.equal(dynamic.status, 'hit')
@@ -132,8 +130,8 @@ test('动态与未建模形态委托给受信处理器', () => {
   assert.deepEqual(registryFacts(registry, 'pulumi', ['stack', 'rm', null]), [])
 })
 
-test('pilot 事实携带共享的 target/details 契约', () => {
-  const registry = createPilotRegistry()
+test('原生事实携带共享的 target/details 契约', () => {
+  const registry = createNativeRegistry(['native.terraform', 'native.pulumi'])
   const { facts } = registry.collect({ program: 'terraform', args: ['destroy'], dialect: 'posix', domain: 'host', context: CONTEXT, origin: ORIGIN })
   assert.equal(facts.length, 1)
   const fact = facts[0]

@@ -2,11 +2,14 @@ import { constants } from 'node:fs'
 import { lstat, open } from 'node:fs/promises'
 import path from 'node:path'
 import { resolveCommand } from './commands.js'
+import { createNativeRegistry, type NativeRegistry } from './native/index.js'
 import { analyzeCmdInline } from './cmd.js'
 import { createShellAnalyzer } from './shell.js'
 import { createProgramAnalyzer } from './program.js'
 import { inlineCredentialDecision } from '../../core/redaction.js'
 import { textMentionsCredential } from '../../core/rules.js'
+import { constructOperationTarget } from '../../core/facts.js'
+import type { AnalysisResult, CoverageGap, RiskFinding, ExecutionCondition, OperationFact } from '../../core/facts.js'
 import type { ExecutionContext } from '../context.js'
 
 /** 单个分析器实例的有界资源包络。 */
@@ -65,39 +68,9 @@ interface Frame {
   source: InnerSource
 }
 
-/** 一条已发出的操作事实。 */
-interface Operation {
-  action: string
-  target: unknown
-  context: UnitContext
-  origin: Record<string, unknown>
-  condition: string
-  recursive: boolean | 'unknown'
-  preview: boolean
-  details?: unknown
-}
-
-interface Candidate {
-  kind: unknown
-  reason: unknown
-  knownScope: unknown
-  origin: Record<string, unknown>
-}
-
-interface Gap {
-  kind: string
-  unitId?: string
-  origin?: unknown
-}
-
-interface AnalysisResult {
-  status: 'complete' | 'partial' | 'fault'
-  operations: Operation[]
-  candidates: Candidate[]
-  gaps: Gap[]
-  inlineCredential?: boolean
-  credentialTextMention?: boolean
-}
+/** 一条已发出的操作事实——公共契约 `OperationFact`（`target` 已在入口归一为
+ * `OperationTarget`）。唯一权威定义见 `src/core/facts.ts`。 */
+type Operation = OperationFact
 
 /** env.operation/env.command 接受的选项。 */
 interface FactOptions {
@@ -114,9 +87,8 @@ interface FactOptions {
 interface AnalyzerEnv {
   [key: string]: unknown
   signal: AbortSignal
-  /** 本次调用生效的可选领域识别包 id；命令目录据此决定原生增量分析是否参与。 */
-  domainPacks: readonly string[]
-  gap(kind: string, origin?: unknown): void
+  readonly registry: NativeRegistry
+  gap(kind: string, origin?: unknown, recognition?: CoverageGap['recognition']): void
   operation(action: string, target: unknown, options?: FactOptions): void
   candidate(kind: unknown, reason: unknown, knownScope?: unknown, origin?: unknown): void
   child(input: unknown): void
@@ -132,6 +104,7 @@ interface AnalyzerProvider {
 }
 
 interface ExecutionAnalyzerOptions {
+  registryFor?: (enabledPacks: readonly string[]) => NativeRegistry
   limits?: Partial<Limits>
   shell?: AnalyzerProvider
   program?: AnalyzerProvider
@@ -161,7 +134,7 @@ const DEFAULT_LIMITS: Limits = Object.freeze({
 
 class LocalBudgetError extends Error {}
 
-function combineCondition(left: string | undefined, right: string | undefined): string {
+function combineCondition(left: string | undefined, right: string | undefined): ExecutionCondition {
   if (left === 'unknown' || right === 'unknown') return 'unknown'
   if (left === 'possible' || right === 'possible') return 'possible'
   return 'certain'
@@ -278,7 +251,12 @@ function makePool(capacity: number, queueLimit: number): (signal: AbortSignal) =
 }
 
 /** 通过共享预算分析来源。解析器适配器上报事实与子单元。 */
-export function createExecutionAnalyzer({ limits: overrides = {}, shell, program }: ExecutionAnalyzerOptions = {}) {
+export function createExecutionAnalyzer({
+  limits: overrides = {},
+  shell,
+  program,
+  registryFor = createNativeRegistry,
+}: ExecutionAnalyzerOptions = {}) {
   const limits = { ...DEFAULT_LIMITS, ...overrides } as Limits
   for (const key of Object.keys(DEFAULT_LIMITS)) {
     if (!Number.isSafeInteger(limits[key]) || limits[key] <= 0) throw new RangeError(`Invalid analysis limit: ${key}`)
@@ -331,10 +309,10 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
     let release: (() => void) | undefined
     let unit: Frame | undefined
 
-    function gap(kind: string, origin: unknown = unit?.origin): void {
+    function gap(kind: string, origin: unknown = unit?.origin, recognition?: CoverageGap['recognition']): void {
       if (result.status === 'complete') result.status = 'partial'
       if (result.gaps.length < limits.maxOperations) {
-        result.gaps.push({ kind, unitId: unit?.unitId, origin })
+        result.gaps.push({ kind, unitId: unit?.unitId, origin, ...(recognition && { recognition }) })
       }
     }
 
@@ -378,6 +356,7 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
         gap('queue-full', input.origin)
         return result
       }
+      const registry = registryFor(enabledPacks)
       enqueue(input, 0)
       while (frames.length) {
         checkDeadline()
@@ -388,7 +367,7 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
           if (result.operations.length >= limits.maxOperations) throw new LocalBudgetError('operation-budget')
           const fact: Operation = {
             action,
-            target,
+            target: constructOperationTarget(target),
             context: options.context ?? unit!.context,
             origin: scope(options.origin ?? {}),
             condition: combineCondition(unit!.condition, options.condition),
@@ -401,12 +380,22 @@ export function createExecutionAnalyzer({ limits: overrides = {}, shell, program
         }
         const candidate = (kind: unknown, reason: unknown, knownScope: unknown, origin: unknown): void => {
           if (result.candidates.length >= limits.maxOperations) throw new LocalBudgetError('candidate-budget')
-          result.candidates.push({ kind, reason, knownScope, origin: scope(origin as Record<string, unknown>) })
+          if (typeof kind !== 'string' || kind === '') return
+          const finding: RiskFinding = {
+            kind,
+            reason: typeof reason === 'string' && reason !== '' ? reason : `${kind} candidate without a stated reason`,
+            origin: scope(origin as Record<string, unknown>),
+          }
+          if (Array.isArray(knownScope)) {
+            const known = knownScope.filter((entry): entry is string => typeof entry === 'string')
+            if (known.length > 0) finding.knownScope = known
+          }
+          result.candidates.push(finding)
         }
         const child = (input: UnitInput): void => enqueue(input, unit!.depth + 1)
         const env: AnalyzerEnv = {
           signal,
-          domainPacks: enabledPacks,
+          registry,
           gap,
           operation,
           candidate,

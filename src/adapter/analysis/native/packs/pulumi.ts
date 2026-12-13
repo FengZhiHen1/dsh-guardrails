@@ -1,54 +1,31 @@
-// Pulumi 规则包。`pulumi stack rm [stack]` 以声明式表达，标志表与既有
-// `pulumiCommand` 相同，使操作数角色保持一致。动态操作数与未建模标志通过
-// `createPulumiAnalyzer` 委托给既有的受信任处理器。
+// Pulumi 规则包。`pulumi stack rm [stack]` 以声明式表达，选项清单取自共享标志数据，
+// 与远程处理器的操作数遍历保持一致。动态操作数与未建模标志通过 `createPulumiAnalyzer`
+// 委托给 commands-remote.ts 中的受信任处理器。
 //
 // 本规则包是 pulumi 的生产前门；非命中形态回退到该处理器。`native.pulumi.destroy`
-// 与 `native.pulumi.state-delete` 是相对基础覆盖的**增量检测**：它们建模既有处理器
+// 与 `native.pulumi.state-delete` 是相对基础覆盖的**增量检测**：它们建模基础处理器
 // 未覆盖的破坏性形态，仅在 Pulumi 领域包启用（如 Extended 预设）时生效；包停用后
 // 这些形态回到基础处理器的既有行为（不产出事实、放行），默认覆盖不受影响。
 
 import type { CommandRule, Pack, PolicyRule, SemanticAnalyzer } from '../types.js'
 import { delegateRemote } from './delegate.js'
+import { PULUMI_BOOL_FLAGS, PULUMI_VALUE_FLAGS } from '../../flags-data.js'
 
 const DIALECTS = ['posix', 'powershell', 'cmd', 'unknown'] as const
-// 逐字照抄自 commands-remote.js，使声明式操作数遍历对同一 argv 与
-// `skipGlobalFlags`/`collectNames` 一致。
-const PULUMI_VALUE_FLAGS = [
-  '-s',
-  '--stack',
-  '--cwd',
-  '-C',
-  '--color',
-  '--logfile',
-  '--logflow',
-  '--logtostderr',
-  '--logverbose',
-  '--profiling',
-  '--otel',
-  '--tracing',
-] as const
-const PULUMI_BOOL_FLAGS = [
-  '-y',
-  '--yes',
-  '-f',
-  '--force',
-  '--preserve-config',
-  '--remove',
-  '--non-interactive',
-  '--json',
-  '-v',
-  '--verbose',
-  '-d',
-  '--debug',
-  '-t',
-  '--trace',
-  '-h',
-  '--help',
-] as const
+// 全局选项（子命令之前）与操作数选项（子命令之后）解析规则相同：从共享标志清单派生，
+// 与远程处理器的已知选项保持一致。
+function baseFlags(): { valueFlags: string[]; boolFlags: string[] } {
+  return { valueFlags: [...PULUMI_VALUE_FLAGS], boolFlags: [...PULUMI_BOOL_FLAGS] }
+}
 // `pulumi state delete` 另外接受 `--all`（删除栈内全部资源）与 `--target-dependents`
 //（连同依赖一并删除）。二者都是破坏性选择，必须被识别为标志而非未知操作数，否则带它们的
 // 删除意图会落到未建模分支而放行。仅用于该规则，避免改变其它子命令的操作数遍历。
-const PULUMI_STATE_DELETE_BOOL_FLAGS = [...PULUMI_BOOL_FLAGS, '--all', '--target-dependents'] as const
+function stateDeleteFlags(): { valueFlags: string[]; boolFlags: string[] } {
+  return {
+    valueFlags: [...PULUMI_VALUE_FLAGS],
+    boolFlags: [...PULUMI_BOOL_FLAGS, '--all', '--target-dependents'],
+  }
+}
 
 const rules: CommandRule[] = [
   {
@@ -59,14 +36,12 @@ const rules: CommandRule[] = [
     dialect: [...DIALECTS],
     match: {
       subcommands: ['stack', 'rm'],
-      // 标志区分大小写比较，以镜像遗留 `collectNames`（其 `flagName` 只对长
-      // `--flag` 拼写做小写化，因此像 `-Y` 这样的大写短标志在那里是未知选项）。
-      // 因此大写标志留给被委托的处理器，它复现遗留的静默——绝不产生有分歧的
-      // 声明式命中。
+      // 标志逐字区分大小写：只有共享清单里的小写拼写算已知标志，其它大小写形态交由
+      // 被委托的处理器处理，声明式规则不静默改写其语义。
       caseInsensitiveFlags: false,
       caseInsensitiveTokens: true,
-      globalFlags: { valueFlags: [...PULUMI_VALUE_FLAGS], boolFlags: [...PULUMI_BOOL_FLAGS] },
-      operandFlags: { valueFlags: [...PULUMI_VALUE_FLAGS], boolFlags: [...PULUMI_BOOL_FLAGS] },
+      globalFlags: baseFlags(),
+      operandFlags: baseFlags(),
       previewFlags: ['--dry-run', '--dryrun', '--help'],
     },
     emit: {
@@ -91,8 +66,8 @@ const rules: CommandRule[] = [
       subcommands: ['destroy'],
       caseInsensitiveFlags: false,
       caseInsensitiveTokens: true,
-      globalFlags: { valueFlags: [...PULUMI_VALUE_FLAGS], boolFlags: [...PULUMI_BOOL_FLAGS] },
-      operandFlags: { valueFlags: [...PULUMI_VALUE_FLAGS], boolFlags: [...PULUMI_BOOL_FLAGS] },
+      globalFlags: baseFlags(),
+      operandFlags: baseFlags(),
       // 官方 CLI：`pulumi destroy` 的预览开关是 `--preview-only`（并非 `--dry-run`），
       // 以及通用 `-h/--help`。仅这两种形态视为预览、不产出删除事实。
       previewFlags: ['--preview-only', '-h', '--help'],
@@ -117,8 +92,8 @@ const rules: CommandRule[] = [
       // 动态 URN（如 `$URN` 或 `--all`）无法解析为字面量时仍属删除意图：不因动态操作数
       // 落空放行，改以非字面量范围产出删除事实，交由判定确认（与 `state rm` 的处理一致）。
       literalOnly: false,
-      globalFlags: { valueFlags: [...PULUMI_VALUE_FLAGS], boolFlags: [...PULUMI_BOOL_FLAGS] },
-      operandFlags: { valueFlags: [...PULUMI_VALUE_FLAGS], boolFlags: [...PULUMI_STATE_DELETE_BOOL_FLAGS] },
+      globalFlags: baseFlags(),
+      operandFlags: stateDeleteFlags(),
       // 官方 CLI：`pulumi state delete` 无预览/dry-run 形态；仅通用 `-h/--help`。
       previewFlags: ['-h', '--help'],
     },
