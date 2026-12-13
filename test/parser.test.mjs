@@ -283,3 +283,63 @@ test('在途请求被取消时终止 helper，后续请求重新冷启动并成�
   // 在途取消应终止旧 helper，下一次请求触发新冷启动（spawn 计数 +1）。
   assert.ok(spawnCounter.count >= 2, '在途取消后应重建 helper');
 });
+
+test('同时取消两个排队请求：都取消且共享 helper 不被误杀，随后仍可分析', async (t) => {
+  const spawnCounter = { count: 0, kills: 0 };
+  const spawn = () => {
+    spawnCounter.count++;
+    const child = fakeHelper({ startupDelayMs: 150 })();
+    const originalKill = child.kill.bind(child);
+    child.kill = () => {
+      spawnCounter.kills++;
+      return originalKill();
+    };
+    return child;
+  };
+  const parser = createShellParsers({ timeoutMs: 5000, startupTimeoutMs: 5000, spawnProcess: spawn });
+  t.after(() => parser.dispose());
+  const ac1 = new AbortController();
+  const ac2 = new AbortController();
+  const first = parser.parse('powershell', 'a', { signal: ac1.signal });
+  const second = parser.parse('powershell', 'b', { signal: ac2.signal });
+  setTimeout(() => {
+    ac1.abort();
+    ac2.abort();
+  }, 40);
+  await assert.rejects(first, { code: 'CANCELLED' });
+  await assert.rejects(second, { code: 'CANCELLED' });
+  // 两个都在就绪等待中被取消：不得因取消而杀掉共享 helper（否则后续要重启冷启动）。
+  assert.equal(spawnCounter.kills, 0, '同时取消等待中的请求不得终止共享 helper');
+  const third = await parser.parse('powershell', 'c');
+  assert.equal(third.commands[0].args[0], 'ok');
+  assert.equal(spawnCounter.count, 1, '共享 helper 复用，不应重启');
+});
+
+test('冷启动期间销毁：挂起请求被拒绝，helper 进程被真实释放', async () => {
+  const counter = { count: 0, kills: 0 };
+  const spawn = () => {
+    counter.count++;
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.stdin = new Writable({ write(_chunk, _enc, cb) { cb(); } });
+    child.kill = () => {
+      counter.kills++;
+      queueMicrotask(() => child.emit('close', 0));
+      return true;
+    };
+    // 永不发就绪行：模拟卡在冷启动；dispose 必须能终止并回收该进程。
+    return child;
+  };
+  const parser = createShellParsers({ timeoutMs: 5000, startupTimeoutMs: 100000, spawnProcess: spawn });
+  const pending = parser.parse('powershell', 'a');
+  // 让请求进入冷启动等待，再销毁。
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const started = performance.now();
+  await parser.dispose();
+  await assert.rejects(pending, { code: 'DISPOSED' });
+  assert.ok(performance.now() - started < 2000, '销毁必须在有界时间内完成，不挂死');
+  assert.equal(counter.count, 1, '冷启动期间只应 spawn 一次');
+  assert.ok(counter.kills >= 1, '销毁必须真实终止卡在冷启动的 helper 进程');
+});
+
