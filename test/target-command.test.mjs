@@ -1234,8 +1234,6 @@ test('parted resizepart 是分区表写入', () => {
   assert.deepEqual(result.operations[0].details, { deviceMutation: true })
 })
 
-// --- DSR-031 第二轮 F：rsync 远程目的地不是主机路径 ----------------
-
 test('发往远程目的地的 rsync --delete 按远程范围确认', async () => {
   const remote = command('rsync', ['--delete', './src/', 'user@host:/dst/'])
   const operation = remote.operations.find((entry) => entry.action === 'delete')
