@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-13
+
 ### 新增
 
 - 设置页提供 Minimal、Standard 和 Extended 三种预设。Standard 保留原有默认防护。Minimal 关闭可选检测，仍保留灾难性操作拒绝、必检故障处理和受保护凭据检查。
@@ -16,11 +18,14 @@
 
 - 删除仓库或其 `.git` 元数据时请求确认。销毁 Git 历史的高风险命令仍会被拒绝。
 - `git restore --staged` 仅还原索引时放行。删除明确的标签引用时放行，分支、歧义引用和镜像推送仍按风险处理。
+- 保护路径匹配改为每轮取证前构造一次并复用，减少重复策略规范化。
 
 ### 修复
 
 - `rsync --delete` 的远端目的地按远端范围确认，避免计入本地文件。`scp` 和 `sftp` 的 `-i` 身份文件仅用于认证时不再触发凭据内容读取确认。
 - 修复 Windows 上大小写不同的凭据路径可能漏检的问题。
+- PowerShell 持久 helper 的冷启动等待与单次解析预算解耦，排队等待不再误计入单次启动超时。
+- PowerShell 逗号分隔的路径数组现在完整计入删除目标，批量删除分级不再只看首项。
 
 ### 安全
 
@@ -71,7 +76,8 @@
 - 配置键 `credentialsReadAsk` 改名为 `builtinSensitiveAsk`。升级时需手动替换，旧键会导致配置检查失败。
 - 设置页宽度跟随插件页，长说明可以展开，插件卡片和设置页使用同一图标。
 
-[Unreleased]: https://github.com/FengZhiHen1/dsh-guardrails/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/FengZhiHen1/dsh-guardrails/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/FengZhiHen1/dsh-guardrails/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/FengZhiHen1/dsh-guardrails/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/FengZhiHen1/dsh-guardrails/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/FengZhiHen1/dsh-guardrails/compare/v0.1.1...v0.2.0
