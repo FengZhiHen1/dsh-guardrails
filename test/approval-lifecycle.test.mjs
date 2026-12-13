@@ -571,6 +571,51 @@ test('预算单调收紧：复查配置先降后升，后续不得回宽，复�
 })
 
 // ---------------------------------------------------------------------------
+// 复查等待上限取复查开始前的最新配置（批准期间缩短须及时停止，不回拖到旧时限）
+// ---------------------------------------------------------------------------
+
+test('批准期间缩短总时限后，挂起的复查在新时限停止', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let clock = 0
+  const policies = [{ askTimeoutMs: 200 }, { askTimeoutMs: 50 }]
+  let reads = 0
+  const deps = makeDeps({
+    verdicts: [CONFIRM],
+    now: () => clock,
+    readEffectiveConfig() {
+      reads += 1
+      return { policy: policies[Math.min(reads - 1, policies.length - 1)], domainPacks: [] }
+    },
+  })
+  // 让复查阶段的取证永不返回，复查只能靠计时器主动中止。
+  let collects = 0
+  const origCollect = deps.collectEvidence
+  deps.collectEvidence = (analysis, options) => {
+    collects += 1
+    if (collects === 2) return new Promise(() => {})
+    return origCollect(analysis, options)
+  }
+  const { pre } = mount({ services: { approval: approvalService(['allowed-once']) }, deps })
+  let settled = false
+  let decision
+  const pending = pre(execution(), async () => ({ kind: 'allow' })).then((d) => {
+    settled = true
+    decision = d
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(collects, 2, '复查已进入取证阶段并挂起')
+  assert.equal(reads, 2, '初次判定与复查各读取一次配置')
+  assert.equal(settled, false)
+  clock = 50
+  t.mock.timers.tick(50)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(settled, true, '必须在缩短后的新上限 50ms 停止')
+  await pending
+  assert.equal(decision.kind, 'deny', '复查超新上限应拒绝')
+  assert.match(decision.reason, /GUARD_RECHECK_BUDGET|APPROVAL_TIMEOUT/)
+})
+
+// ---------------------------------------------------------------------------
 // 自保护身份绑定：批准时捕获的身份随返回值绑定，不在 await 后重取
 // ---------------------------------------------------------------------------
 
