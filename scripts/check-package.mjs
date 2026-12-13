@@ -104,7 +104,17 @@ const leakedSources = packPaths.filter(
 )
 check(leakedSources.length === 0, `packed file must not leak sources: ${leakedSources.join(', ')}`)
 
-const forbiddenPrefixes = ['spike/', 'verify/', 'tmp/', 'test/', 'reports/', 'docs/', '.github/', 'scripts/', 'node_modules/']
+const forbiddenPrefixes = [
+  'spike/',
+  'verify/',
+  'tmp/',
+  'test/',
+  'reports/',
+  'docs/',
+  '.github/',
+  'scripts/',
+  'node_modules/',
+]
 for (const filePath of packPaths) {
   check(!forbiddenPrefixes.some((prefix) => filePath.startsWith(prefix)), `packed file must be excluded: ${filePath}`)
 }
