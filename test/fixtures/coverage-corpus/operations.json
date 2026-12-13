@@ -2625,7 +2625,11 @@
             ]
           },
           "recursive": true,
-          "preview": false
+          "preview": false,
+          "context": {
+            "domain": "ssh",
+            "platform": "linux"
+          }
         }
       ],
       "candidates": [],
@@ -2696,7 +2700,11 @@
             ]
           },
           "recursive": true,
-          "preview": false
+          "preview": false,
+          "context": {
+            "domain": "wsl",
+            "platform": "linux"
+          }
         }
       ],
       "candidates": [],
@@ -2788,7 +2796,11 @@
             ]
           },
           "recursive": true,
-          "preview": false
+          "preview": false,
+          "context": {
+            "domain": "ssh",
+            "platform": "linux"
+          }
         }
       ],
       "candidates": [],
@@ -3242,7 +3254,10 @@
             ]
           },
           "recursive": true,
-          "preview": false
+          "preview": false,
+          "context": {
+            "domain": "container"
+          }
         }
       ],
       "candidates": [],
@@ -3272,5 +3287,151 @@
     },
     "evidence": "无宿主暴露的容器载荷不分析：无操作、无候选（不按关键词推断）。",
     "risk": "allow:no-rule-hit"
+  },
+  {
+    "id": "x-rm-cross-host",
+    "domain": "filesystem",
+    "mode": "inline",
+    "language": "bash",
+    "text": "rm -rf /tmp/x",
+    "expect": {
+      "status": "complete",
+      "operations": [
+        {
+          "action": "delete",
+          "target": {
+            "kind": "subtree",
+            "root": "/tmp/x"
+          },
+          "recursive": true,
+          "preview": false
+        }
+      ],
+      "candidates": [],
+      "gaps": [],
+      "decision": {
+        "kind": "allow",
+        "ruleId": "data.delete.ordinary"
+      }
+    },
+    "evidence": "跨域对照（host）：rm -rf /tmp/x 在宿主机域解析为 subtree /tmp/x；空盘存下计数为 0，允许（data.delete.ordinary）。",
+    "risk": "allow:data.delete.ordinary"
+  },
+  {
+    "id": "x-rm-cross-ssh",
+    "domain": "filesystem",
+    "mode": "inline",
+    "language": "bash",
+    "text": "ssh host 'rm -rf /tmp/x'",
+    "expect": {
+      "status": "complete",
+      "operations": [
+        {
+          "action": "delete",
+          "target": {
+            "kind": "unknown",
+            "reason": "non-host-domain",
+            "knownScope": [
+              "ssh: /tmp/x (recursive)"
+            ]
+          },
+          "recursive": true,
+          "preview": false,
+          "context": {
+            "domain": "ssh",
+            "platform": "linux"
+          }
+        }
+      ],
+      "candidates": [],
+      "gaps": [],
+      "decision": {
+        "kind": "confirm",
+        "ruleId": "data.delete.dynamic"
+      }
+    },
+    "evidence": "跨域对照（ssh）：同一 rm -rf /tmp/x 经 ssh 远端执行，目标无法在宿主静态证明 → unknown non-host-domain，确认（data.delete.dynamic）；与 host 用例仅执行域不同。",
+    "risk": "confirm:data.delete.dynamic"
+  },
+  {
+    "id": "x-rm-cross-wsl",
+    "domain": "filesystem",
+    "mode": "argv",
+    "executable": "wsl.exe",
+    "args": [
+      "--exec",
+      "rm",
+      "-rf",
+      "/tmp/x"
+    ],
+    "context": {
+      "domain": "host",
+      "platform": "win32",
+      "cwd": "C:\\fixture"
+    },
+    "expect": {
+      "status": "complete",
+      "operations": [
+        {
+          "action": "delete",
+          "target": {
+            "kind": "unknown",
+            "reason": "non-host-domain",
+            "knownScope": [
+              "wsl: /tmp/x (recursive)"
+            ]
+          },
+          "recursive": true,
+          "preview": false,
+          "context": {
+            "domain": "wsl",
+            "platform": "linux"
+          }
+        }
+      ],
+      "candidates": [],
+      "gaps": [],
+      "decision": {
+        "kind": "confirm",
+        "ruleId": "data.delete.dynamic"
+      }
+    },
+    "evidence": "跨域对照（wsl）：同一 rm -rf /tmp/x 经 wsl --exec 交下游 argv 分析，执行域 wsl，目标 unknown non-host-domain，确认（data.delete.dynamic）。wsl --exec 的识别是 argv 形态（inline 文本不解析为 wsl 载荷）。",
+    "risk": "confirm:data.delete.dynamic"
+  },
+  {
+    "id": "x-rm-cross-container",
+    "domain": "filesystem",
+    "mode": "inline",
+    "language": "bash",
+    "text": "docker run --rm -v /srv:/mnt alpine sh -c 'rm -rf /tmp/x'",
+    "expect": {
+      "status": "complete",
+      "operations": [
+        {
+          "action": "delete",
+          "target": {
+            "kind": "unknown",
+            "reason": "non-host-domain",
+            "knownScope": [
+              "container: /tmp/x (recursive)"
+            ]
+          },
+          "recursive": true,
+          "preview": false,
+          "context": {
+            "domain": "container"
+          }
+        }
+      ],
+      "candidates": [],
+      "gaps": [],
+      "decision": {
+        "kind": "confirm",
+        "ruleId": "data.delete.dynamic"
+      }
+    },
+    "evidence": "跨域对照（container）：同一 rm -rf /tmp/x 作为绑定挂载容器载荷在 container 域分析，目标 unknown non-host-domain，确认（data.delete.dynamic）。",
+    "risk": "confirm:data.delete.dynamic"
   }
 ]
