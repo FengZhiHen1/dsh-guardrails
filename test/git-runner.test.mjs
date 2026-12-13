@@ -1,4 +1,4 @@
-// #12：共享 Git 只读探测基础设施（git-runner）的确定性单元测试。
+// 共享 Git 只读探测基础设施（git-runner）的确定性单元测试。
 
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -49,7 +49,7 @@ function hasGit() {
   }
 }
 
-test('runGitCli 在临时仓库执行真实只读 git 并归一化 stdout（#12）', async (t) => {
+test('runGitCli 在临时仓库执行真实只读 git 并归一化 stdout', async (t) => {
   if (!hasGit()) {
     t.skip('git 不可用，跳过真实仓库子进程用例')
     return
@@ -73,7 +73,7 @@ test('runGitCli 在临时仓库执行真实只读 git 并归一化 stdout（#12�
   )
 })
 
-test('checkoutRefState 经注入 run 判定 ref/not-ref/unknown/超时（#12）', async () => {
+test('checkoutRefState 经注入 run 判定 ref/not-ref/unknown/超时', async () => {
   const base = { cwd: '/r', name: 'main', deadlineAt: Date.now() + 10_000 }
   // 有输出 -> ref；空/空白输出 -> not-ref。
   assert.deepEqual(await checkoutRefState({ ...base, run: async () => ({ stdout: 'abc\n' }) }), { state: 'ref' })
@@ -117,19 +117,67 @@ test('checkoutRefState 经注入 run 判定 ref/not-ref/unknown/超时（#12）'
   assert.equal(called, false)
 })
 
-// --- runGitProbe：统一有界执行与可注入 runner 契约（#12） -------------------
+// --- runGitProbe：统一有界执行与可注入 runner 契约 -------------------
 
 const PROBE_OPTS = { timeoutCapMs: 10_000, maxBuffer: 1 << 20, env: createGitEnvironment() }
 
-test('runGitProbe：注入 run 提供 stdout，成功归一为字符串', async () => {
+test('runGitProbe：注入 run 提供字符串 stdout 才算成功', async () => {
   const ok = await runGitProbe(['x'], {
     ...PROBE_OPTS,
     run: async () => ({ stdout: 'hello\n' }),
   })
   assert.deepEqual(ok, { ok: true, stdout: 'hello\n' })
-  // 非字符串 stdout 归一为字符串，绝不透传原始值。
-  const coerced = await runGitProbe(['x'], { ...PROBE_OPTS, run: async () => ({ stdout: 42 }) })
-  assert.deepEqual(coerced, { ok: true, stdout: '42' })
+})
+
+test('runGitProbe：非字符串/缺失 stdout 归为失败，绝不转换成有效空结果', async () => {
+  // 数字、对象、undefined 等异常输出都必须是失败（ok:false），不得冒充“已证明的空结果”。
+  for (const stdout of [42, {}, undefined, null, ['a'], true]) {
+    const result = await runGitProbe(['x'], { ...PROBE_OPTS, run: async () => ({ stdout }) })
+    assert.deepEqual(result, { ok: false, code: null, deadline: false }, `stdout=${JSON.stringify(stdout)} 必须失败`)
+  }
+  // 注入 run 解析出未带 stdout 的普通对象也必须是失败。
+  const missing = await runGitProbe(['x'], { ...PROBE_OPTS, run: async () => ({}) })
+  assert.deepEqual(missing, { ok: false, code: null, deadline: false })
+})
+
+test('runGitProbe：注入 run 收到与真实路径相同的 options（timeout/signal/maxBuffer/env）', async () => {
+  const controller = new AbortController()
+  const env = createGitEnvironment()
+  let seen
+  await runGitProbe(['x'], {
+    ...PROBE_OPTS,
+    deadlineAt: Date.now() + 30_000,
+    signal: controller.signal,
+    maxBuffer: 4096,
+    env,
+    run: async (_argv, options) => {
+      seen = options
+      return { stdout: 'ok' }
+    },
+  })
+  assert.ok(seen, 'run 必须被调用')
+  assert.equal(typeof seen.timeout, 'number')
+  assert.ok(seen.timeout > 0 && seen.timeout <= 10_000)
+  assert.equal(seen.signal, controller.signal, 'signal 必须透传给注入 run')
+  assert.equal(seen.maxBuffer, 4096, 'maxBuffer 必须透传给注入 run')
+  assert.equal(seen.env, env, 'env 必须透传给注入 run')
+})
+
+test('runGitProbe：注入 run 在收到 signal 后 abort，即使解析成功也按取消抛出', async () => {
+  const controller = new AbortController()
+  const reason = new Error('cancel-after-success')
+  await assert.rejects(
+    runGitProbe(['x'], {
+      ...PROBE_OPTS,
+      signal: controller.signal,
+      run: async () => {
+        controller.abort(reason)
+        // 已经取消却仍“成功”返回——绝不能当作成功采纳。
+        return { stdout: 'should-not-be-used' }
+      },
+    }),
+    (error) => error === reason,
+  )
 })
 
 test('runGitProbe：注入 run 抛异常→失败并带数字 code（非数字 code 归一为 null）', async () => {
@@ -148,6 +196,20 @@ test('runGitProbe：注入 run 抛异常→失败并带数字 code（非数字 c
     },
   })
   assert.deepEqual(strCode, { ok: false, code: null, deadline: false })
+})
+
+test('runGitProbe：短预算下注入 run 收到被裁剪的有界 timeout', async () => {
+  let seen
+  await runGitProbe(['x'], {
+    ...PROBE_OPTS,
+    deadlineAt: Date.now() + 300, // 远小于 10s 上限
+    run: async (_argv, options) => {
+      seen = options
+      return { stdout: 'ok' }
+    },
+  })
+  assert.ok(seen, 'run 必须被调用')
+  assert.ok(seen.timeout > 0 && seen.timeout <= 300, `timeout 必须被裁剪到剩余预算内，实际 ${seen.timeout}`)
 })
 
 test('runGitProbe：已过期截止时间不启动 run，直接返回 deadline', async () => {
@@ -219,7 +281,7 @@ test('runGitProbe：真实路径输出上限触发失败（maxBuffer），绝不
   assert.equal(result.deadline, false)
 })
 
-test('createGitEnvironment：Windows GIT_ 大小写不敏感剥离，POSIX 仅精确匹配（#12）', () => {
+test('createGitEnvironment：Windows GIT_ 大小写不敏感剥离，POSIX 仅精确匹配', () => {
   const prevLower = process.env.git_dir
   const prevMixed = process.env.Git_Dir
   process.env.git_dir = '/leak-lower'
