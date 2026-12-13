@@ -1,13 +1,4 @@
-// Git 只读探测的共享基础设施。
-//
-// 所有证据/Git 探测调用点共用同一套环境净化、超时推导、有界执行与可注入 runner 契约，
-// 避免在多处重复实现（曾散落于 git-evidence / disposable-evidence / evidence/git-proof /
-// evidence/identity / evidence/inventory）。
-//
-// 本模块会启动真实子进程（`git`），不是“纯工具”：它集中“如何有界地跑一次只读 git 探测”
-// （净化环境、有界超时、有界输出缓冲、取消信号），但绝不自行授权或放宽任何调用点的只读
-// 限制。只读约束：净化继承的 GIT_* 覆盖、禁用终端提示与惰性拉取、禁用系统属性；绝不在
-// 日志打印环境。
+// Git 探测共用环境隔离、截止时间、取消信号与输出上限。调用方负责限定只读子命令并解释结果。
 
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -57,7 +48,7 @@ export function gitTimeoutRemaining(
  * 这是生产默认 runner；与注入 runner 接收同一 `GitRunOptions`。 */
 export async function runGitCli(argv: string[], options: GitRunOptions): Promise<string> {
   const { stdout } = await runFile('git', argv, { shell: false, windowsHide: true, ...options })
-  return typeof stdout === 'string' ? stdout : String(stdout ?? '')
+  return stdout
 }
 
 /**
@@ -79,27 +70,9 @@ export interface GitRunOptions {
  */
 export type GitRun = (argv: string[], options: GitRunOptions) => Promise<{ stdout?: unknown }>
 
-/** 一次有界探测结果：`ok` 并带 stdout，或失败并带可选数字退出码 / 截止时间标志。 */
-export interface ProbeResult {
-  ok: boolean
-  stdout?: string
-  code?: number | null
-  deadline?: boolean
-}
+export type ProbeResult = { ok: true; stdout: string } | { ok: false; code: number | null; deadline: boolean }
 
-/**
- * 有界只读探测的统一执行入口：真实路径以净化环境、有界超时、有界输出缓冲与取消信号
- * 启动 `git`；注入 `run` 时以**同一** `GitRunOptions` 调用它。两条路径共享超时推导
- * （`gitTimeoutRemaining`）、取消语义与结果形状。
- *
- * 统一的不变量（对真实与注入路径一致，防止异常被读成有效空结果）：
- * - 已 abort 时不启动 git，直接抛出 `signal.reason`；
- * - run 解析成功后若 signal 已 abort，仍视为取消并抛出（避免“取消后返回成功”被采纳）；
- * - 只有字符串 stdout 才算成功；非字符串（undefined/对象等异常值）归为失败 `ok:false`，
- *   绝不转换成空串、绝不冒充“已证明的空结果”；
- * - 非零退出/超时以 `{ ok:false, code }` 归一返回，由调用方映射为其探测语义。
- * 已过期截止时间不启动 git，直接返回 `{ ok:false, deadline:true }`。
- */
+/** 过期时不启动进程。取消向上抛出，其他故障交由调用方按具体探测解释。 */
 export async function runGitProbe(
   argv: string[],
   {
@@ -129,8 +102,10 @@ export async function runGitProbe(
     // 取消后即使注入 run 已解析成功，也按取消处理，绝不采纳其输出。
     if (signal?.aborted) throw signal.reason ?? new Error('guardrails: git probe cancelled')
     const stdout = result.stdout
-    // 只有字符串 stdout 才是可信成功；异常值（undefined/对象/数字等）归为失败，绝不读成空结果。
-    if (typeof stdout !== 'string') return { ok: false, code: null, deadline: false }
+    // 注入的执行器可能忽略缓冲上限。异常输出不得冒充已验证的空结果。
+    if (typeof stdout !== 'string' || Buffer.byteLength(stdout) > maxBuffer) {
+      return { ok: false, code: null, deadline: false }
+    }
     return { ok: true, stdout }
   } catch (error) {
     if (signal?.aborted) throw signal.reason ?? error

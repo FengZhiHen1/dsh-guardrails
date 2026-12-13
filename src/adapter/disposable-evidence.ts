@@ -14,11 +14,7 @@
 
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import {
-  createGitEnvironment,
-  gitTimeoutRemaining as sharedGitTimeoutRemaining,
-  runGitCli,
-} from './evidence/git-runner.js'
+import { createGitEnvironment, runGitProbe } from './evidence/git-runner.js'
 import { EXCLUDED_DISPOSABLE_SEGMENTS } from '../core/disposable.js'
 import type { DisposableAdapter } from './evidence/types.js'
 
@@ -211,15 +207,14 @@ export function createDisposableEvidence({
   }
 
   // --- Git 跟踪证据 ------------------------------------------------
-  // 净化后的环境，使 GIT_* 路径/worktree 覆盖不能改写我们要检查的仓库。
-  // 绝不打印环境或配置。
-  function gitEnv(): NodeJS.ProcessEnv {
-    return createGitEnvironment({ literalPathspec: true })
-  }
-
-  /** 根据剩余计划截止时间重新计算逐调用 git 超时。 */
-  function gitTimeoutRemaining(): number {
-    return sharedGitTimeoutRemaining(deadlineAt, GIT_TIMEOUT_MS)
+  function probeTracked(argv: string[], maxBuffer: number) {
+    return runGitProbe(argv, {
+      deadlineAt,
+      signal,
+      timeoutCapMs: GIT_TIMEOUT_MS,
+      maxBuffer,
+      env: createGitEnvironment({ literalPathspec: true }),
+    })
   }
 
   /**
@@ -269,21 +264,9 @@ export function createDisposableEvidence({
     if (meta.kind === 'absent') return { kind: 'non-git' }
     if (!reserve()) return { kind: 'unknown', reason: 'budget' }
 
-    const timeout = gitTimeoutRemaining()
-    let top: string
-    try {
-      top = (
-        await runGitCli(['-C', projectRoot, 'rev-parse', '--show-toplevel'], {
-          timeout,
-          maxBuffer: 32768,
-          signal,
-          env: gitEnv(),
-        })
-      ).trim()
-    } catch {
-      // 不可用 / 不可读 / 不是真实仓库 => unknown，而非 "non-git"。
-      return { kind: 'unknown', reason: 'git-toplevel-unavailable' }
-    }
+    const rootProbe = await probeTracked(['-C', projectRoot, 'rev-parse', '--show-toplevel'], 32768)
+    if (!rootProbe.ok) return { kind: 'unknown', reason: 'git-toplevel-unavailable' }
+    const top = rootProbe.stdout.trim()
     const topRaw = top ? normalizeAbs(top) : null
     if (!topRaw) {
       return { kind: 'unknown', reason: 'git-toplevel-ambiguous' }
@@ -308,20 +291,12 @@ export function createDisposableEvidence({
     // 将跟踪列表限定到项目子树（有界，而非整个仓库）。
     const relProject = path.relative(topAbs, rootReal)
     const pathspec = relProject === '' ? '.' : relProject
-    let list: string
-    try {
-      list = await runGitCli(
-        ['--literal-pathspecs', '-C', topAbs, 'ls-files', '-z', '--cached', '--recurse-submodules', '--', pathspec],
-        {
-          timeout: gitTimeoutRemaining(),
-          maxBuffer: GIT_MAX_BUFFER,
-          signal,
-          env: gitEnv(),
-        },
-      )
-    } catch {
-      return { kind: 'unknown', reason: 'git-tracked-unavailable' }
-    }
+    const trackedProbe = await probeTracked(
+      ['--literal-pathspecs', '-C', topAbs, 'ls-files', '-z', '--cached', '--recurse-submodules', '--', pathspec],
+      GIT_MAX_BUFFER,
+    )
+    if (!trackedProbe.ok) return { kind: 'unknown', reason: 'git-tracked-unavailable' }
+    const list = trackedProbe.stdout
     const tracked = new Set<string>()
     let truncated = false
     if (list.length >= GIT_MAX_BUFFER) truncated = true // output capped: cannot prove untracked

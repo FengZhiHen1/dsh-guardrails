@@ -140,6 +140,14 @@ test('runGitProbe：非字符串/缺失 stdout 归为失败，绝不转换成有
   assert.deepEqual(missing, { ok: false, code: null, deadline: false })
 })
 
+test('runGitProbe 按 UTF-8 字节数判断注入结果是否超过缓冲上限', async () => {
+  const run = async () => ({ stdout: '中' })
+  const below = await runGitProbe(['x'], { ...PROBE_OPTS, maxBuffer: 2, run })
+  assert.deepEqual(below, { ok: false, code: null, deadline: false })
+  const exact = await runGitProbe(['x'], { ...PROBE_OPTS, maxBuffer: 3, run })
+  assert.deepEqual(exact, { ok: true, stdout: '中' })
+})
+
 test('runGitProbe：注入 run 收到与真实路径相同的 options（timeout/signal/maxBuffer/env）', async () => {
   const controller = new AbortController()
   const env = createGitEnvironment()
