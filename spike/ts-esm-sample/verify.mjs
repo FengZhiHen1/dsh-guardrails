@@ -1,4 +1,4 @@
-// Issue #2 问题 1 的可行性检查。先运行 build.mjs：
+// TS-ESM 交付可行性检查。先运行 build.mjs：
 //   node --test spike/ts-esm-sample/verify.mjs
 // 第 1 部分证明编译产物是可加载的 ESM 模块且导出符合预期。
 // 第 2 部分通过共享运行时 harness 把编译后的 dist 入口挂载进真实的 DSH 0.2.2-rc.2

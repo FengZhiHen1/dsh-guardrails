@@ -73,7 +73,7 @@ export function createInventoryState(): InventoryState {
   }
 }
 
-/** 把证据层的展示范围补充记录到独立观测通道，而非改写分析事实的操作目标（#10：事实只读、观测分离）。 */
+/** 把证据层的展示范围补充记录到独立观测通道，而非改写分析事实的操作目标（事实只读、观测分离）。 */
 function recordOperationScope(state: InventoryState, operation: EvidenceOperation, text: string): void {
   let list = state.operationScopes.get(operation as object)
   if (!list) {
@@ -431,7 +431,7 @@ async function observeSubtree(
   try {
     info = await fs.lstat(root)
   } catch (error) {
-    if (errorCode(error) === 'ENOENT' || errorCode(error) === 'ENOTDIR') return // known zero
+    if (errorCode(error) === 'ENOENT' || errorCode(error) === 'ENOTDIR') return // 确定为 0
     ctx.noteIssue({ kind: 'inventory-failed', reason: errorCode(error), path: root })
     noteFailure(state, 'entry-unreadable')
     return
@@ -645,7 +645,7 @@ async function countFile(state: InventoryState, absolute: string, action: string
   if (outcome) {
     state.exemptions.push(outcome)
     state.exemptPaths.add(key)
-    return // established: does not count toward the threshold
+    return // 已确证：不计入阈值
   }
   state.files.push(absolute)
   state.counted += 1
@@ -704,7 +704,7 @@ async function projectRootFor(
 
 /**
  * 对单个文件的可重建评估。只有当归属与可重建证据都成立（`established`）时才返回豁免记录；
- * 没有完整证据的形状匹配记录为 `unproven`，仍由调用方计数。本切片未实现目录级豁免证据：
+ * 没有完整证据的形状匹配记录为 `unproven`，仍由调用方计数。此处不实现目录级豁免证据：
  * 目录被列出但不计数，也不获得豁免记录。
  */
 async function evaluateExemption(
@@ -919,7 +919,7 @@ function restorePathsFromDetails(operation: EvidenceOperation): string[] | null 
   if (command === 'restore') return restorePathspecsFromArgs(args)
   if (command !== 'checkout') return null
   const marker = args.indexOf('--')
-  if (marker < 0) return null // checkout operands may be a branch: ambiguous
+  if (marker < 0) return null // checkout 操作数可能是分支，语义不明确
   return args.slice(marker + 1).filter((value): value is string => typeof value === 'string' && value !== '')
 }
 
@@ -932,7 +932,7 @@ function restorePathspecsFromArgs(args: unknown[]): string[] | null {
   const paths: string[] = []
   for (let i = 0; i < end; i++) {
     const value = args[i]
-    if (typeof value !== 'string') return null // unresolved token: scope cannot be proven
+    if (typeof value !== 'string') return null // token 无法解析：范围不可证明
     if (value === '--source' || value === '-s') {
       i += 1
       continue
@@ -974,7 +974,7 @@ function abortCommandOf(operation: EvidenceOperation): string | null {
 
 /** 把可显示范围记录到该操作的独立观测通道。分析事实契约已提供逐子命令的 `knownScope`
  * （没有它的 unknown 目标会被判为无范围并拒绝）；这里只把探测自身的发现（进行中标记集 /
- * 未校验原因）作为独立观测附加，决策层再与分析事实合并，绝不改写分析事实（#10）。 */
+ * 未校验原因）作为独立观测附加，决策层再与分析事实合并，绝不改写分析事实。 */
 function noteAbortScope(state: InventoryState, operation: EvidenceOperation, text: string): void {
   const target = operation.target
   if (!target || typeof target !== 'object' || target.kind !== 'unknown') return
@@ -984,7 +984,7 @@ function noteAbortScope(state: InventoryState, operation: EvidenceOperation, tex
 /**
  * DSR-032 决定 2：通过既有显示通道命名树内 Git 元数据，使确认显示 `.git` 将与周围树一起被
  * 销毁。`unknown` 目标的补充范围记为独立观测（决策层合并进范围）；`subtree` 目标通过盘存自身的
- * `unknown` 列表报告。均不改写分析事实（#10）。
+ * `unknown` 列表报告。均不改写分析事实。
  */
 function noteGitMetadataScope(state: InventoryState, operation: EvidenceOperation, absolute: string): void {
   const target = operation?.target
@@ -1023,7 +1023,7 @@ async function observeCheckoutAmbiguous(
     noteFailure(state, 'git-checkout-ref-unverified')
     return
   }
-  // #10：不在分析事实上写 reason；把“git 证据已定范围”记为独立观测，决策侧再用本地副本还原。
+  // 不在分析事实上写 reason；把“git 证据已定范围”记为独立观测，决策侧再用本地副本还原。
   state.gitEvidenceOps.add(operation as object)
   if (ref.state === 'ref') return // 分支/提交切换：不覆盖路径，精确计数为 0
   const proof = await proveRestore({

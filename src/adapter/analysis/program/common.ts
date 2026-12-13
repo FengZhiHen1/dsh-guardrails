@@ -31,7 +31,7 @@ export interface ProgramLimits {
   deadline?: number
 }
 
-/** Objective facts one provider returns after one pass (internal pipeline contract). */
+/** 一个 provider 单趟处理后返回的客观事实（内部流水线契约）。 */
 export interface ProviderOutcome {
   facts: unknown[]
   truncated?: unknown

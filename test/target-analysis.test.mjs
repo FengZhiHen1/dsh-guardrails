@@ -325,11 +325,11 @@ test('heredoc stdin 脚本删除按删除清点分档', async (t) => {
 
 // --- DSR-031：heredoc 通道、unshare、出站传输、git abort ---------------
 
-/** The analyzed inline text as a bash unit on the host context. */
+/** 把被分析的内联文本作为 host 上下文上的 bash 单元。 */
 const inline = (text) => ({ source: { kind: 'inline', text }, language: 'bash', context, origin: { entry: 'fixture' } })
 
-/** Evidence + pure decision for one analysis result. The inventory is the evidence
- * layer's own (never fabricated), so a deliberate unknown is what the policy sees. */
+/** 对一个分析结果取取证 + 纯判定。inventory 取自取证层自身（绝不伪造），
+ * 因此策略看到的是有意为之的 unknown。 */
 async function decideAnalysis(result, options = {}) {
   const evidence = await collectEvidence({
     status: result.status, operations: result.operations, candidates: result.candidates, gaps: result.gaps,

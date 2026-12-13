@@ -324,7 +324,6 @@ test('审批后复查重读最新有效配置并用最新领域包重新分析',
       return verdicts.length > 1 ? { kind: 'confirm', ruleId: 'data.delete.dynamic', scope: { files: ['./x'] } } : { kind: 'allow' }
     },
     renderDecision,
-    readPolicy: () => ({ askTimeoutMs: 120000 }),
     readEffectiveConfig() {
       const snapshot = snapshots[Math.min(reads, snapshots.length - 1)]
       reads += 1

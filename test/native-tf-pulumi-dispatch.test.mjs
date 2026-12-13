@@ -1,4 +1,4 @@
-// Terraform/Pulumi 注册表集成等价性（Issue #6 阶段 2）。
+// Terraform/Pulumi 注册表集成等价性。
 //
 // 原生规则注册表现已是 terraform 与 pulumi 在 resolveCommand 内的
 // 生产前门：声明式（或委托）命中会

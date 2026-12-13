@@ -1,8 +1,8 @@
-// Issue #2 任务 (f) 的可行性检查：随包交付的客户端入口与 locale 资源能否
+// 客户端交付可行性检查：随包交付的客户端入口与 locale 资源能否
 // 在没有浏览器的情况下被导入 / 格式正确？
 //
 // 运行方式（在插件根目录）：
-//   $env:GR_CLIENT_ENTRY = '<指向 package/src/client/settings.js 的绝对路径>'
+//   $env:GR_CLIENT_ENTRY = '<指向 package/dist/src/client/settings.js 的绝对路径>'
 //   $env:GR_LOCALE_DIR   = '<指向 package/locale 的绝对路径>'
 //   node --test spike/delivery-smoke/verify-client.mjs
 //

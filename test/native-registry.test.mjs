@@ -1,6 +1,6 @@
-// 原生规则包基础设施（Issue #6 阶段 1）：注册表校验、
+// 原生规则包基础设施：注册表校验、
 // 声明式匹配的正/负用例，以及三职责
-// 契约。纯增量——此处不触碰生产派发器。
+// 契约。此处不触碰生产派发器。
 
 import assert from 'node:assert/strict'
 import test from 'node:test'

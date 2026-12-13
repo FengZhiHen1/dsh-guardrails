@@ -1,4 +1,4 @@
-// 证据快照装配与冻结（#11）：从 evidence/index 抽离的纯装配逻辑——把盘存状态与分析事实
+// 证据快照装配与冻结：纯装配逻辑——把盘存状态与分析事实
 // 组装成只读的结构化 EvidenceSnapshot。纯函数、无 I/O（finalizeInventory 只读累积状态）。
 
 import { finalizeInventory } from './inventory.js'
@@ -53,9 +53,12 @@ export function assembleEvidenceSnapshot(
 ): EvidenceSnapshot {
   const snapshot: EvidenceSnapshot = {
     analysisStatus: analysis.status,
-    operations: analysis.operations,
-    candidates: analysis.candidates,
-    gaps: analysis.gaps,
+    // 明晰所有权：快照持有操作/候选/缺口数组的**独立副本**（浅拷贝数组容器），不再与
+    // 分析结果共享同一可变数组。装配后调用方再改动源引用（push/pop/重排/reassign）都不会
+    // 改变快照，判定也因此不漂移；元素对象本身仍按只读转发处理，不在此冻结或改写上游。
+    operations: [...analysis.operations],
+    candidates: [...analysis.candidates],
+    gaps: [...analysis.gaps],
     identities: extras.identities,
     inventory: finalizeInventory(state),
     protectedHits: extras.protectedHits,

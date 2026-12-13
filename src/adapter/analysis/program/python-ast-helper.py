@@ -1,37 +1,33 @@
-# python-ast-helper — stdlib-ast fact extractor for dsh-guardrails program analysis.
+# python-ast-helper — 供 dsh-guardrails 程序分析使用的标准库 AST 事实提取器。
 #
-# Protocol (one request per process):
-#   stdin : single JSON object {"source": str, "cwd": str|null, "platform": str,
-#                              "limits": {"maxNodes": int, "maxFacts": int}}
-#   stdout: single JSON line {"ok": true, "facts": [...], "truncated": str|null}
-#           or {"ok": false, "error": "syntax"|"limit"|"internal", "message": str, "line": int?}
+# 协议（每进程一次请求）：
+#   stdin : 单个 JSON 对象 {"source": str, "cwd": str|null, "platform": str,
+#                          "limits": {"maxNodes": int, "maxFacts": int}}
+#   stdout: 单行 JSON {"ok": true, "facts": [...], "truncated": str|null}
+#           或 {"ok": false, "error": "syntax"|"limit"|"internal", "message": str, "line": int?}
 #
-# Security boundary: the source under review is DATA. This helper only runs
-# `ast.parse` and walks the resulting tree; it never imports, compiles or
-# executes the source, never reads or writes the file system, and never
-# evaluates arbitrary expressions. The bounded target evaluation only performs
-# pure string/label arithmetic on literal values (documented in
-# docs/technical-details/跨语言删除分析.md「有界目标求值」). Diagnostics never
-# echo source text: messages carry node types and line numbers only.
+# 安全边界：被审查的源码是数据。本 helper 只执行 `ast.parse` 并遍历生成的语法树；
+# 它从不导入、编译或执行该源码，从不读写文件系统，也从不求值任意表达式。有界目标
+# 求值只对字面量做纯字符串/标签运算（见 docs/technical-details/跨语言删除分析.md
+# 「有界目标求值」）。诊断从不回显源码文本：消息只携带节点类型与行号。
 #
-# Analysis subset (docs/technical-details/跨语言删除分析.md「删除 sink 识别」):
-# - sinks: os.remove/unlink/rmdir/removedirs, shutil.rmtree, os.rename/replace/
-#   renames, shutil.move, pathlib Path.unlink/rmdir
-# - execution: os.system/popen, subprocess.run/call/check_call/check_output/
-#   Popen (static argv -> argv fact, static text -> shell fact, dynamic -> candidate)
-# - content access: builtins.open / io.open and pathlib Path.open / read_text /
-#   read_bytes / write_text / write_bytes emit 'read-content' / 'write-content'
-#   with the literal path and mode; unknown mode or target gets a bounded gap
-#   ('content-mode-unknown' / 'content-target-unknown') and no action claim
-# - read-only enumeration feeding a sink (os.listdir/scandir/walk, glob.glob,
-#   Path.iterdir/glob) -> candidate with the verified base as known scope
-# - aliases: plain `import`, `import as`, `from ... import [as]`, module-level
-#   and single-assignment local constants, small local cleanup functions
-#   (single call-site parameter binding), star imports for registry-known names
-# - reachability: module top level plus functions that are called or referenced
-#   anywhere; unreached functions are skipped and reported as a gap when their
-#   body contains a registered sink/exec call
-# - eval/exec/compile are reported as dynamic execution candidates
+# 分析子集（docs/technical-details/跨语言删除分析.md「删除 sink 识别」）：
+# - sinks：os.remove/unlink/rmdir/removedirs、shutil.rmtree、os.rename/replace/
+#   renames、shutil.move、pathlib Path.unlink/rmdir
+# - execution：os.system/popen、subprocess.run/call/check_call/check_output/
+#   Popen（静态 argv → argv 事实，静态文本 → shell 事实，动态 → 候选）
+# - content access：builtins.open / io.open 与 pathlib Path.open / read_text /
+#   read_bytes / write_text / write_bytes 产出 'read-content' / 'write-content'
+#   并附带字面路径与模式；未知模式或目标得到有界缺口
+#   （'content-mode-unknown' / 'content-target-unknown'）且不宣称动作
+# - 若删除目标来自 os.listdir/scandir/walk、glob.glob 或 Path.iterdir/glob 枚举，
+#   以可验证的起始目录作为候选风险的已知范围
+# - 别名：普通 `import`、`import as`、`from ... import [as]`、模块级
+#   与单次赋值的局部常量、小型局部清理函数
+#   （单调用点参数绑定）、对注册表已知名的星号导入
+# - 可达性：分析模块顶层和所有被调用或引用的函数。跳过的函数若含已注册的
+#   删除或执行调用，则记录覆盖缺口
+# - eval/exec/compile 报告为动态执行候选
 
 import ast
 import json
@@ -44,7 +40,7 @@ WILDCARD_HINT = (
 
 
 class Unk(Exception):
-    """A value that bounded evaluation cannot resolve, with optional verified base."""
+    """有界求值无法解析的值，可附带经核验的 base。"""
 
     def __init__(self, reason, base=None):
         super().__init__(reason)
@@ -58,7 +54,7 @@ class Budget(Exception):
         self.what = what
 
 
-# dotted-module registry: function name -> (recursive, note)
+# 点分模块注册表：函数名 -> (递归, 备注)
 DELETE_SINKS = {
     ("os", "remove"): (False, None),
     ("os", "unlink"): (False, None),
@@ -76,7 +72,7 @@ SUBPROC_SINKS = {
     ("subprocess", "check_output"), ("subprocess", "Popen"),
 }
 DYN_EXEC_SINKS = {"eval", "exec", "compile"}
-# Wildcard-import resolution: bare name -> dotted sink name.
+# 星号导入解析：裸名 -> 点分 sink 名。
 WILDCARD_NAMES = {
     "remove": "os.remove", "unlink": "os.unlink", "rmdir": "os.rmdir",
     "removedirs": "os.removedirs", "rmtree": "shutil.rmtree", "move": "shutil.move",
@@ -91,13 +87,12 @@ PATH_FUNC_NAMES = {
     "pathlib.Path", "pathlib.PurePath", "pathlib.PosixPath", "pathlib.WindowsPath",
 }
 
-# Bare language runtimes: a static argv spawn of one of these names (unqualified,
-# no path, no drive) names a program unit that the entry recognizer must handle,
-# so the helper reports a 'child-script' fact instead of a plain command.
+# 若静态 argv 直接使用下列运行时名称（不含路径或盘符），报告 'child-script'，
+# 由入口识别器继续分析脚本。
 BARE_RUNTIMES = {"python", "python3", "pythonw", "py", "node", "nodejs", "tsx", "ts-node", "deno", "bun"}
 RUNTIME_RUN_WRAPPERS = {"uv", "npm", "pnpm", "yarn"}
 
-# pathlib content methods (receiver-verified only; see handle_path_method).
+# pathlib 内容方法（仅经 receiver 核验时；见 handle_path_method）。
 CONTENT_METHODS = ("open", "read_text", "read_bytes", "write_text", "write_bytes")
 
 
@@ -137,8 +132,8 @@ def join_path(base, name, sep):
 
 
 def norm_path(value, sep):
-    # Textual normpath on literal path text (no file system access). Collapses
-    # duplicate separators and resolves '.'/'..' lexically, like os.path.normpath.
+    # 对字面路径文本做词法 normpath（不访问文件系统）。折叠
+    # 重复分隔符并按词法解析 '.'/'..'，行为同 os.path.normpath。
     prefix = ""
     work = value.replace("\\", "/")
     if work.startswith("//"):
@@ -202,7 +197,7 @@ class Analyzer:
         self.active_stack = []   # recursion guard for inlined function bodies
         self.inlined = set()     # functions already inlined from a reachable call site
 
-    # ---------------- budget / facts ----------------
+    # ---------------- 预算 / 事实 ----------------
 
     def tick(self):
         self.nodes += 1
@@ -224,7 +219,7 @@ class Analyzer:
             entry["function"] = function
         self.gaps.append(entry)
 
-    # ---------------- name resolution ----------------
+    # ---------------- 名称解析 ----------------
 
     def dotted(self, node, env):
         """Resolve a Name/Attribute chain to a dotted module path, or None."""
@@ -248,7 +243,7 @@ class Analyzer:
             return None
         return None
 
-    # ---------------- bounded target evaluation ----------------
+    # ---------------- 有界目标求值 ----------------
 
     def eval_str(self, node, env):
         """Evaluate an expression to a literal path/string or raise Unk."""
@@ -335,7 +330,7 @@ class Analyzer:
         return base
 
     def eval_path_attr(self, node, env):
-        # Attribute on a Path binding: .parent / .name / .stem / .suffix
+        # Path 绑定上的属性：.parent / .name / .stem / .suffix
         binding = None
         if isinstance(node.value, ast.Name):
             binding = env.get(node.value.id)
@@ -360,7 +355,7 @@ class Analyzer:
             return base[dot:] if dot > 0 else ""
         raise Unk("Path attribute '%s' not evaluated" % node.attr)
 
-    # ---------------- imports / bindings ----------------
+    # ---------------- 导入 / 绑定 ----------------
 
     def bind_import(self, node, env):
         self.tick()
@@ -370,7 +365,7 @@ class Analyzer:
             if alias.asname:
                 env.vars[bound] = ("module", name)
             elif "." in name:
-                # `import os.path` binds the top package name.
+                # `import os.path` 绑定顶层包名。
                 env.vars[bound] = ("module", bound)
             else:
                 env.vars[bound] = ("module", name)
@@ -388,7 +383,7 @@ class Analyzer:
             bound = alias.asname or alias.name
             env.vars[bound] = ("member", module, alias.name)
 
-    # ---------------- statement walk ----------------
+    # ---------------- 语句遍历 ----------------
 
     def walk_body(self, stmts, env, depth, function=None):
         for stmt in stmts:
@@ -460,7 +455,7 @@ class Analyzer:
             return
         if isinstance(stmt, (ast.Raise, ast.Pass, ast.Break, ast.Continue, ast.Global, ast.Nonlocal)):
             return
-        # Anything else: walk any expression children conservatively.
+        # 其他一切：保守地遍历任何表达式子节点。
         for child in ast.iter_child_nodes(stmt):
             if isinstance(child, ast.expr):
                 self.walk_expr_value(child, env, depth, function)
@@ -535,7 +530,7 @@ class Analyzer:
         except Budget:
             raise
 
-    # ---------------- content access (read/write file bodies) ----------------
+    # ---------------- 内容访问（读/写文件体） ----------------
 
     def open_mode_text(self, node, first_index=1):
         """Returns (mode_text, proven). Absent mode means the default 'r'; a
@@ -576,7 +571,7 @@ class Analyzer:
                   "recursive": False, "condition": cond, "line": line, "function": function,
                   "details": "mode: %s" % mode_text})
 
-    # ---------------- expression facts ----------------
+    # ---------------- 表达式事实 ----------------
 
     def walk_expr_value(self, node, env, depth, function):
         if node is None:
@@ -610,9 +605,8 @@ class Analyzer:
                           "condition": cond, "line": line, "function": function})
                 return
             binding = env.get(name)
-            # Builtin open only when the name is NOT shadowed by any local
-            # binding (assignment, import, def, …): a shadowed `open` is an
-            # opaque call, not the builtin.
+            # 仅当名字未被任何局部绑定遮蔽（赋值、导入、def、……）时才视为内建
+            # open：被遮蔽的 `open` 是不透明调用，而非内建。
             if name == "open" and binding is None:
                 self.report_content_open(node, env, cond, line, function)
                 return
@@ -627,7 +621,7 @@ class Analyzer:
                 return
 
         if dotted is None:
-            # Opaque third-party call: allowed with declared possible under-report
+            # 不透明的第三方调用：放行，但声明可能存在的漏报。
             # (docs/technical-details/跨语言删除分析.md「失败语义」).
             if isinstance(node.func, ast.Name):
                 self.opaque_calls.add(node.func.id)
@@ -663,10 +657,10 @@ class Analyzer:
             return
 
         if key in ENUM_SINKS:
-            # Standalone enumeration is read-only; only feeds for-loops (bind_for_target).
+            # 独立枚举是只读的；只喂给 for 循环（bind_for_target）。
             return
 
-        # tools.<name> SDK sub-calls go through their own guard at dispatch time
+        # tools.<name> SDK 子调用在派发时经各自的守卫处理。
         # (docs/technical-details/跨语言删除分析.md「删除 sink 识别」); do not judge them here.
         if module == "tools" or module.startswith("ctx.tools") or dotted.startswith("tools.") or dotted.startswith("ctx."):
             return
@@ -751,7 +745,7 @@ class Analyzer:
                           "condition": cond, "line": line, "function": function})
                 return
             if executable and is_runtime_spawn(executable, elements[1:]):
-                # Language-runtime spawn: the entry recognizer owns the script.
+                # 语言运行时派生：脚本由入口识别器掌控。
                 self.add({"t": "child-script", "executable": executable,
                           "args": elements[1:], "condition": cond, "line": line, "function": function})
             else:
@@ -769,15 +763,15 @@ class Analyzer:
             self.add(fact)
             return
         if shell or isinstance(first, ast.Constant):
-            # A plain string payload always runs through the platform shell.
+            # 纯字符串载荷总会经平台 shell 运行。
             self.add({"t": "shell", "text": text, "condition": cond, "line": line, "function": function})
         else:
             self.add({"t": "shell", "text": text, "condition": cond, "line": line, "function": function})
 
-    # ---------------- pathlib method sinks ----------------
+    # ---------------- pathlib 方法 sink ----------------
 
     def handle_path_method(self, node, env, depth, cond, line, function):
-        # Only reached when dotted() is None but the receiver may be a Path value.
+        # 仅当 dotted() 为 None 但 receiver 可能是 Path 值时到达。
         attr = node.func.attr
         recv = self.try_path_value(node.func.value, env)
         if attr in CONTENT_METHODS:
@@ -811,7 +805,7 @@ class Analyzer:
             return True  # read-only enumeration; facts come via for-target binding
         return False
 
-    # ---------------- local function inlining ----------------
+    # ---------------- 局部函数内联 ----------------
 
     def inline_function(self, func_node, call_node, env, depth, function):
         self.tick()
@@ -857,7 +851,7 @@ class Analyzer:
         finally:
             self.active_stack.pop()
 
-    # ---------------- reachability ----------------
+    # ---------------- 可达性 ----------------
 
     def collect_symbols(self):
         for stmt in self.tree.body:
@@ -890,21 +884,21 @@ class Analyzer:
         return False
 
     def analyze_reachable(self):
-        # Module-level walk first: it also inlines functions called unconditionally.
+        # 先遍历模块顶层：它也会内联被无条件调用的函数。
         module_env = Env()
         self.module_env = module_env
         for name, func_node in self.functions.items():
             module_env.vars[name] = ("func", func_node)
         self.walk_body(self.tree.body, module_env, 0)
-        # Functions referenced but never inline-analyzed (callbacks, decorators):
-        # analyze once with unknown condition so their sinks are not silent.
+        # 被引用但从未做内联分析的函数（回调、装饰器）：
+        # 以未知条件分析一次，使其 sink 不静默。
         for name, func_node in self.functions.items():
             if (name in self.referenced or name in self.call_sites) and name not in self.inlined:
                 self.analyze_detached(func_node)
 
     def analyze_detached(self, func_node):
-        # A function reachable only by reference: sinks run under an unknown
-        # condition with unbound parameters.
+        # 仅通过引用可达的函数：sink 以未知条件、
+        # 参数未绑定的方式运行。
         name = getattr(func_node, "name", "<anonymous>")
         if name in self.active_stack:
             return
@@ -948,7 +942,7 @@ class Analyzer:
             detail = "unmodeled calls (possible under-report): %s%s" % (
                 ", ".join(sample), " …" if len(self.opaque_calls) > 8 else "")
             self.facts.append({"t": "gap", "kind": "opaque-calls", "detail": detail})
-        # Dedup identical facts emitted from multiple inlining paths.
+        # 去重从多条内联路径产生的相同事实。
         seen = set()
         unique = []
         for fact in self.facts:

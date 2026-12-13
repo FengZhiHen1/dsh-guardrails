@@ -1,17 +1,17 @@
-// Native plugin configuration: edit exact files, save once, then confirm acceptance.
-// DSH owns navigation, accepted values, revisions, persistence and theme.
+// 原生插件配置：编辑精确文件，一次保存，然后确认接收。
+// 导航、已接收值、修订、持久化与主题均由 DSH 掌管。
 window.__ModuleLoader__.load({
   id: 'dsh-guardrails',
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    // Copy the host settings form's field and save geometry; only --dsw-alias-* and
-    // official design tokens are shared. Harness Client packages are internal shell
-    // build inputs without a plugin support contract, so this bundle must not require them.
+    // 复制宿主设置表单的字段与保存几何；只共享 --dsw-alias-* 与
+    // 官方设计 token。Harness Client 包是没有插件支持契约的内部 shell
+    // 构建输入，因此本 bundle 不得 require 它们。
     function SaveButton({ children, ...rest }) {
       return h('button', { type: 'button', className: 'gr-save', ...rest }, children)
     }
-    // Copy the host info glyph; the disclosure itself stays a native button.
+    // 复制宿主 info 图标；折叠控件本身仍是原生 button。
     function InfoIcon() {
       return h('svg', { width: 12, height: 12, viewBox: '0 0 14 14', fill: 'none', 'aria-hidden': 'true' },
         h('path', { d: 'M12.5757 7.00012C12.5757 3.92085 10.0794 1.42463 7.00012 1.42456C3.9208 1.42456 1.42456 3.9208 1.42456 7.00012C1.42463 10.0794 3.92085 12.5757 7.00012 12.5757C10.0793 12.5756 12.5756 10.0793 12.5757 7.00012ZM13.8002 7.00012C13.8001 10.7559 10.7559 13.8001 7.00012 13.8002C3.2443 13.8002 0.199291 10.7559 0.199219 7.00012C0.199219 3.24426 3.24426 0.199219 7.00012 0.199219C10.7559 0.199291 13.8002 3.2443 13.8002 7.00012Z', fill: 'currentColor' }),
@@ -34,7 +34,7 @@ window.__ModuleLoader__.load({
         presetHelpLabel: '关于防护预设',
         presetHelp: '标准：全部可配置检测启用，等于当前默认。最小：仅保留灾难性拒绝、必检故障与受保护凭据，关闭其余检测与领域包；不推荐用于可能发生不可逆破坏的环境。扩展：标准并启用全部领域识别包。任何预设都不能关闭灾难性拒绝、必检故障与受保护凭据。',
         presetMinimal: '最小', presetStandard: '标准（默认）', presetExtended: '扩展',
-        domainPacks: '领域识别包', domainPacksHint: '为特定工具域补充命令识别；启用只会增加识别，不改变强制保护。实际识别随规则包分析接入后生效。',
+        domainPacks: '领域识别包', domainPacksHint: '为特定工具域补充命令识别；保存后于下次调用生效，只会增加识别，不改变强制保护。',
         domainPacksHelpLabel: '关于领域识别包',
         domainPacksHelp: '领域包为 Terraform、Pulumi 等工具域补充命令识别与语义事实，命中只产出结构化风险证据，不会关闭其他规则或强制保护。',
         packTerraform: 'Terraform', packPulumi: 'Pulumi',
@@ -63,7 +63,7 @@ window.__ModuleLoader__.load({
         presetHelpLabel: 'About protection presets',
         presetHelp: 'Standard: every configurable detection enabled, equal to the current default. Minimal: keeps only catastrophic denies, check failures and protected credentials; every other detection and domain pack is off, and it is not recommended where irreversible damage is possible. Extended: Standard plus every domain-recognition pack. No preset can disable catastrophic denies, check failures or protected credentials.',
         presetMinimal: 'Minimal', presetStandard: 'Standard (default)', presetExtended: 'Extended',
-        domainPacks: 'Domain-recognition packs', domainPacksHint: 'Adds command recognition for specific tool domains; enabling one only adds recognition and never changes forced protections. Recognition takes effect once rule-pack analysis is wired in.',
+        domainPacks: 'Domain-recognition packs', domainPacksHint: 'Adds command recognition for specific tool domains; takes effect on the next call after saving, only adds recognition and never changes forced protections.',
         domainPacksHelpLabel: 'About domain-recognition packs',
         domainPacksHelp: 'Domain packs add command recognition and semantic facts for tool domains such as Terraform and Pulumi. A hit only produces structured risk evidence; it never disables another rule or a forced protection.',
         packTerraform: 'Terraform', packPulumi: 'Pulumi',
@@ -87,16 +87,14 @@ window.__ModuleLoader__.load({
       domainPacks: ['domainPacksHelpLabel', 'domainPacksHelp'],
       scope: ['scopeHelpLabel', 'scopeBody'],
     }
-    // The shipped preset names and their default domain-pack sets. Kept in sync with
-    // src/core/presets.ts by hand: this browser bundle is copied verbatim and cannot
-    // import the TypeScript core, so the small stable list is duplicated here.
-    const PRESET_NAMES = ['minimal', 'standard', 'extended']
-    const PRESET_PACK_DEFAULTS = { minimal: [], standard: [], extended: ['native.terraform', 'native.pulumi'] }
-    const PRESET_LABEL_KEYS = { minimal: 'presetMinimal', standard: 'presetStandard', extended: 'presetExtended' }
-    const DOMAIN_PACKS = [
-      { id: 'native.terraform', labelKey: 'packTerraform' },
-      { id: 'native.pulumi', labelKey: 'packPulumi' },
-    ]
+    // 预设名、各预设默认领域包与领域包清单由构建期从 presets.ts 单一权威注入到下面的
+    // 占位区；源码本身不含默认表。
+    /* @guardrails-preset-data:start */
+    const PRESET_NAMES = []
+    const PRESET_PACK_DEFAULTS = {}
+    const PRESET_LABEL_KEYS = {}
+    const DOMAIN_PACKS = []
+    /* @guardrails-preset-data:end */
     const css = `
 .gr-settings{box-sizing:border-box;display:flex;flex-direction:column;width:100%;min-width:0;color:var(--dsw-alias-label-primary);font:inherit}
 .gr-settings .gr-note{margin:0 0 12px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}
@@ -142,7 +140,7 @@ window.__ModuleLoader__.load({
 .gr-settings details{font-size:12px;color:var(--dsw-alias-label-secondary);line-height:1.5}
 .gr-settings summary{cursor:pointer;padding:4px 0;width:fit-content}
 `
-    // Defensive: a served section can lag the schema, so never assume field shapes.
+    // 防御性：送达的 section 可能落后于 schema，因此绝不要假设字段形状。
     function toDraft(value) {
       const files = Array.isArray(value?.sensitiveFiles) ? value.sensitiveFiles.filter(entry => typeof entry === 'string') : []
       const builtin = typeof value?.builtinSensitiveAsk === 'boolean' ? value.builtinSensitiveAsk : true
@@ -196,8 +194,7 @@ window.__ModuleLoader__.load({
         setEdit(previous => ({ revision: previous?.revision ?? snapshot.revision, draft: { ...(previous?.draft ?? baseline), [key]: value } }))
         setOutcome('idle')
       }
-      // Selecting a preset resets the pack toggles to that preset's own defaults; the
-      // user may then toggle individual packs.
+      // 选择预设会把领域包开关重置为该预设自己的默认值；用户随后可逐个切换包。
       function changePreset(preset) {
         const defaults = PRESET_PACK_DEFAULTS[preset] ?? []
         setEdit(previous => {
@@ -224,7 +221,7 @@ window.__ModuleLoader__.load({
           const accepted = await form.mutate(Object.entries(parsed.value).map(([key, value]) => ({ op: 'set', path: [key], value })), edit.revision)
           if (mounted.current) { setOutcome(accepted ? 'idle' : 'failed'); if (accepted) setEdit(null) }
         } catch (error) {
-          // Transport diagnostics may contain config values; show only safe localized feedback.
+          // 传输层诊断可能含配置值；只显示安全的本地化反馈。
           if (mounted.current) setOutcome('failed')
         }
         finally { busy.current = false }
@@ -294,16 +291,16 @@ window.__ModuleLoader__.load({
           outcome === 'failed' ? h('p', { role: 'status', className: 'gr-failed' }, t('failed')) : null,
           h(SaveButton, { type: 'submit', disabled: locked || !dirty || Boolean(parsed.error) }, t(outcome === 'saving' ? 'saving' : 'save'))))
     }
-    // Guardrails asks its own one-shot question; only that approval-shaped request
-    // becomes the shared decision card, and every other interaction keeps its renderer.
+    // Guardrails 发起自己的一次性询问；只有这种 approval 形状的请求
+    // 会变成共享决策卡，其他任何交互保留其原有渲染器。
     function selectGuardrailsApproval(pendingInteraction) {
       if (pendingInteraction?.kind !== 'question' || pendingInteraction.questions?.length !== 1) return null
       const item = pendingInteraction.questions[0]
       if (item?.id !== 'guardrails-confirm' || item.intent?.kind !== 'approval') return null
       return { pending: pendingInteraction, item, intent: item.intent }
     }
-    // Native-looking fallback only for a client without the shared factory; it copies the
-    // card geometry from tokens and never leaves the pending question unrendered.
+    // 仅用于没有共享 factory 的客户端的外观原生回退；它从 token 复制
+    // 卡片几何，且绝不让待处理问题处于未渲染状态。
     const approvalCss = `
 .gr-approval{box-sizing:border-box;width:100%;min-width:0;font:inherit;color:var(--dsw-alias-label-primary)}
 .gr-approval-card{display:flex;flex-direction:column;gap:8px;padding:12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-3)}
@@ -318,17 +315,17 @@ window.__ModuleLoader__.load({
 `
     function GuardrailsApproval(props) {
       const { matched, resolveText, renderFactorySlot, t } = props
-      // The selector guarantees the shape; the values stay defensive because a stale
-      // served question may omit display copy or the answer channel.
+      // 选择器保证形状；值仍保持防御性，因为过期的
+      // 送达问题可能缺少展示文案或应答通道。
       const { pending, item, intent } = matched
-      // A closed channel rejects the answer; the card is already settled then, so the
-      // expected refusal must not surface as an unhandled rejection.
+      // 已关闭的通道会拒绝应答；此时卡片已定局，因此
+      // 预期的拒绝不得以未处理的 rejection 形式浮出。
       const answer = label => {
         try {
           const settled = pending.answer({ answers: [{ id: item.id, selected: [label] }] })
           if (settled && typeof settled.catch === 'function') settled.catch(() => {})
         } catch (error) {
-          // The pending question left the registry before this click; nothing to answer.
+          // 待处理问题在本次点击之前已离开注册表；无需应答。
         }
       }
       const copy = (text, fallback) => typeof resolveText === 'function' ? resolveText(text) : fallback
@@ -345,8 +342,8 @@ window.__ModuleLoader__.load({
         return text ?? fallback
       }
       const disabled = !canAnswer()
-      // The framework always injects the factory, so its own miss renders this card as a
-      // fallback; a client without the factory renders it directly. Never a blank slot.
+      // 框架总会注入 factory，因此其自身缺失也会把本卡渲染为
+      // 回退；没有 factory 的客户端则直接渲染它。绝不出现空白 slot。
       const renderMinimalCard = () => h('div', { className: 'gr-approval', 'data-approval-key': pending.key },
         h('style', null, approvalCss),
         h('div', { className: 'gr-approval-card' },

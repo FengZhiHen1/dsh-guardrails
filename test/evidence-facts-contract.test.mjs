@@ -53,14 +53,16 @@ test('装配深冻结观察结果但不冻结/改写上游分析事实与外部�
   assert.ok(Object.isFrozen(snapshot.gitRisk), 'gitRisk 应冻结')
   assert.throws(() => snapshot.operationScopes[0].push('/evil'), '冻结的内层数组不得被写入')
 
-  // 上游分析事实与外部输入：不冻结、不被改写。
+  // 上游分析事实与外部输入：不冻结、不被改写。快照持有独立数组副本（明晰所有权），
+  // 但元素对象仍是上游同一引用（浅拷贝容器，按只读转发，不复制也不冻结元素）。
   assert.ok(!Object.isFrozen(ops), '上游 operations 不应被冻结')
   assert.ok(!Object.isFrozen(ops[0]), '上游 operation 元素不应被冻结')
   assert.ok(!Object.isFrozen(candidates), '上游 candidates 不应被冻结')
   assert.ok(!Object.isFrozen(gaps), '上游 gaps 不应被冻结')
-  assert.equal(snapshot.operations, ops, 'operations 应为同一引用（只读转发，不复制）')
-  assert.equal(snapshot.candidates, candidates, 'candidates 应为同一引用')
-  assert.equal(snapshot.gaps, gaps, 'gaps 应为同一引用')
+  assert.notEqual(snapshot.operations, ops, 'operations 应为独立数组副本，不与上游共享引用')
+  assert.notEqual(snapshot.candidates, candidates, 'candidates 应为独立数组副本')
+  assert.notEqual(snapshot.gaps, gaps, 'gaps 应为独立数组副本')
+  assert.equal(snapshot.operations[0], ops[0], '元素对象仍为上游同一引用（浅拷贝容器）')
   assert.equal(ops.length, 1)
   assert.equal(candidates[0].reason, 'opaque')
   // 上游对象仍可变（未被冻结）：就地改写不抛错，值随之改变。
@@ -124,4 +126,62 @@ test('动态候选（跨域/条件/来源）原样转发；不同目标范围与
     { isProtectedPath: () => false },
   )
   assert.ok(malformed.issues.some((issue) => issue.kind === 'malformed-operation'), '缺 action 的操作应记为 malformed-operation')
+})
+
+// #11：快照明晰所有权——持有的操作/候选/缺口不与分析结果共享同一可变数组。
+// 装配后改动源引用（push/重排/reassign）不得改变快照，判定也不得漂移。
+test('装配后改动分析结果源数组引用不改变快照，判定不漂移', () => {
+  const state = createInventoryState()
+  const op = { action: 'delete', target: { kind: 'exact', paths: ['/work/a'] }, context: hostContext('/work'), condition: 'certain', recursive: false, preview: false }
+  const sourceOps = [op]
+  const sourceCandidates = [{ kind: 'unverified-effect', reason: 'opaque', knownScope: [], origin: { entry: 'x' } }]
+  const sourceGaps = [{ kind: 'budget-commands' }]
+  const analysis = { status: 'partial', operations: sourceOps, candidates: sourceCandidates, gaps: sourceGaps }
+  const extras = {
+    identities: [],
+    protectedHits: [],
+    issues: [],
+    operationScopes: [['/work/a']],
+    operationGitEvidence: [false],
+    gitRisk: undefined,
+  }
+  const snapshot = assembleEvidenceSnapshot(state, analysis, extras)
+
+  // 快照持有独立数组容器（不是同一引用）。
+  assert.notEqual(snapshot.operations, sourceOps, 'operations 不得与分析结果共享同一数组引用')
+  assert.notEqual(snapshot.candidates, sourceCandidates, 'candidates 不得共享同一数组引用')
+  assert.notEqual(snapshot.gaps, sourceGaps, 'gaps 不得共享同一数组引用')
+
+  const snapshotShallow = {
+    operations: snapshot.operations.map((entry) => entry.action),
+    candidates: snapshot.candidates.map((entry) => entry.kind),
+    gaps: snapshot.gaps.map((entry) => entry.kind),
+  }
+  const baseline = decide(
+    { analysisStatus: snapshot.analysisStatus, operations: snapshot.operations, candidates: snapshot.candidates, gaps: snapshot.gaps, identities: [], inventory: { kind: 'exact', count: 0, files: [], links: [], directories: [], roots: [], unknown: [] }, protectedHits: [], issues: [] },
+    {},
+  )
+
+  // 装配后改动源引用：新增、清空、重排、整表替换。
+  sourceOps.push({ action: 'delete', target: { kind: 'exact', paths: ['/work/b'] }, condition: 'certain', recursive: false, preview: false })
+  sourceOps.reverse()
+  sourceCandidates.length = 0
+  sourceGaps.push({ kind: 'extra-gap' })
+  analysis.operations = []
+  analysis.candidates = [{ kind: 'dynamic-execution', reason: 'late', knownScope: [] }]
+  analysis.gaps = []
+
+  // 快照未随源引用变化。
+  assert.deepEqual(
+    { operations: snapshot.operations.map((entry) => entry.action), candidates: snapshot.candidates.map((entry) => entry.kind), gaps: snapshot.gaps.map((entry) => entry.kind) },
+    snapshotShallow,
+    '改动源引用后快照内容必须保持不变',
+  )
+
+  // 判定不漂移：用快照重跑判定，结果与装配时一致。
+  const after = decide(
+    { analysisStatus: snapshot.analysisStatus, operations: snapshot.operations, candidates: snapshot.candidates, gaps: snapshot.gaps, identities: [], inventory: { kind: 'exact', count: 0, files: [], links: [], directories: [], roots: [], unknown: [] }, protectedHits: [], issues: [] },
+    {},
+  )
+  assert.deepEqual(after, baseline, '改动源引用后判定不得漂移')
 })
