@@ -34,7 +34,7 @@ window.__ModuleLoader__.load({
         presetHelpLabel: '关于防护预设',
         presetHelp: '标准：全部可配置检测启用，等于当前默认。最小：仅保留灾难性拒绝、必检故障与受保护凭据，关闭其余检测与领域包；不推荐用于可能发生不可逆破坏的环境。扩展：标准并启用全部领域识别包。任何预设都不能关闭灾难性拒绝、必检故障与受保护凭据。',
         presetMinimal: '最小', presetStandard: '标准（默认）', presetExtended: '扩展',
-        domainPacks: '领域识别包', domainPacksHint: '为特定工具域补充命令识别；启用只会增加识别，不改变强制保护。实际识别随规则包分析接入后生效。',
+        domainPacks: '领域识别包', domainPacksHint: '为特定工具域补充命令识别；启用后即对本次调用生效，只会增加识别，不改变强制保护。',
         domainPacksHelpLabel: '关于领域识别包',
         domainPacksHelp: '领域包为 Terraform、Pulumi 等工具域补充命令识别与语义事实，命中只产出结构化风险证据，不会关闭其他规则或强制保护。',
         packTerraform: 'Terraform', packPulumi: 'Pulumi',
@@ -63,7 +63,7 @@ window.__ModuleLoader__.load({
         presetHelpLabel: 'About protection presets',
         presetHelp: 'Standard: every configurable detection enabled, equal to the current default. Minimal: keeps only catastrophic denies, check failures and protected credentials; every other detection and domain pack is off, and it is not recommended where irreversible damage is possible. Extended: Standard plus every domain-recognition pack. No preset can disable catastrophic denies, check failures or protected credentials.',
         presetMinimal: 'Minimal', presetStandard: 'Standard (default)', presetExtended: 'Extended',
-        domainPacks: 'Domain-recognition packs', domainPacksHint: 'Adds command recognition for specific tool domains; enabling one only adds recognition and never changes forced protections. Recognition takes effect once rule-pack analysis is wired in.',
+        domainPacks: 'Domain-recognition packs', domainPacksHint: 'Adds command recognition for specific tool domains; it takes effect for the next call, only adds recognition and never changes forced protections.',
         domainPacksHelpLabel: 'About domain-recognition packs',
         domainPacksHelp: 'Domain packs add command recognition and semantic facts for tool domains such as Terraform and Pulumi. A hit only produces structured risk evidence; it never disables another rule or a forced protection.',
         packTerraform: 'Terraform', packPulumi: 'Pulumi',
@@ -87,9 +87,9 @@ window.__ModuleLoader__.load({
       domainPacks: ['domainPacksHelpLabel', 'domainPacksHelp'],
       scope: ['scopeHelpLabel', 'scopeBody'],
     }
-    // The shipped preset names and their default domain-pack sets. Kept in sync with
-    // src/core/presets.ts by hand: this browser bundle is copied verbatim and cannot
-    // import the TypeScript core, so the small stable list is duplicated here.
+    // 预设名、各预设默认领域包与领域包清单由构建期从 presets.ts 单一权威生成注入；
+    // 这里保留等值兜底，构建时被 scripts/build.mjs 替换。
+    /* @guardrails-preset-data:start */
     const PRESET_NAMES = ['minimal', 'standard', 'extended']
     const PRESET_PACK_DEFAULTS = { minimal: [], standard: [], extended: ['native.terraform', 'native.pulumi'] }
     const PRESET_LABEL_KEYS = { minimal: 'presetMinimal', standard: 'presetStandard', extended: 'presetExtended' }
@@ -97,6 +97,7 @@ window.__ModuleLoader__.load({
       { id: 'native.terraform', labelKey: 'packTerraform' },
       { id: 'native.pulumi', labelKey: 'packPulumi' },
     ]
+    /* @guardrails-preset-data:end */
     const css = `
 .gr-settings{box-sizing:border-box;display:flex;flex-direction:column;width:100%;min-width:0;color:var(--dsw-alias-label-primary);font:inherit}
 .gr-settings .gr-note{margin:0 0 12px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}
