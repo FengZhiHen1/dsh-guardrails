@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { resolveRemoteCommand } from '../dist/src/adapter/analysis/commands-remote.js'
+import { pulumiCommand, terraformCommand } from '../dist/src/adapter/analysis/commands-remote.js'
 import { createNativeRegistry } from '../dist/src/adapter/analysis/native/index.js'
 import { matchNativeCommand } from '../dist/src/adapter/analysis/native/dispatch.js'
 import { createExecutionAnalyzer } from '../dist/src/adapter/analysis/index.js'
@@ -25,27 +25,21 @@ function project(fact) {
 
 function remoteFacts(program, args) {
   const facts = []
-  resolveRemoteCommand(
-    program,
-    args,
-    { context: CONTEXT, origin: ORIGIN, condition: 'certain' },
-    {
-      operation(action, target, options = {}) {
-        facts.push(
-          project({
-            action,
-            target,
-            recursive: options.recursive ?? false,
-            preview: options.preview === true,
-            details: options.details,
-          }),
-        )
-      },
-      candidate() {},
-      gap() {},
-      child() {},
+  const handler = program === 'terraform' ? terraformCommand : pulumiCommand
+  handler(args, { context: CONTEXT, origin: ORIGIN, condition: 'certain' }, {
+    operation(action, target, options = {}) {
+      facts.push(
+        project({
+          action,
+          target,
+          recursive: options.recursive ?? false,
+          preview: options.preview === true,
+          details: options.details,
+        }),
+      )
     },
-  )
+    candidate() {},
+  })
   return facts
 }
 
@@ -115,16 +109,33 @@ test('简单的字面量子命令由原生注册表解析，而非处理器', ()
   }
 })
 
-test('选项结束符与大写短标志延迟到远程处理器', () => {
-  // 这是两种朴素声明式遍历会偏离的形态；
-  // 原生分派返回 null，由远程处理器负责（等价门禁）。
-  for (const [program, args] of [
+test('选项结束符交给基线处理器：注册表事实等于处理器基线', () => {
+  // 裸 `--` 之后的形态由受信任处理器解释；注册表经其语义分析器运行同一处理器，
+  // 故必须产出与基线逐项相同的事实（有则一致、无则不命中），而不是丢给另一条分派路。
+  const cases = [
+    ['terraform', ['state', 'rm', '--', 'foo']],
     ['terraform', ['state', 'rm', '--', '-weird']],
     ['pulumi', ['stack', 'rm', '--', 'foo']],
-    ['pulumi', ['stack', 'rm', '-Y']],
     ['pulumi', ['stack', 'rm', '--']],
+  ]
+  for (const [program, args] of cases) {
+    const want = remoteFacts(program, args)
+    const got = nativeFacts(program, args)
+    if (want.length === 0) {
+      assert.equal(got, null, `${program} ${JSON.stringify(args)}: 基线不产事实，注册表不得命中`)
+    } else {
+      assert.deepEqual(got, want, `${program} ${JSON.stringify(args)}: 注册表事实必须等于基线处理器`)
+    }
+  }
+  // `terraform state rm -- foo` 基线确有删除事实，注册表必须复现（证明 `--` 覆盖未丢）。
+  assert.equal(remoteFacts('terraform', ['state', 'rm', '--', 'foo']).length, 1)
+  // 大写短标志在基线处理器中不被识别（flagName 只规范化长 `--flag`），基线不产事实。
+  for (const [program, args] of [
+    ['pulumi', ['stack', 'rm', '-Y']],
+    ['pulumi', ['stack', 'rm', '-S']],
   ]) {
-    assert.equal(nativeFacts(program, args), null, `${program} ${JSON.stringify(args)}: 必须延迟到远程处理器`)
+    assert.equal(nativeFacts(program, args), null, `${program} ${JSON.stringify(args)}: 注册表不得命中`)
+    assert.deepEqual(remoteFacts(program, args), [])
   }
 })
 

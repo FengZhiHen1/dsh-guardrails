@@ -8,7 +8,8 @@
 // 这些形态回到基础处理器的既有行为（不产出事实、放行），默认覆盖不受影响。
 
 import type { CommandRule, Pack, PolicyRule, SemanticAnalyzer } from '../types.js'
-import { delegateRemote } from './delegate.js'
+import { runTrustedHandler } from './trusted-handler.js'
+import { pulumiCommand } from '../../commands-remote.js'
 import { PULUMI_BOOL_FLAGS, PULUMI_VALUE_FLAGS } from '../../flags-data.js'
 
 const DIALECTS = ['posix', 'powershell', 'cmd', 'unknown'] as const
@@ -134,8 +135,8 @@ export function createPulumiAnalyzer(): SemanticAnalyzer {
   return {
     category: 'semantic-analyzer',
     id: 'native.pulumi.handler',
-    description: 'Delegates complex pulumi forms to the existing commands-remote handler.',
+    description: 'Runs the trusted pulumi handler for forms declarative rules defer.',
     program: 'pulumi',
-    analyze: (input) => delegateRemote('pulumi', input),
+    analyze: (input) => runTrustedHandler(pulumiCommand, input),
   }
 }
