@@ -505,3 +505,109 @@ test('GT-14 (real): 官方可选 apply_patch 定义注册、通过门禁并真�
   assert.equal(readFileSync(join(root, editable), 'utf8'), 'new line\n', '更新操作确实已应用')
   assert.ok(observed.some(entry => entry.name === 'apply_patch'), '官方 apply_patch 执行通过门禁')
 })
+
+test('批量删除授予一次后恰好派发一次主体', { skip: gateSkip }, async t => {
+  const root = await harness.fixtureRoot(t, 'grant-once')
+  const dir = await harness.writeTree(root, 'delete-me', 21)
+  const { ctx, approvalRequests } = await harness.mount(t, {
+    label: 'gate', workingDirectory: root, gate: gateOrThrow(), approval: 'allowed-once',
+  })
+  const counter = { calls: 0 }
+  harness.registerCounting(ctx, 'pwsh', counter)
+  const result = await harness.runTool(ctx, harness.makeAgent(root, ctx).agent, 'pwsh',
+    { command: `Remove-Item -LiteralPath ${harness.psLiteral(dir)} -Recurse -Force` })
+  assert.equal(result.isError, false, result.error?.message)
+  assert.equal(counter.calls, 1, '授予后主体恰好派发一次')
+  assert.equal(approvalRequests.length, 1, '恰好询问一次')
+})
+
+// 以审批请求到达为同步点，避免依赖解析耗时或工具调用顺序。
+function approvalGate(expected = 1) {
+  const ready = Promise.withResolvers()
+  const waiters = []
+  return {
+    entered: ready.promise,
+    approval({ toolName }) {
+      const { promise, resolve } = Promise.withResolvers()
+      waiters.push({ toolName, resolve })
+      if (waiters.length === expected) ready.resolve(waiters)
+      return promise
+    },
+  }
+}
+
+test('等候审批期间取消调用：拒绝且零派发', { skip: gateSkip, timeout: 30000 }, async t => {
+  const root = await harness.fixtureRoot(t, 'cancel-while-asking')
+  const dir = await harness.writeTree(root, 'delete-me', 21)
+  const gate = approvalGate()
+  const { ctx, approvalRequests } = await harness.mount(t, {
+    label: 'gate', workingDirectory: root, gate: gateOrThrow(),
+    approval: gate.approval,
+  })
+  const counter = { calls: 0 }
+  harness.registerCounting(ctx, 'pwsh', counter)
+  const controller = new AbortController()
+  const pendingResult = harness.runTool(ctx, harness.makeAgent(root, ctx).agent, 'pwsh',
+    { command: `Remove-Item -LiteralPath ${harness.psLiteral(dir)} -Recurse -Force` }, controller.signal)
+  await gate.entered
+  assert.equal(approvalRequests.length, 1, '取消前审批已被请求')
+  controller.abort()
+  const result = await pendingResult
+  assert.equal(result.isError, true, '取消的调用被拒绝')
+  assert.equal(counter.calls, 0, '取消绝不派发主体')
+  assert.match(result.error?.message ?? '', /APPROVAL_CANCELLED|CANCEL/i, `拒绝指明取消：${result.error?.message}`)
+})
+
+// 仅断言在途调用的中止结果；卸载后不再有门禁保护，故不在此断言后续调用的安全性。
+test('等候审批期间卸载插件：在途调用被中止且零派发', { skip: gateSkip, timeout: 30000 }, async t => {
+  const root = await harness.fixtureRoot(t, 'unmount-while-asking')
+  const dir = await harness.writeTree(root, 'delete-me', 21)
+  const gate = approvalGate()
+  const { ctx, approvalRequests } = await harness.mount(t, {
+    label: 'gate', workingDirectory: root, gate: gateOrThrow(),
+    approval: gate.approval,
+  })
+  const counter = { calls: 0 }
+  harness.registerCounting(ctx, 'pwsh', counter)
+  const pendingResult = harness.runTool(ctx, harness.makeAgent(root, ctx).agent, 'pwsh',
+    { command: `Remove-Item -LiteralPath ${harness.psLiteral(dir)} -Recurse -Force` })
+  await gate.entered
+  assert.equal(approvalRequests.length, 1, '卸载前审批已被请求')
+  ctx.fiber.dispose()
+  const result = await pendingResult
+  assert.equal(result.isError, true, '卸载中止了在途调用')
+  assert.equal(counter.calls, 0, '被中止的调用绝不派发主体')
+})
+
+test('并发在途调用按工具身份分别审批与派发', { skip: gateSkip, timeout: 30000 }, async t => {
+  const root = await harness.fixtureRoot(t, 'concurrent-approval')
+  const pwshDir = await harness.writeTree(root, 'pwsh-bulk', 21)
+  const patchFiles = []
+  for (let i = 0; i < 21; i += 1) patchFiles.push(join(root, `p${i}.txt`))
+  for (const file of patchFiles) await writeFile(file, 'x')
+  const gate = approvalGate(2)
+  const { ctx } = await harness.mount(t, {
+    label: 'gate', workingDirectory: root, gate: gateOrThrow(), approval: gate.approval,
+  })
+  const pwshCounter = { calls: 0 }
+  const patchCounter = { calls: 0 }
+  harness.registerCounting(ctx, 'pwsh', pwshCounter)
+  harness.registerCounting(ctx, 'apply_patch', patchCounter)
+  const agent = harness.makeAgent(root, ctx).agent
+
+  const pwshCall = harness.runTool(ctx, agent, 'pwsh',
+    { command: `Remove-Item -LiteralPath ${harness.psLiteral(pwshDir)} -Recurse -Force` })
+  const patchCall = harness.runTool(ctx, agent, 'apply_patch',
+    { input: harness.patchText(patchFiles.map(path => ({ kind: 'delete', path }))) })
+
+  const waiters = await gate.entered
+  for (const { toolName, resolve } of waiters) resolve(toolName === 'pwsh' ? 'allowed-once' : 'rejected')
+  assert.deepEqual(waiters.map(({ toolName }) => toolName).sort(), ['apply_patch', 'pwsh'], '两个工具各自发起了审批请求')
+
+  const [pwshResult, patchResult] = await Promise.all([pwshCall, patchCall])
+  assert.equal(pwshResult.isError, false, pwshResult.error?.message)
+  assert.equal(pwshCounter.calls, 1, '被授予的 pwsh 主体恰好派发一次')
+  assert.equal(patchResult.isError, true, '被拒绝的 apply_patch 调用被拒绝')
+  assert.equal(patchCounter.calls, 0, '被拒绝的 apply_patch 绝不派发主体')
+  assert.equal(patchFiles.every(file => existsSync(file)), true, '被拒绝的 patch 目标未被触碰')
+})
