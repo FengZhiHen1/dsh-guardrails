@@ -3289,6 +3289,39 @@
     "risk": "allow:no-rule-hit"
   },
   {
+    "id": "fs-if-gated-delete",
+    "domain": "filesystem",
+    "mode": "inline",
+    "language": "bash",
+    "text": "if [ -d /tmp/x ]; then rm -rf /tmp/x; fi",
+    "expect": {
+      "status": "partial",
+      "operations": [
+        {
+          "action": "delete",
+          "target": {
+            "kind": "subtree",
+            "root": "/tmp/x"
+          },
+          "recursive": true,
+          "preview": false,
+          "condition": "possible"
+        }
+      ],
+      "candidates": [],
+      "gaps": [
+        "control-flow",
+        "unmodeled-command"
+      ],
+      "decision": {
+        "kind": "allow",
+        "ruleId": "data.delete.ordinary"
+      }
+    },
+    "evidence": "if 条件门控内的 rm -rf /tmp/x：分析器把 if 体内命令记为 condition=possible（门控执行），并因控制流记 control-flow/unmodeled-command 缺口，覆盖状态 partial；空盘存下子树删除计数为 0，允许（data.delete.ordinary）。条件语义来自 POSIX 解析器对 IfClause 的 childGated 处理，非杜撰。",
+    "risk": "allow:data.delete.ordinary"
+  },
+  {
     "id": "x-rm-cross-host",
     "domain": "filesystem",
     "mode": "inline",

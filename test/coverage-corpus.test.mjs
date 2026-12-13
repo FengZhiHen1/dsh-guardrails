@@ -18,14 +18,14 @@ import { decide } from '../dist/src/core/decision.js'
 const CORPUS_URL = new URL('./fixtures/coverage-corpus/operations.json', import.meta.url)
 const DOMAINS = ['filesystem', 'git', 'system-infra', 'network-remote', 'cloud-db', 'containers']
 const DEFAULT_CONTEXT = { domain: 'host', platform: 'linux', cwd: '/fixture' }
-/** The evidence layer delivers an inventory for deletion calls; the corpus declares it. */
+/** 证据层为删除调用提供盘存；本语料显式声明它。 */
 const EMPTY_INVENTORY = { kind: 'exact', count: 0, files: [], links: [], directories: [], roots: [], unknown: [] }
 
 const corpus = JSON.parse(await readFile(CORPUS_URL, 'utf8'))
 const analyzer = createExecutionAnalyzer()
 test.after(() => analyzer.dispose())
 
-/** Resolve one case into a root analysis unit (inline text or direct argv). */
+/** 将一个用例解析为根分析单元（内联文本或直接 argv）。 */
 function unitOf(entry) {
   const context = entry.context ?? DEFAULT_CONTEXT
   if (entry.mode === 'argv') {
@@ -178,8 +178,7 @@ test('覆盖语料：无最终裁决用例的边界，以及同一目标跨执�
   // （details.deviceMutation 携带磁盘号选择器），但最终档位取决于**证据层设备身份探测**——
   // 此处不注入身份，故不锚定 allow/confirm/deny。它的价值是锁定「设备清除命令被识别为设备写入」，
   // 而非某个裁决；因此只锁定事实与状态，不伪造裁决。
-  // 注：该用例在部分 Linux CI 上曾出现分析 fault（预期 complete）——属解析器故障/预算稳定性
-  // 问题（与 #4 联合排查），**不得通过改期望为 fault 或重跑转绿来掩盖**。
+  // 期望值为 complete；若某环境实际为 fault，应先定位差异原因，不得改期望为 fault 或重跑转绿来掩盖。
   const withoutDecision = corpus.filter((entry) => !entry.expect.decision).map((entry) => entry.id)
   assert.deepEqual(withoutDecision, ['fs-ps-clear-disk'], '唯一的无裁决用例应是 fs-ps-clear-disk')
 
