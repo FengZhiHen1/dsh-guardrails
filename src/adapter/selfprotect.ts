@@ -198,3 +198,11 @@ export function classifyPluginManagerCall(args: unknown): SelfProtectHit | null 
       return null
   }
 }
+
+/** 仅在调用内比较宿主的结构化参数。完整安装来源和构建授权均参与绑定，不向通知或日志输出。 */
+export function selfProtectIdentity(args: unknown): string | null {
+  const hit = classifyPluginManagerCall(args)
+  if (!hit) return null
+  const { enabled, registry, approvedBuilds } = args as Record<string, unknown>
+  return JSON.stringify([hit.action, hit.target, enabled, registry, approvedBuilds])
+}
