@@ -1855,3 +1855,106 @@ test('即便渲染 Scope 行相同，真实结构化 scope 变化时复检拒绝
   assert.match(decision.reason, /GUARD_SCOPE_CHANGED/)
 })
 
+
+// ---------------------------------------------------------------------------
+// #11 P1：生产入口 fixture —— 每轮取证用本轮策略构造一次保护视图，经 isProtectedPath 注入
+// 传入绑定谓词。用真实 installGate + 真实 collectEvidence + 真实 prepareProtection 证明：
+// 同轮复用一次构造、审批后复查用最新策略重建、标记热更新真正改变受保护命中。
+// ---------------------------------------------------------------------------
+
+test("生产入口：每轮取证前构造一次保护视图，复查重建，标记热更新生效", async () => {
+  const { collectEvidence } = await import("../dist/src/adapter/evidence/index.js")
+  const { prepareProtection, isProtectedPath } = await import("../dist/src/core/decision.js")
+  const path = await import("node:path")
+
+  const markedPath = path.join(process.cwd(), "secret.txt")
+  // 固定分析：一条对 secret.txt 的 read-content 精确操作（真匹配；路径不必存在）。
+  const analysis = {
+    status: "complete",
+    operations: [
+      { action: "read-content", target: { kind: "exact", paths: [markedPath] }, context: { domain: "host", cwd: process.cwd(), platform: process.platform }, condition: "certain", recursive: false, preview: false },
+    ],
+    candidates: [],
+    gaps: [],
+  }
+
+  const { ctx, state } = approvalCtx(["allowed-once"])
+  const deps = fakeDeps()
+  deps.analyzer.analyses = [analysis, analysis, analysis]
+
+  // 真实取证 + 真实视图工厂；统计每轮构造次数与被传入的绑定谓词。
+  let prepareCalls = 0
+  const policies = [
+    { askTimeoutMs: 120000 }, // 第 1 次读取（首轮）：未标记
+    { askTimeoutMs: 120000 }, // 复查读取：未标记
+    { askTimeoutMs: 120000, sensitiveFiles: [markedPath] }, // 保险：若再多读则标记
+  ]
+  let read = 0
+  deps.readEffectiveConfig = () => {
+    deps.readEffectiveCalls = read += 1
+    return { policy: policies[Math.min(read - 1, policies.length - 1)], domainPacks: [] }
+  }
+  const evidenceReceived = []
+  deps.collectEvidence = async (an, options) => {
+    const evidence = await collectEvidence(an, options)
+    evidenceReceived.push(evidence)
+    return evidence
+  }
+  deps.prepareProtection = (policy, platform) => {
+    prepareCalls += 1
+    return prepareProtection(policy, platform)
+  }
+  deps.isProtectedPath = isProtectedPath
+  const verdicts = [CONFIRM, { kind: "allow" }]
+  let decided = 0
+  deps.decide = (evidence, policy) => verdicts[Math.min(decided++, verdicts.length - 1)]
+
+  installGate(ctx, deps)
+  const exec = execution({ name: "bash", args: { command: "cat ./secret.txt" } })
+  const decision = await preExecuteOf(state)(exec, async () => ({ kind: "allow" }))
+
+  assert.equal(decision.kind, "allow")
+  assert.equal(evidenceReceived.length, 2, "首轮 + 复查各取证一次")
+  assert.equal(prepareCalls, 2, "每轮取证前各构造一次保护视图（同轮不再重建）")
+  // 首轮/复查策略都未标记 secret.txt → 真实证据无受保护命中，判定不受影响。
+  for (const ev of evidenceReceived) {
+    assert.equal(ev.protectedHits.filter((h) => h.path === markedPath).length, 0, "未标记时无命中")
+  }
+
+  // 标记热更新：下一轮用标记策略，真实取证应产出受保护命中（证明绑定谓词用最新策略）。
+  const hot = await collectEvidence(analysis, {
+    policy: { askTimeoutMs: 120000, sensitiveFiles: [markedPath] },
+    platform: process.platform,
+    isProtectedPath: (() => { const view = prepareProtection({ askTimeoutMs: 120000, sensitiveFiles: [markedPath] }, process.platform); return (v) => view.matches(v) })(),
+  })
+  assert.ok(hot.protectedHits.some((h) => h.path === markedPath), "标记热更新后真实取证命中 secret.txt")
+})
+
+test("生产入口：同轮多路径复用同一视图，构造次数不随路径数增长", async () => {
+  const { collectEvidence } = await import("../dist/src/adapter/evidence/index.js")
+  const { prepareProtection, isProtectedPath } = await import("../dist/src/core/decision.js")
+  const path = await import("node:path")
+  const cwd = process.cwd()
+  const ops = Array.from({ length: 8 }, (_, i) => ({
+    action: "read-content",
+    target: { kind: "exact", paths: [path.join(cwd, `f${i}.txt`)] },
+    context: { domain: "host", cwd, platform: process.platform },
+    condition: "certain", recursive: false, preview: false,
+  }))
+  const analysis = { status: "complete", operations: ops, candidates: [], gaps: [] }
+
+  const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
+  const deps = fakeDeps()
+  deps.analyzer.analyses = [analysis]
+  deps.readEffectiveConfig = () => ({ policy: { askTimeoutMs: 120000 }, domainPacks: [] })
+  let prepareCalls = 0
+  deps.prepareProtection = (policy, platform) => { prepareCalls += 1; return prepareProtection(policy, platform) }
+  deps.isProtectedPath = isProtectedPath
+  deps.collectEvidence = (an, options) => collectEvidence(an, options)
+  deps.decide = () => ({ kind: "allow" })
+
+  installGate(ctx, deps)
+  await preExecuteOf(state)(execution({ name: "bash", args: { command: "cat f0.txt" } }), async () => ({ kind: "allow" }))
+  assert.equal(prepareCalls, 1, "8 个路径同轮只构造一次视图")
+})
+

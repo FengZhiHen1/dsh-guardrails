@@ -1,6 +1,6 @@
 import z from '@deepseek-ai/schemastery'
 import { parsePatch } from '@deepseek-ai/dsh-fs-patch'
-import { decide, isProtectedPath, renderDecision } from '../core/decision.js'
+import { decide, isProtectedPath, prepareProtection, renderDecision } from '../core/decision.js'
 import { PRESETS, resolveEffectiveConfig, type PresetName } from '../core/presets.js'
 import { createExecutionAnalyzer } from './analysis/index.js'
 import { installGate } from './dsh-gate.js'
@@ -162,6 +162,7 @@ export function apply(ctx: HostCtx, config: unknown = {}) {
     collectEvidence,
     decide,
     isProtectedPath,
+    prepareProtection,
     parsePatch,
     renderDecision,
     readEffectiveConfig() {
