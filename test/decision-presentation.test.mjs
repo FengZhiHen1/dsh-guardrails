@@ -1,4 +1,4 @@
-// decision-presentation — Issue #5 验收（结构化判定与确认）。
+// decision-presentation — 结构化判定与确认的验收。
 //
 // 机器逻辑消费结构化的 Decision/Scope；用户卡片与
 // agent 固定块只是该结构的渲染（仅用于展示），绝不回解析。
@@ -23,7 +23,7 @@ const CLEAN = {
   issues: [],
 }
 
-test('#5 双语：结构化确认渲染为一段人读段落（en + zh），不含内部字段', () => {
+test('双语：结构化确认渲染为一段人读段落（en + zh），不含内部字段', () => {
   const decision = decide({ ...CLEAN, protectedHits: [{ path: 'C:/Users/me/.ssh/id_rsa', action: 'read-content' }] }, {})
   assert.equal(decision.kind, 'confirm')
   const { en, zh } = confirmSummary(decision.scope, decision.ruleIds)
@@ -38,7 +38,7 @@ test('#5 双语：结构化确认渲染为一段人读段落（en + zh），不�
   assert.doesNotMatch(en, /non-exempt entries:/, en)
 })
 
-test('#5 Windows 盘符路径与内嵌分隔符保持完整（按结构，绝不按文本拆分）', () => {
+test('Windows 盘符路径与内嵌分隔符保持完整（按结构，绝不按文本拆分）', () => {
   // 第二个路径包含 "; " —— 文本往返会把它拆成两个目标。
   const paths = ['C:\\ws\\a.txt', 'C:\\ws\\b; c.txt', 'C:\\ws\\d.txt']
   const { zh, en } = confirmSummary({ count: 3, countKind: 'exact', files: paths }, ['data.delete.bulk'])
@@ -48,7 +48,7 @@ test('#5 Windows 盘符路径与内嵌分隔符保持完整（按结构，绝不
   assert.match(zh, /将删除 3 个条目/)
 })
 
-test('#5 长清单：agent 块有上限，但用户卡片保留结构化计数与不可枚举的尾部', () => {
+test('长清单：agent 块有上限，但用户卡片保留结构化计数与不可枚举的尾部', () => {
   const files = Array.from({ length: 40 }, (_, index) => `C:\\big\\file-${index}.txt`)
   const scope = { count: 40, countKind: 'exact', files, unknown: ['glob leftover under C:\\big'] }
   const decision = { kind: 'confirm', ruleId: 'data.delete.bulk', ruleIds: ['data.delete.bulk'], reason: 'bulk delete', scope }
@@ -67,7 +67,7 @@ test('#5 长清单：agent 块有上限，但用户卡片保留结构化计数�
   assert.deepEqual(scope.files[39], 'C:\\big\\file-39.txt')
 })
 
-test('#5 未知范围：空/未定义 scope 产生安全回退，绝不返回 undefined', () => {
+test('未知范围：空/未定义 scope 产生安全回退，绝不返回 undefined', () => {
   for (const scope of [undefined, null, {}, []]) {
     const { zh, en } = confirmSummary(scope, ['credential.file.read'])
     assert.ok(typeof zh === 'string' && zh.length > 0, `zh 针对 ${JSON.stringify(scope)}`)
@@ -78,7 +78,7 @@ test('#5 未知范围：空/未定义 scope 产生安全回退，绝不返回 un
   }
 })
 
-test('#5 失败阶段：check-failed 判定渲染出确切的阶段效果与「未执行」', () => {
+test('失败阶段：check-failed 判定渲染出确切的阶段效果与「未执行」', () => {
   const decision = decide({ ...CLEAN, analysisStatus: 'fault', gaps: [{ code: 'GUARD_PATCH_PARSE_FAILED' }] }, {})
   assert.equal(decision.kind, 'deny')
   assert.equal(decision.ruleId, 'execution.check-failed')
@@ -89,7 +89,7 @@ test('#5 失败阶段：check-failed 判定渲染出确切的阶段效果与「�
   assert.match(block, /Nothing was executed\./)
 })
 
-test('#5 受保护目标：卡片列出受保护文件，绝不列出凭据值', () => {
+test('受保护目标：卡片列出受保护文件，绝不列出凭据值', () => {
   const decision = decide({ ...CLEAN, protectedHits: [{ path: 'C:/Users/me/.ssh/id_rsa', action: 'read-content' }] }, {})
   const { zh, en } = confirmSummary(decision.scope, decision.ruleIds)
   assert.ok(zh.includes('id_rsa'), zh)
@@ -98,7 +98,7 @@ test('#5 受保护目标：卡片列出受保护文件，绝不列出凭据值',
   assert.doesNotMatch(zh, /PRIVATE KEY/)
 })
 
-test('#5 无凭据泄漏：scope 说明中被识别的凭据在两个展示面均被遮罩', () => {
+test('无凭据泄漏：scope 说明中被识别的凭据在两个展示面均被遮罩', () => {
   const token = `sk-${'Ab7Q'.repeat(12)}`
   const scope = { count: 1, countKind: 'exact', files: ['/a'], unknown: [`leaked ${token}`] }
   const { zh, en } = confirmSummary(scope, ['data.delete.bulk'])

@@ -1,4 +1,4 @@
-// #10：判定只读与幂等回归。decide 是纯函数：相同输入必得相同裁决，且绝不改写输入证据
+// 判定只读与幂等回归。decide 是纯函数：相同输入必得相同裁决，且绝不改写输入证据
 // （深冻结后调用两次仍成功、结论一致、输入逐字不变）。
 
 import assert from 'node:assert/strict'
@@ -14,7 +14,7 @@ function deepFreeze(value, seen = new Set()) {
   return value
 }
 
-test('decide 对冻结输入幂等且不改写输入（#10 判定只读）', () => {
+test('decide 对冻结输入幂等且不改写输入（判定只读）', () => {
   const files = Array.from({ length: 25 }, (_, index) => `/x/f${index}.txt`)
   const evidence = {
     analysisStatus: 'complete',

@@ -1,4 +1,4 @@
-// #12：共享 Git 只读探测基础设施（git-runner）的确定性单元测试。
+// 共享 Git 只读探测基础设施（git-runner）的确定性单元测试。
 
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -49,7 +49,7 @@ function hasGit() {
   }
 }
 
-test('runGitCli 在临时仓库执行真实只读 git 并归一化 stdout（#12）', async (t) => {
+test('runGitCli 在临时仓库执行真实只读 git 并归一化 stdout', async (t) => {
   if (!hasGit()) {
     t.skip('git 不可用，跳过真实仓库子进程用例')
     return
@@ -73,7 +73,7 @@ test('runGitCli 在临时仓库执行真实只读 git 并归一化 stdout（#12�
   )
 })
 
-test('checkoutRefState 经注入 run 判定 ref/not-ref/unknown/超时（#12）', async () => {
+test('checkoutRefState 经注入 run 判定 ref/not-ref/unknown/超时', async () => {
   const base = { cwd: '/r', name: 'main', deadlineAt: Date.now() + 10_000 }
   // 有输出 -> ref；空/空白输出 -> not-ref。
   assert.deepEqual(await checkoutRefState({ ...base, run: async () => ({ stdout: 'abc\n' }) }), { state: 'ref' })

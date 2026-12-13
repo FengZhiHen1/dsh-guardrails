@@ -1,4 +1,4 @@
-// #11：target-paths 纯模块的确定性单测（无 I/O、无共享状态）。
+// target-paths 纯模块的确定性单测（无 I/O、无共享状态）。
 
 import assert from 'node:assert/strict'
 import test from 'node:test'

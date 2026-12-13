@@ -38,7 +38,7 @@ test('导出纯 string[] PROJECT_MARKERS 清单（不含 package.json）', () =>
     assert.ok(PROJECT_MARKERS.includes(m), `缺少 ${m}`)
   }
   assert.equal(PROJECT_MARKERS.includes('package.json'), false, 'package.json 不是标记')
-  // Cargo.toml 保留为项目边界标记，即便本轮它不门控任何
+  // Cargo.toml 保留为项目边界标记，即便它不门控任何
   // 规则（这样嵌套的 Rust 项目不会继承外层标记）。
   assert.equal(PROJECT_MARKERS.includes('Cargo.toml'), true, 'Cargo.toml 是边界标记')
 })
@@ -82,7 +82,7 @@ test('python 字节码需要 python 标记与严格的词干形状', () => {
   assert.equal(isDisposable('__pycache__/notes.txt', PY), false)
   assert.equal(isDisposable('src/mod.cpython-312.pyc', PY), false)
   assert.equal(isDisposable('__pycache__/mod.opt-1.pyc', PY), false) // 无 cpython tag
-  // v2：词干必须是严格的点分标识符——拒绝异常词干。
+  // 词干必须是严格的点分标识符——拒绝异常词干。
   assert.equal(isDisposable('__pycache__/mod-name.cpython-312.pyc', PY), false)
   assert.equal(isDisposable('__pycache__/mod+extra.cpython-312.pyc', PY), false)
   assert.equal(isDisposable('__pycache__/a..b.cpython-312.pyc', PY), false) // 空段
@@ -118,7 +118,7 @@ test('target/{classes,test-classes} 下的 maven 编译 class 文件可丢弃', 
   assert.equal(ruleOf('target/classes/com/acme/App.class', MAVEN), 'maven-class-file')
   assert.equal(ruleOf('target/test-classes/com/acme/AppTest.class', MAVEN), 'maven-class-file')
   assert.equal(ruleOf('target/classes/App.class', MAVEN), 'maven-class-file')
-  // v2：嵌套 $ 类在 adapter 层仍映射到外层源文件；匹配器接受它们。
+  // 嵌套 $ 类在 adapter 层仍映射到外层源文件；匹配器接受它们。
   assert.equal(ruleOf('target/classes/com/acme/Outer$Inner.class', MAVEN), 'maven-class-file')
   // 非 class 文件、其他 target 子目录、缺失标记
   assert.equal(isDisposable('target/classes/App.java', MAVEN), false)
@@ -128,7 +128,7 @@ test('target/{classes,test-classes} 下的 maven 编译 class 文件可丢弃', 
   assert.equal(isDisposable('target/classes/App.class', MAVEN, true), false)
 })
 
-test('v2：target/classes 内的 Java 包片段不作为归档前缀被禁用', () => {
+test('target/classes 内的 Java 包片段不作为归档前缀被禁用', () => {
   // 名为 "archive"、"vendor"、"backup"、"snapshot" 的合法 Java 包
   // 位于 target/classes 之下时仍须豁免（不是归档/前缀目录）。
   assert.equal(ruleOf('target/classes/com/archive/App.class', MAVEN), 'maven-class-file')
@@ -136,7 +136,7 @@ test('v2：target/classes 内的 Java 包片段不作为归档前缀被禁用', 
   assert.equal(ruleOf('target/test-classes/backup/Snapshot$1.class', MAVEN), 'maven-class-file')
 })
 
-test('v2：嵌套在产物之上的归档/依赖前缀下的路径不被豁免', () => {
+test('嵌套在产物之上的归档/依赖前缀下的路径不被豁免', () => {
   // 归档/依赖域即使带标记也不是豁免域。
   for (const prefix of ['backup', 'backups', 'archive', 'archives', 'snapshot', 'snapshots', 'node_modules', 'vendor', 'third_party', '.git']) {
     assert.equal(
@@ -163,8 +163,8 @@ test('v2：嵌套在产物之上的归档/依赖前缀下的路径不被豁免',
   assert.equal(ruleOf('build/app.tsbuildinfo', TS), 'ts-buildinfo-file')
 })
 
-test('v2：Cargo 依赖产物不再自动豁免（按常规计数）', () => {
-  // 旧规则本会匹配这些；本轮已移除 Cargo 规则。
+test('Cargo 依赖产物不再自动豁免（按常规计数）', () => {
+  // 旧规则本会匹配这些；Cargo 规则已移除。
   assert.equal(isDisposable('target/debug/deps/libfoo-1a2b3c4d5e6f7a8b.rlib', RUST), false)
   assert.equal(isDisposable('target/release/deps/foo-0123456789abcdef.rmeta', RUST), false)
   assert.equal(isDisposable('target/debug/deps/foo-deadbeef.d', RUST), false)

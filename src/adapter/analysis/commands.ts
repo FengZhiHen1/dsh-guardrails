@@ -908,7 +908,7 @@ const RSYNC_DELETE_FLAGS = new Set([
   '--delete-missing-args',
 ])
 
-// DSR-031 第二轮 A：`host:path` / `user@host:path` / `[ipv6]:path` 是远程
+// `host:path` / `user@host:path` / `[ipv6]:path` 是远程
 // 目标；Windows 盘符路径（`C:\...`、`C:/...`）保持为本地。
 function rsyncRemoteTarget(value: unknown) {
   if (typeof value !== 'string') return false
@@ -993,7 +993,7 @@ function rsyncCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     env.gap('command-options', options.origin)
     return
   }
-  // 上传方向：远程目标意味着读取字面量本地源（DSR-031 決定 6 / 第二轮 A）。
+  // 上传到远程时，提取能从字面量确定的本地源文件。
   // 与 --delete 相互独立，因此该读取事实可与下方的删除分支共存；该分支不变。
   if (positionals.length >= 2) {
     const target = positionals[positionals.length - 1]
@@ -1016,8 +1016,7 @@ function rsyncCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   // 删除范围是最后一个位置参数（目标副本）；动态源不影响它。
   const destination = positionals[positionals.length - 1]
   const sources = positionals.slice(0, -1)
-  // DSR-031 第二轮 F / D2：远程目标（`host:path`）不是主机路径。删除仍按命令
-  // 形状证明，但目标保持 unknown 并带非空已知范围，而不是臆造本地子树。
+  // 远程目标（`host:path`）不能按本机路径解析。保留已证实的删除操作和已知范围，目标记为 unknown。
   if (typeof destination.value === 'string' && rsyncRemoteTarget(destination.value)) {
     const sourceText = sources.some((source) => source.value === null)
       ? '(unresolved source)'

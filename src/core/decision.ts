@@ -832,7 +832,7 @@ export function isProtectedPath(rawPath: unknown, rawPolicy: unknown, platform: 
 // ---------------------------------------------------------------------------
 
 /** 证据层对每个操作的展示范围独立观测（与分析事实分离）；非数组项退化为空。
- * #10：分析事实只读，证据层的展示范围补充通过此通道传入，再由 readOperations 合并。 */
+ * 分析事实只读，证据层的展示范围补充通过此通道传入，再由 readOperations 合并。 */
 function readOperationScopes(value: unknown): string[][] {
   if (!Array.isArray(value)) return []
   return value.map((entry) => copyStrings(entry)[0])
@@ -854,7 +854,7 @@ function readOperations(value: unknown, operationScopes: string[][] = [], gitEvi
     const action = asString(raw.action)
     if (!action) continue
     const target = readTarget(raw.target)
-    // #10：把分析事实自带的范围与证据层的独立观测合并（顺序与去重同旧的追加语义），
+    // 把分析事实自带的范围与证据层的独立观测合并（顺序与去重同旧的追加语义），
     // 不改写原始事实。
     if (target.kind === 'unknown') {
       for (const known of operationScopes[index] ?? []) {

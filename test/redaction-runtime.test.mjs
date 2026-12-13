@@ -61,7 +61,7 @@ const execute = async (ctx, name, extra = {}) => {
   return settled.results[0].result
 }
 
-test('真实 ToolRuntime Native 遮罩纯字符串，并扣留无法遮罩的值', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
+test('真实 ToolRuntime Native 遮罩纯字符串，并扣留无法遮罩的值', { skip: !runtime && '请安装运行时依赖或设置 DSH_RUNTIME_PATH' }, async t => {
   const ctx = await setup(t)
   register(ctx, 'string_result', secret)
   const clean = await execute(ctx, 'string_result')
@@ -94,7 +94,7 @@ test('真实 ToolRuntime Native 遮罩纯字符串，并扣留无法遮罩的值
   assert.ok(!Object.hasOwn(failed, 'value'))
 })
 
-test('真实 ToolRuntime 组合扣留无法遮罩的替换值', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
+test('真实 ToolRuntime 组合扣留无法遮罩的替换值', { skip: !runtime && '请安装运行时依赖或设置 DSH_RUNTIME_PATH' }, async t => {
   const ctx = await setup(t)
   // 遮罩包裹后置处理器，因此由内层钩子提供被测的替换。
   ctx.on('tools/post-execute', async (exec, _result, next) => {
@@ -116,7 +116,7 @@ test('真实 ToolRuntime 组合扣留无法遮罩的替换值', { skip: !runtime
   assert.ok(!JSON.stringify(constrained).includes(secret))
 })
 
-test('真实 ToolRuntime 扣留不安全的错误结果', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
+test('真实 ToolRuntime 扣留不安全的错误结果', { skip: !runtime && '请安装运行时依赖或设置 DSH_RUNTIME_PATH' }, async t => {
   const ctx = await setup(t)
   register(ctx, 'error_hit', null, { type: 'null' }, { execute: async () => { throw new Error(secret) } })
   const hit = await execute(ctx, 'error_hit')
@@ -136,7 +136,7 @@ test('真实 ToolRuntime 扣留不安全的错误结果', { skip: !runtime && 'I
   assert.ok(!JSON.stringify(unknown).includes('x'.repeat(1000)))
 })
 
-test('真实 ToolRuntime 用固定身份替换不安全的块信息', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
+test('真实 ToolRuntime 用固定身份替换不安全的块信息', { skip: !runtime && '请安装运行时依赖或设置 DSH_RUNTIME_PATH' }, async t => {
   const ctx = await setup(t)
   ctx.on('tools/post-execute', async (exec, _result, next) => {
     const decision = await next()
@@ -160,7 +160,7 @@ test('真实 ToolRuntime 用固定身份替换不安全的块信息', { skip: !r
   assert.deepEqual(unknown.error.info, { name: 'Guardrails', code: 'REDACTED' })
 })
 
-test('真实 ToolRuntime 扣留不安全的 meta', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
+test('真实 ToolRuntime 扣留不安全的 meta', { skip: !runtime && '请安装运行时依赖或设置 DSH_RUNTIME_PATH' }, async t => {
   const ctx = await setup(t)
   register(ctx, 'meta_hit', 'ok', { type: 'string' }, { output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }], presentationMeta: () => ({ token: secret }) } })
   const hit = await execute(ctx, 'meta_hit')
@@ -180,7 +180,7 @@ test('真实 ToolRuntime 扣留不安全的 meta', { skip: !runtime && 'Install 
   assert.match(unknown.content[0].text, /withheld/)
 })
 
-test('真实 ToolRuntime 扣留针对不安全值的内容替换并清洗上下文', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
+test('真实 ToolRuntime 扣留针对不安全值的内容替换并清洗上下文', { skip: !runtime && '请安装运行时依赖或设置 DSH_RUNTIME_PATH' }, async t => {
   const ctx = await setup(t)
   ctx.on('tools/post-execute', async (exec, _result, next) => {
     const decision = await next()
@@ -223,7 +223,7 @@ test('真实 ToolRuntime 扣留针对不安全值的内容替换并清洗上下�
   assert.ok(!JSON.stringify(contexts).includes(secret))
 })
 
-test('当钩子替换失败结果值时，真实 ToolRuntime 以无值结束', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
+test('当钩子替换失败结果值时，真实 ToolRuntime 以无值结束', { skip: !runtime && '请安装运行时依赖或设置 DSH_RUNTIME_PATH' }, async t => {
   const ctx = await setup(t)
   // 另一钩子尝试附加替换值。要么本钩子的
   // 纵深防御，要么运行时自身的拒绝，必须不留下任何值。
@@ -247,7 +247,7 @@ test('当钩子替换失败结果值时，真实 ToolRuntime 以无值结束', {
   assert.ok(!JSON.stringify(defended).includes(secret))
 })
 
-test('真实 ToolRuntime 扣留不安全的工具提供上下文', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
+test('真实 ToolRuntime 扣留不安全的工具提供上下文', { skip: !runtime && '请安装运行时依赖或设置 DSH_RUNTIME_PATH' }, async t => {
   const ctx = await setup(t)
   // 工具结果获得 additionalContexts 的真实途径是围绕派发的包装器。
   ctx.on('tools/execute', async (exec, next) => {
@@ -301,7 +301,7 @@ test('真实 ToolRuntime 扣留不安全的工具提供上下文', { skip: !runt
   assert.match(unknown.content[0].text, /withheld/)
 })
 
-test('真实 ToolRuntime 遮罩推理与工具调用内容，并扣留未知块', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
+test('真实 ToolRuntime 遮罩推理与工具调用内容，并扣留未知块', { skip: !runtime && '请安装运行时依赖或设置 DSH_RUNTIME_PATH' }, async t => {
   const ctx = await setup(t)
   const results = []
   ctx.on('tools/result', (_exec, result) => results.push(result))
@@ -324,7 +324,7 @@ test('真实 ToolRuntime 遮罩推理与工具调用内容，并扣留未知块'
   for (const result of results) assert.ok(!JSON.stringify(result).includes(secret))
 })
 
-test('真实 ToolRuntime 在提升后的扫描边界内接纳真实工具形状', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
+test('真实 ToolRuntime 在提升后的扫描边界内接纳真实工具形状', { skip: !runtime && '请安装运行时依赖或设置 DSH_RUNTIME_PATH' }, async t => {
   const ctx = await setup(t)
   const maskedRender = () => [{ type: 'text', text: `ok ${secret}` }]
   register(ctx, 'large_array', Array.from({ length: 2000 }, () => 'plain'), { type: 'array' }, { output: { schema: { type: 'array' }, render: maskedRender } })
@@ -359,7 +359,7 @@ test('真实 ToolRuntime 在提升后的扫描边界内接纳真实工具形状'
   assert.ok(!JSON.stringify(deepResult).includes(secret))
 })
 
-test('真实 ToolRuntime 在实测基线上投影 presentationMeta', { skip: !runtime && 'Install runtime dependencies and set DSH_RUNTIME_PATH' }, async t => {
+test('真实 ToolRuntime 在实测基线上投影 presentationMeta', { skip: !runtime && '请安装运行时依赖并设置 DSH_RUNTIME_PATH' }, async t => {
   const ctx = await setup(t)
   const counts = { clean: 0, replace: 0 }
   register(ctx, 'meta_clean', 'ok', { type: 'string' }, { output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }], presentationMeta: () => { counts.clean++; return { label: 'public' } } } })
@@ -372,7 +372,7 @@ test('真实 ToolRuntime 在实测基线上投影 presentationMeta', { skip: !ru
   assert.equal(counts.replace, 3)
 })
 
-test('真实 ToolRuntime PTC 桥将程序值与持久内容分离；日志钩子独立运行', { skip: !runtime && 'Install runtime dependencies or set DSH_RUNTIME_PATH' }, async t => {
+test('真实 ToolRuntime PTC 桥将程序值与持久内容分离；日志钩子独立运行', { skip: !runtime && '请安装运行时依赖或设置 DSH_RUNTIME_PATH' }, async t => {
   const ctx = await setup(t, { ptc: true })
   // 0.2.2：PTC 执行是独立的 executor 插件（在上方挂载）。运行时
   // 类在构造时将自己注册为 `ptcRuntime`，并解析该服务。

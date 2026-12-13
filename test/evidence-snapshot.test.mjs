@@ -1,4 +1,4 @@
-// #11：EvidenceSnapshot 形状契约回归。验证 collectEvidence 产出的结构化快照字段齐全、
+// EvidenceSnapshot 形状契约回归。验证 collectEvidence 产出的结构化快照字段齐全、
 // operationScopes 与分析操作索引对齐、裁决证据部分冻结。使用隔离临时 fixture，绝不触碰真实数据。
 
 import assert from 'node:assert/strict'

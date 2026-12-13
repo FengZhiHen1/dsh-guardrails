@@ -1,11 +1,9 @@
-// Replay historical credential text as data. Current execution and policy
-// expectations live in the target suites, with their own evidence fixtures.
+// 把历史凭据文本作为数据回放。当前执行与策略期望在 target 套件中，
+// 各有自己的证据 fixture。
 //
-// Text cases are decided here: every checked case proves the `changed` verdict,
-// the absence of a residual recognizable credential, a consistent `kinds` list,
-// and that non-credential text is preserved. Command cases carry policy
-// expectations that this text-replay script cannot evaluate; their distribution
-// is reported and they are explicitly out of scope.
+// 文本用例在此裁决：每个被检查的用例都证明 `changed` 裁决、无可辨识的残留凭据、
+// 一致的 `kinds` 列表，以及非凭据文本被保留。命令用例携带本文本回放脚本
+// 无法评估的策略期望；只报告其分布，并明确排除在范围之外。
 import { readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -32,7 +30,7 @@ function sameSet(left, right) {
   return a.size === b.size && [...a].every((value) => b.has(value))
 }
 
-/** The recognizers normalize the Bearer keyword casing and collapse its separator. */
+/** 识别器会归一化 Bearer 关键字的大小写并折叠其分隔符。 */
 function normalizeSkeleton(text) {
   return text.replace(/\bbearer\b/gi, 'Bearer').replace(/[ \t]+/g, ' ')
 }
@@ -47,7 +45,7 @@ function isSubsequence(candidate, source) {
   return true
 }
 
-/** Exact credential spans derivable from whitespace tokens, one marker per token. */
+/** 由空白分隔 token 推导出的精确凭据片段，每个 token 一个标记。 */
 function locateFragments(text) {
   const fragments = []
   for (const token of text.split(/\s+/)) {
@@ -82,7 +80,7 @@ function analyzeCase(entry) {
     kindsChecked = true
     if (!sameSet(markerKinds, entry.expectedKinds) || !sameSet(outcome.kinds, entry.expectedKinds)) mismatches.push('kinds')
   } else if (outcome.changed) {
-    // No fixture kind list: require the reported kinds to describe the markers.
+    // 无 fixture 类型清单：要求报告的 kinds 与标记相符。
     kindsChecked = true
     if (!sameSet(markerKinds, outcome.kinds)) mismatches.push('kinds')
   }
@@ -91,14 +89,14 @@ function analyzeCase(entry) {
     if (outcome.text !== entry.text) mismatches.push('not-equal')
     return { ...base, status: 'checked', changed: outcome.changed, verdict: 'strict', kindsChecked, mismatches }
   }
-  // expectedChanged === true: prove no residue, no raw fragment, preserved text.
+  // expectedChanged === true：证明无残留、无原始片段、文本被保留。
   const uncolored = stripAnsi(entry.text)
   const fragments = locateFragments(uncolored)
   if (redactText(outcome.text).changed) mismatches.push('residue')
   if (markerKinds.length > 0) {
     if (outcome.text.length >= uncolored.length) mismatches.push('length')
   } else if (outcome.text !== uncolored) {
-    // The change came from ANSI normalization alone.
+    // 变化仅来自 ANSI 归一化。
     mismatches.push('not-equal')
   }
   for (const fragment of fragments) {
@@ -112,7 +110,7 @@ function analyzeCase(entry) {
     verdict = 'strict'
     if (normalizeSkeleton(removeAll(uncolored, fragments)) !== normalizeSkeleton(stripMarkers(outcome.text))) mismatches.push('noncredential')
   } else if (!isSubsequence(normalizeSkeleton(stripMarkers(outcome.text)), normalizeSkeleton(uncolored))) {
-    // Without exact spans, the masked text must at least be a subsequence of the input.
+    // 没有精确片段时，遮罩后的文本至少必须是输入的子序列。
     mismatches.push('noncredential')
   }
   return { ...base, status: 'checked', changed: outcome.changed, verdict, kindsChecked, mismatches }
