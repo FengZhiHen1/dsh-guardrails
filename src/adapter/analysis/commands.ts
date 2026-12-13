@@ -335,6 +335,19 @@ function psFileCommand(name: string, args: Argv, options: CommandOptions, env: C
       const target = operand()
       paths.push(target)
       patterns[target.index] = option === 'path' && typeof target.value === 'string' && /[*?[]/u.test(target.value)
+      // PowerShell 允许一个路径参数接收逗号分隔的数组；解析器会把数组元素展开成
+      // 连续的非选项 token。删除、读取等以路径为主体的参数必须把这些元素全部计入，
+      // 否则多文件删除会被当成单文件而绕过阈值。写内容类命令的后续位置参数可能是
+      // 内容值，因此只对路径即操作数的动作展开。
+      if (['delete', 'read-content', 'metadata', 'move-source', 'copy-content'].includes(action)) {
+        while (i + 1 < args.length) {
+          const next = args[i + 1]
+          if (typeof next !== 'string' || next.startsWith('-')) break
+          const extra = { value: next, index: ++i }
+          paths.push(extra)
+          patterns[extra.index] = option === 'path' && /[*?[]/u.test(next)
+        }
+      }
     } else if (['destination', 'newname'].includes(option)) destination = operand()
     else if (option === 'recurse')
       recursive =
@@ -368,7 +381,8 @@ function psFileCommand(name: string, args: Argv, options: CommandOptions, env: C
   if (!paths.length) {
     paths = positionals.slice(name === 'select-string' ? 1 : 0, name === 'select-string' ? 2 : 1)
     for (const item of paths) patterns[item.index] = typeof item.value === 'string' && /[*?[]/u.test(item.value)
-    if (action === 'delete' && positionals.length > 1) {
+    // 路径即操作数的动作允许位置参数本身就是逗号路径数组；删除尤其不能只取首项。
+    if (['delete', 'read-content', 'metadata'].includes(action) && name !== 'select-string' && positionals.length > 1) {
       paths = positionals
       for (const item of paths) patterns[item.index] = typeof item.value === 'string' && /[*?[]/u.test(item.value)
     }

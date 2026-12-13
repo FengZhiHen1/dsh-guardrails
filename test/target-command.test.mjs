@@ -50,6 +50,15 @@ test('PowerShell 区分字面量操作数、模式与预览', () => {
   assert.equal(preview.operations[0].target.kind, 'pattern')
 })
 
+test('PowerShell 逗号路径数组的每个元素都计入目标', () => {
+  const removed = command('Remove-Item', ['-LiteralPath', 'a.txt', 'b.txt', 'c.txt'], { powershell: true })
+  assert.deepEqual(removed.operations[0].target, { kind: 'exact', paths: ['a.txt', 'b.txt', 'c.txt'] })
+  const read = command('Get-Content', ['-LiteralPath', 'a.txt', 'b.txt'], { powershell: true })
+  assert.deepEqual(read.operations[0].target, { kind: 'exact', paths: ['a.txt', 'b.txt'] })
+  const positionalRead = command('Get-Content', ['a.txt', 'b.txt'], { powershell: true })
+  assert.deepEqual(positionalRead.operations[0].target, { kind: 'exact', paths: ['a.txt', 'b.txt'] })
+})
+
 test('存储 cmdlet 将选择器报告为证据请求并遵循预览', () => {
   const unit = { powershell: true, context: { domain: 'host', platform: 'win32', cwd: 'C:\\fixture' } }
   const operation = command('Clear-Disk', ['-Number', '0'], unit).operations[0]
