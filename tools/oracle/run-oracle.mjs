@@ -115,7 +115,7 @@ async function countEntries(target) {
     for (const entry of entries) {
       const child = join(dir, entry.name)
       if (entry.isDirectory()) stack.push(child)
-      else total += 1 // file or symlink leaf
+      else total += 1 // 文件或符号链接叶子
     }
   }
   return total
