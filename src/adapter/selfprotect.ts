@@ -1,5 +1,4 @@
-// selfprotect — 归类一个会削弱、禁用、移除或替换 dsh-guardrails 自身的 `plugin_manager` 工具调用
-// （Issue #9 阶段 B：最小自保护）。
+// selfprotect — 归类一个会削弱、禁用、移除或替换 dsh-guardrails 自身的 `plugin_manager` 工具调用。
 //
 // 范围刻意保持狭窄且纯粹：本模块只判定一个 `plugin_manager` 调用是否为削弱 GUARDRAILS 的操作，
 // 并对其加以描述。它不执行 I/O、不读取配置，也不持有 DSH 运行时对象，因此可直接进行单元测试，
@@ -22,7 +21,7 @@
 //   - 所有只读动作：list_plugins / list_bundles / list_version_exemptions
 //   - 启用开关：enabled !== false 的 set_plugin / set_bundle
 //   - 目标为无关插件 / bundle 的任何操作
-//   - set_version_exemption（本最小阶段不在范围内）
+//   - set_version_exemption（不在本模块范围内）
 
 import { SELFPROTECT_RULE_ID, type Scope } from '../core/decision.js'
 

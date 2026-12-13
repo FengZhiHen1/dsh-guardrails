@@ -50,7 +50,7 @@ interface PolicyLike {
   alwaysAsk?: unknown
 }
 
-/** 一次有界询问得到的插件自有授予结果（显式判别联合：#15 显式状态）。 */
+/** 一次有界询问得到的插件自有授予结果（显式判别联合）。 */
 type Grant = { granted: true; channel: string; policy: string } | { granted: false; reason: string }
 
 /** 询问通道的原始结果（尚未附加渠道/策略名，由 askVia* 归一为 Grant）。 */
@@ -654,7 +654,7 @@ export function installGate(
   }
 
   /**
-   * 最小自保护。会削弱、禁用、移除或替换 dsh-guardrails 自身的 `plugin_manager` 调用
+   * 自保护。会削弱、禁用、移除或替换 dsh-guardrails 自身的 `plugin_manager` 调用
    * 在此解析，位于分析流水线之前，且独立于所有配置开关：
    *   - 存在人类通道 → 一次有界的一次性确认；只有 `allowed-once` 才释放这一次调用；
    *   - 无人类通道（无头 / 委派 / approval 为 `never` 且 alwaysAsk 关闭）→ 以既有 APPROVAL_*

@@ -1,7 +1,6 @@
-// Git 只读探测的共享基础设施（#12）。
+// Git 只读探测的共享基础设施。
 //
-// 所有证据/Git 探测调用点共用同一套环境净化与超时推导，避免在多处重复实现（曾散落于
-// git-evidence / disposable-evidence / evidence/git-proof / evidence/identity / evidence/inventory）。
+// 所有证据/Git 探测调用点共用同一套环境净化与超时推导，避免在多处重复实现。
 // 只读约束：净化继承的 GIT_* 覆盖、禁用终端提示与惰性拉取、禁用系统属性；绝不在日志打印环境。
 // 该模块只提供纯工具，不自行执行命令，也不放宽任何调用点的只读限制。
 
@@ -42,7 +41,7 @@ export function gitTimeoutRemaining(
 
 /** 只读调用一次 `git`（argv 由调用方给出，必须是只读子命令），返回归一化后的 stdout 字符串。
  * 失败的退出码/超时/取消由 `execFile` 以异常抛出，调用方各自映射为其探测结果语义（不吞错）。
- * 集中此处，避免各探测模块重复 `execFile` 启动样板（#12）。 */
+ * 集中此处，避免各探测模块重复 `execFile` 启动样板。 */
 export async function runGitCli(
   argv: string[],
   options: { timeout: number; maxBuffer?: number; signal?: AbortSignal; env?: NodeJS.ProcessEnv },
@@ -63,7 +62,7 @@ function probeErrorCode(error: unknown): unknown {
 
 /** `name` 在 `cwd` 中是否为 ref（分支/标签/提交）：只读 `rev-parse --verify --quiet`。
  * 解析为提交（退出 0 且有输出）→ `{state:'ref'}`；不解析（退出 1/空输出）→ `{state:'not-ref'}`；
- * 真实失败或错过截止时间 → `{state:'unknown'}`（失败关闭）。集中此只读探测（#12）。 */
+ * 真实失败或错过截止时间 → `{state:'unknown'}`（失败关闭）。集中此只读探测。 */
 export async function checkoutRefState({
   cwd,
   name,

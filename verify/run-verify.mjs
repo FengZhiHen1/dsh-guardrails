@@ -1,5 +1,5 @@
-// Source verification never starts a DSH instance or changes a deployment HOME.
-// Live activation, UI and startup evidence are recorded separately.
+// 源码验证从不启动 DSH 实例，也不改动部署 HOME。
+// 实时激活、UI 与启动证据另行记录。
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
@@ -17,14 +17,14 @@ async function syntax(directory) {
   for (const entry of await readdir(path.join(root, directory), { withFileTypes: true })) {
     const relative = path.join(directory, entry.name)
     if (entry.isDirectory()) await syntax(relative)
-    // TypeScript sources (.ts) are validated by `pnpm typecheck` (tsc): `node --check`
-    // cannot parse them. Only emitted/hand-written JavaScript is syntax-checked here.
+    // TypeScript 源码（.ts）由 `pnpm typecheck`（tsc）校验：`node --check`
+    // 无法解析它们。这里只对已产出/手写的 JavaScript 做语法检查。
     else if (/\.(?:mjs|js)$/.test(entry.name)) run(['--check', relative])
   }
 }
 
-/** Run one test group, echo its output, and return the parsed `tests N` count.
- * A missing count or a zero count is a failure (fail-closed). */
+/** 运行一个测试组，回显其输出，并返回解析到的 `tests N` 计数。
+ * 缺失计数或计数为零都算失败（fail-closed）。 */
 function runGroup(label, files) {
   const result = spawnSync(process.execPath, ['--test', ...files], { cwd: root, encoding: 'utf8', timeout: 300000 })
   if (result.error) throw result.error
@@ -46,12 +46,12 @@ function runGroup(label, files) {
   return count
 }
 
-// Root entry is TypeScript (index.ts) and is validated by `pnpm typecheck` (tsc);
-// `node --check` cannot parse it, so only the legacy JavaScript tree is checked here.
+// 根入口是 TypeScript（index.ts），由 `pnpm typecheck`（tsc）校验；
+// `node --check` 无法解析它，因此这里只检查遗留的 JavaScript 树。
 await syntax('src')
-// The test suites import the compiled bundle from dist/; building it is a prerequisite
-// (the `verify` npm script runs `build` first). Fail closed rather than reporting a
-// confusing module-not-found for every suite.
+// 测试套件从 dist/ 导入编译后的 bundle；构建它是前置条件
+// （`verify` npm 脚本会先跑 `build`）。fail-closed，避免为每个套件报出
+// 令人困惑的 module-not-found。
 if (!existsSync(path.join(root, 'dist', 'index.js'))) {
   failures += 1
   console.error('dist/index.js is missing; run `pnpm build` before `pnpm verify`.')

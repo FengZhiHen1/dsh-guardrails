@@ -53,17 +53,17 @@ test.after(() => analyzer.dispose())
 // 可用性探测决定具名跳过；探测本身即是断言，
 // 即纯计算单元不产生删除事实。
 let pythonReady = false
-let pythonSkipReason = 'python runtime unavailable (set DSH_GUARDRAILS_PYTHON)'
+let pythonSkipReason = 'python 运行时不可用（可设置 DSH_GUARDRAILS_PYTHON）'
 test.before(async () => {
   const { env, facts } = makeEnv()
   await analyzer.analyze(unit('python', 'x = 1 + 2\n'), env)
   const absent = gaps(facts).some(g => g.kind === 'no-python-runtime')
   pythonReady = !absent
-  if (!pythonReady) pythonSkipReason = 'no probed python runtime (tried explicit, python3, py -3, uv-managed)'
+  if (!pythonReady) pythonSkipReason = '未探测到 python 运行时（已尝试显式、python3、py -3、uv 管理）'
 })
 
 let typescriptReady = false
-let typescriptSkipReason = 'typescript dependency not resolvable'
+let typescriptSkipReason = 'typescript 依赖无法解析'
 try {
   createRequire(new URL('../package.json', import.meta.url))('typescript')
   typescriptReady = true

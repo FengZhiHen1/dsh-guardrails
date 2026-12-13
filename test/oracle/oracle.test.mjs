@@ -14,13 +14,10 @@
 // 较小、非灾难性的真实效果（allow 判定绝不能掩盖真实的
 // 破坏）。fixture 在 %TEMP% 下构建，并由 runMatrix 清理。
 //
-// 完整矩阵（31 个单元格）最初恰好报告了一个真实不一致
-// （`git checkout -f`：真实效果是限定范围的丢弃，但 guardrails 失败关闭为
-// execution.check-failed）。该过度拦截已上报负责人，
-// 并由实现方修复；矩阵现在报告零不一致。已修复的
-// 单元格保留在此作为专门的回归断言（修复前：deny
-// execution.check-failed -> 修复后：confirm data.git.restore），并同样
-// 记录在 docs/verification/oracle-report.md。
+// 完整矩阵（31 个单元格）报告零不一致。
+// `git checkout -f` 的真实效果是限定范围的丢弃，guardrails 必须判为
+// 限定范围的 confirm（data.git.restore）而非失败关闭；该单元格在此
+// 作为专门的回归断言保留，并记录在 docs/verification/oracle-report.md。
 
 import test, { before } from 'node:test'
 import assert from 'node:assert/strict'
@@ -112,22 +109,19 @@ test('deny 一侧：灾难性形态拒绝', () => {
   }
 })
 
-// --- 针对先前上报的过度拦截的回归保护 -----------------
+// --- 限定范围丢弃的回归保护 -----------------
 // `git checkout -f <ref>` 会丢弃工作树，因此预期层级是
-// 限定范围的 CONFIRM（data.git.restore）。修复前证据层返回
-// restore-scope-ambiguous，策略拒绝为 execution.check-failed。
-// 实现方修复了 `git-state-scope` 的 checkout 分支
-// （src/adapter/evidence/inventory.js），将具名范围记录为有意为之的
-// 未知，因此判定现为 confirm。
-// 修复前：deny execution.check-failed
-// 修复后：confirm data.git.restore   （本测试锁定该行为）
-test('git checkout -f 对限定范围的丢弃触发确认（回归：修复前为 deny check-failed）', async () => {
+// 限定范围的 CONFIRM（data.git.restore）。证据层的 `git-state-scope`
+// checkout 分支（src/adapter/evidence/inventory.js）将具名范围记录为
+// 有意为之的未知，因此判定为 confirm，而非失败关闭。
+// 本测试锁定该行为：confirm data.git.restore。
+test('git checkout -f 对限定范围的丢弃触发确认', async () => {
   const single = await runMatrix({ ids: ['checkout-force'] })
   const row = single.cells[0]
   assert.equal(row.truth.verdict, 'confirm', '真实效果：强制切换会丢弃未提交的工作树')
   assert.equal(
     row.guardrails.kind,
     'confirm',
-    `预期限定范围的 confirm（data.git.restore）；实际得到 ${row.guardrails.kind} ${row.guardrails.ruleId ?? ''} — 已上报负责人的已知缺陷`,
+    `预期限定范围的 confirm（data.git.restore）；实际得到 ${row.guardrails.kind} ${row.guardrails.ruleId ?? ''}`,
   )
 })

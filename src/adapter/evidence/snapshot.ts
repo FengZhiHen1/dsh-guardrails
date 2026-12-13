@@ -1,4 +1,4 @@
-// 证据快照装配与冻结（#11）：从 evidence/index 抽离的纯装配逻辑——把盘存状态与分析事实
+// 证据快照装配与冻结：纯装配逻辑——把盘存状态与分析事实
 // 组装成只读的结构化 EvidenceSnapshot。纯函数、无 I/O（finalizeInventory 只读累积状态）。
 
 import { finalizeInventory } from './inventory.js'
@@ -38,8 +38,8 @@ function freezeEvidenceSnapshot(snapshot: EvidenceSnapshot): void {
 }
 
 /**
- * 把盘存状态与分析事实组装成只读的结构化证据快照（#11：单一快照装配点，降低 collect 耦合）。
- * 证据层拥有的裁决/展示数据在此冻结；分析事实由 #10 只读契约保护，不在本轮冻结。
+ * 把盘存状态与分析事实组装成只读的结构化证据快照（单一快照装配点，降低 collect 耦合）。
+ * 证据层拥有的裁决/展示数据在此冻结；分析事实由只读契约保护，不在此冻结。
  */
 export function assembleEvidenceSnapshot(
   state: InventoryState,

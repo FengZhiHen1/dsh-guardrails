@@ -1,17 +1,17 @@
-// Native plugin configuration: edit exact files, save once, then confirm acceptance.
-// DSH owns navigation, accepted values, revisions, persistence and theme.
+// 原生插件配置：编辑精确文件，一次保存，然后确认接收。
+// 导航、已接收值、修订、持久化与主题均由 DSH 掌管。
 window.__ModuleLoader__.load({
   id: 'dsh-guardrails',
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    // Copy the host settings form's field and save geometry; only --dsw-alias-* and
-    // official design tokens are shared. Harness Client packages are internal shell
-    // build inputs without a plugin support contract, so this bundle must not require them.
+    // 复制宿主设置表单的字段与保存几何；只共享 --dsw-alias-* 与
+    // 官方设计 token。Harness Client 包是没有插件支持契约的内部 shell
+    // 构建输入，因此本 bundle 不得 require 它们。
     function SaveButton({ children, ...rest }) {
       return h('button', { type: 'button', className: 'gr-save', ...rest }, children)
     }
-    // Copy the host info glyph; the disclosure itself stays a native button.
+    // 复制宿主 info 图标；折叠控件本身仍是原生 button。
     function InfoIcon() {
       return h('svg', { width: 12, height: 12, viewBox: '0 0 14 14', fill: 'none', 'aria-hidden': 'true' },
         h('path', { d: 'M12.5757 7.00012C12.5757 3.92085 10.0794 1.42463 7.00012 1.42456C3.9208 1.42456 1.42456 3.9208 1.42456 7.00012C1.42463 10.0794 3.92085 12.5757 7.00012 12.5757C10.0793 12.5756 12.5756 10.0793 12.5757 7.00012ZM13.8002 7.00012C13.8001 10.7559 10.7559 13.8001 7.00012 13.8002C3.2443 13.8002 0.199291 10.7559 0.199219 7.00012C0.199219 3.24426 3.24426 0.199219 7.00012 0.199219C10.7559 0.199291 13.8002 3.2443 13.8002 7.00012Z', fill: 'currentColor' }),
@@ -140,7 +140,7 @@ window.__ModuleLoader__.load({
 .gr-settings details{font-size:12px;color:var(--dsw-alias-label-secondary);line-height:1.5}
 .gr-settings summary{cursor:pointer;padding:4px 0;width:fit-content}
 `
-    // Defensive: a served section can lag the schema, so never assume field shapes.
+    // 防御性：送达的 section 可能落后于 schema，因此绝不要假设字段形状。
     function toDraft(value) {
       const files = Array.isArray(value?.sensitiveFiles) ? value.sensitiveFiles.filter(entry => typeof entry === 'string') : []
       const builtin = typeof value?.builtinSensitiveAsk === 'boolean' ? value.builtinSensitiveAsk : true
@@ -194,8 +194,7 @@ window.__ModuleLoader__.load({
         setEdit(previous => ({ revision: previous?.revision ?? snapshot.revision, draft: { ...(previous?.draft ?? baseline), [key]: value } }))
         setOutcome('idle')
       }
-      // Selecting a preset resets the pack toggles to that preset's own defaults; the
-      // user may then toggle individual packs.
+      // 选择预设会把领域包开关重置为该预设自己的默认值；用户随后可逐个切换包。
       function changePreset(preset) {
         const defaults = PRESET_PACK_DEFAULTS[preset] ?? []
         setEdit(previous => {
@@ -222,7 +221,7 @@ window.__ModuleLoader__.load({
           const accepted = await form.mutate(Object.entries(parsed.value).map(([key, value]) => ({ op: 'set', path: [key], value })), edit.revision)
           if (mounted.current) { setOutcome(accepted ? 'idle' : 'failed'); if (accepted) setEdit(null) }
         } catch (error) {
-          // Transport diagnostics may contain config values; show only safe localized feedback.
+          // 传输层诊断可能含配置值；只显示安全的本地化反馈。
           if (mounted.current) setOutcome('failed')
         }
         finally { busy.current = false }
@@ -292,16 +291,16 @@ window.__ModuleLoader__.load({
           outcome === 'failed' ? h('p', { role: 'status', className: 'gr-failed' }, t('failed')) : null,
           h(SaveButton, { type: 'submit', disabled: locked || !dirty || Boolean(parsed.error) }, t(outcome === 'saving' ? 'saving' : 'save'))))
     }
-    // Guardrails asks its own one-shot question; only that approval-shaped request
-    // becomes the shared decision card, and every other interaction keeps its renderer.
+    // Guardrails 发起自己的一次性询问；只有这种 approval 形状的请求
+    // 会变成共享决策卡，其他任何交互保留其原有渲染器。
     function selectGuardrailsApproval(pendingInteraction) {
       if (pendingInteraction?.kind !== 'question' || pendingInteraction.questions?.length !== 1) return null
       const item = pendingInteraction.questions[0]
       if (item?.id !== 'guardrails-confirm' || item.intent?.kind !== 'approval') return null
       return { pending: pendingInteraction, item, intent: item.intent }
     }
-    // Native-looking fallback only for a client without the shared factory; it copies the
-    // card geometry from tokens and never leaves the pending question unrendered.
+    // 仅用于没有共享 factory 的客户端的外观原生回退；它从 token 复制
+    // 卡片几何，且绝不让待处理问题处于未渲染状态。
     const approvalCss = `
 .gr-approval{box-sizing:border-box;width:100%;min-width:0;font:inherit;color:var(--dsw-alias-label-primary)}
 .gr-approval-card{display:flex;flex-direction:column;gap:8px;padding:12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-3)}
@@ -316,17 +315,17 @@ window.__ModuleLoader__.load({
 `
     function GuardrailsApproval(props) {
       const { matched, resolveText, renderFactorySlot, t } = props
-      // The selector guarantees the shape; the values stay defensive because a stale
-      // served question may omit display copy or the answer channel.
+      // 选择器保证形状；值仍保持防御性，因为过期的
+      // 送达问题可能缺少展示文案或应答通道。
       const { pending, item, intent } = matched
-      // A closed channel rejects the answer; the card is already settled then, so the
-      // expected refusal must not surface as an unhandled rejection.
+      // 已关闭的通道会拒绝应答；此时卡片已定局，因此
+      // 预期的拒绝不得以未处理的 rejection 形式浮出。
       const answer = label => {
         try {
           const settled = pending.answer({ answers: [{ id: item.id, selected: [label] }] })
           if (settled && typeof settled.catch === 'function') settled.catch(() => {})
         } catch (error) {
-          // The pending question left the registry before this click; nothing to answer.
+          // 待处理问题在本次点击之前已离开注册表；无需应答。
         }
       }
       const copy = (text, fallback) => typeof resolveText === 'function' ? resolveText(text) : fallback
@@ -343,8 +342,8 @@ window.__ModuleLoader__.load({
         return text ?? fallback
       }
       const disabled = !canAnswer()
-      // The framework always injects the factory, so its own miss renders this card as a
-      // fallback; a client without the factory renders it directly. Never a blank slot.
+      // 框架总会注入 factory，因此其自身缺失也会把本卡渲染为
+      // 回退；没有 factory 的客户端则直接渲染它。绝不出现空白 slot。
       const renderMinimalCard = () => h('div', { className: 'gr-approval', 'data-approval-key': pending.key },
         h('style', null, approvalCss),
         h('div', { className: 'gr-approval-card' },

@@ -1,5 +1,7 @@
 # guardrails 差分 Oracle 验证报告
 
+> **历史快照，非当前事实。** 本文件是特定提交上的验证证据记录，行为结论只反映当时实现（源码现已迁移到 TypeScript，文件名为 `.ts`）；当前验收证据以 `pnpm verify`/`pnpm test` 与最新验证记录为准，设计见 [dsh-guardrails 文档入口](../README.md) 与目标契约文档。正文按原文保留，不再续写更正。
+
 ## 目的
 
 用**差分 oracle** 检验 `dsh-guardrails` 的判定与真实 git/文件系统效果是否一致：

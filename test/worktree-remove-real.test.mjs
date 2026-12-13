@@ -1,4 +1,4 @@
-// R-06（#8/#11）：git worktree remove 的真实隔离 fixture 端到端分档。
+// R-06：git worktree remove 的真实隔离 fixture 端到端分档。
 // 在临时目录内建真实仓库 + 链接 worktree，验证：干净可移除（count）、脏树拒绝、
 // detached HEAD 拒绝、主 worktree 拒绝。仅只读探测，绝不对真实用户仓库执行破坏性操作。
 

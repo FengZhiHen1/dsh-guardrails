@@ -132,9 +132,9 @@ export interface InventoryState {
   hostVersions: string[][]
   stoppedAtThreshold: boolean
   failed: boolean
-  /** 证据层对单个操作的展示范围补充，按操作对象身份映射；只读观测，不改写分析事实本身（#10）。 */
+  /** 证据层对单个操作的展示范围补充，按操作对象身份映射；只读观测，不改写分析事实本身。 */
   operationScopes: WeakMap<object, string[]>
-  /** 证据层标记“git 证据已定范围”的操作；只读观测，不改写分析事实本身（#10）。 */
+  /** 证据层标记“git 证据已定范围”的操作；只读观测，不改写分析事实本身。 */
   gitEvidenceOps: WeakSet<object>
 }
 
@@ -196,7 +196,7 @@ export interface EvidenceGitRisk {
 }
 
 /**
- * 一次取证的结构化快照（#11）：供风险裁决消费的只读结果。
+ * 一次取证的结构化快照：供风险裁决消费的只读结果。
  *
  * 区分“裁决证据”（operations / inventory / identities / protectedHits / 逐操作观测）与
  * “仅显示或转发”的信息（exemptions / issues / 凭据标志）。分析状态与缺口原样转发。
