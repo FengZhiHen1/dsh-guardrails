@@ -21,7 +21,8 @@
 | [规则覆盖基线](technical-details/规则覆盖基线.md) | 按领域的既有覆盖、参考新增候选与迁移优先级（表驱动语料入口） |
 | [决策记录](decisions/) | 决策原文与理由，取代关系见本页指针 |
 | [验证记录](verification/) | 按时间归档的证据 |
-| [TODO](TODO.md) | 设计、实施与验收待办 |
+
+> 未完成事项与验收跟踪以 **GitHub Issues** 为唯一权威（<https://github.com/FengZhiHen1/dsh-guardrails/issues>），本仓库不维护第二套任务清单。
 
 ## 历史章节索引
 
