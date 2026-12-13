@@ -19,6 +19,10 @@
 // infisical）使用相同的远程删除契约。
 
 import type { Argv, CommandOptions, RemoteCommandEnv, RemoteHandler } from './command-types.js'
+import {
+  PULUMI_BOOL_FLAGS as PULUMI_BOOL_FLAGS_LIST,
+  PULUMI_VALUE_FLAGS as PULUMI_VALUE_FLAGS_LIST,
+} from './flags-data.js'
 
 /** 字面量 argv 词转小写；当该词是动态或缺失时返回 ''。 */
 function lowerWord(value: string | null | undefined): string {
@@ -2075,38 +2079,8 @@ function bqCommand(args: Argv, options: CommandOptions, env: RemoteCommandEnv) {
   return true
 }
 
-const PULUMI_VALUE_FLAGS = new Set([
-  '-s',
-  '--stack',
-  '--cwd',
-  '-C',
-  '--color',
-  '--logfile',
-  '--logflow',
-  '--logtostderr',
-  '--logverbose',
-  '--profiling',
-  '--otel',
-  '--tracing',
-])
-const PULUMI_BOOL_FLAGS = new Set([
-  '-y',
-  '--yes',
-  '-f',
-  '--force',
-  '--preserve-config',
-  '--remove',
-  '--non-interactive',
-  '--json',
-  '-v',
-  '--verbose',
-  '-d',
-  '--debug',
-  '-t',
-  '--trace',
-  '-h',
-  '--help',
-])
+const PULUMI_VALUE_FLAGS = new Set<string>(PULUMI_VALUE_FLAGS_LIST)
+const PULUMI_BOOL_FLAGS = new Set<string>(PULUMI_BOOL_FLAGS_LIST)
 
 /** `pulumi stack rm [stack]` 移除该 stack 及其历史；stack 可由
  * `-s/--stack` 或位置操作数指定。`pulumi stack ls` 保持放行。 */

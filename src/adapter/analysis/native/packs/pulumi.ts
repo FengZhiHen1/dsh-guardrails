@@ -1,52 +1,19 @@
-// Pulumi 规则包。`pulumi stack rm [stack]` 以声明式表达，标志表与既有
-// `pulumiCommand` 相同，使操作数角色保持一致。动态操作数与未建模标志通过
-// `createPulumiAnalyzer` 委托给既有的受信任处理器。
+// Pulumi 规则包。`pulumi stack rm [stack]` 以声明式表达，选项清单取自共享标志数据，
+// 与远程处理器的操作数遍历保持一致。动态操作数与未建模标志通过 `createPulumiAnalyzer`
+// 委托给 commands-remote.ts 中的受信任处理器。
 //
 // 本规则包是 pulumi 的生产前门；非命中形态回退到该处理器。`native.pulumi.destroy`
-// 与 `native.pulumi.state-delete` 是相对基础覆盖的**增量检测**：它们建模既有处理器
+// 与 `native.pulumi.state-delete` 是相对基础覆盖的**增量检测**：它们建模基础处理器
 // 未覆盖的破坏性形态，仅在 Pulumi 领域包启用（如 Extended 预设）时生效；包停用后
 // 这些形态回到基础处理器的既有行为（不产出事实、放行），默认覆盖不受影响。
 
 import type { CommandRule, Pack, PolicyRule, SemanticAnalyzer } from '../types.js'
 import { delegateRemote } from './delegate.js'
+import { PULUMI_BOOL_FLAGS, PULUMI_VALUE_FLAGS } from '../../flags-data.js'
 
 const DIALECTS = ['posix', 'powershell', 'cmd', 'unknown'] as const
-// 逐字照抄自 commands-remote.js，使声明式操作数遍历对同一 argv 与
-// `skipGlobalFlags`/`collectNames` 一致。
-const PULUMI_VALUE_FLAGS = [
-  '-s',
-  '--stack',
-  '--cwd',
-  '-C',
-  '--color',
-  '--logfile',
-  '--logflow',
-  '--logtostderr',
-  '--logverbose',
-  '--profiling',
-  '--otel',
-  '--tracing',
-] as const
-const PULUMI_BOOL_FLAGS = [
-  '-y',
-  '--yes',
-  '-f',
-  '--force',
-  '--preserve-config',
-  '--remove',
-  '--non-interactive',
-  '--json',
-  '-v',
-  '--verbose',
-  '-d',
-  '--debug',
-  '-t',
-  '--trace',
-  '-h',
-  '--help',
-] as const
-// 全局选项（子命令之前）与操作数选项（子命令之后）解析规则相同：从同一组基表派生，
-// 避免重复参数定义。基表逐字对齐遗留 `collectNames` 的已知选项。
+// 全局选项（子命令之前）与操作数选项（子命令之后）解析规则相同：从共享标志清单派生，
+// 与远程处理器的已知选项保持一致。
 function baseFlags(): { valueFlags: string[]; boolFlags: string[] } {
   return { valueFlags: [...PULUMI_VALUE_FLAGS], boolFlags: [...PULUMI_BOOL_FLAGS] }
 }
@@ -69,10 +36,8 @@ const rules: CommandRule[] = [
     dialect: [...DIALECTS],
     match: {
       subcommands: ['stack', 'rm'],
-      // 标志区分大小写比较，以镜像遗留 `collectNames`（其 `flagName` 只对长
-      // `--flag` 拼写做小写化，因此像 `-Y` 这样的大写短标志在那里是未知选项）。
-      // 因此大写标志留给被委托的处理器，它复现遗留的静默——绝不产生有分歧的
-      // 声明式命中。
+      // 标志逐字区分大小写：只有共享清单里的小写拼写算已知标志，其它大小写形态交由
+      // 被委托的处理器处理，声明式规则不静默改写其语义。
       caseInsensitiveFlags: false,
       caseInsensitiveTokens: true,
       globalFlags: baseFlags(),
