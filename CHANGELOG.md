@@ -6,7 +6,8 @@
 
 ### 新增
 
-- 设置页提供 Minimal、Standard 和 Extended 三种预设。Standard 保留原有默认防护。Minimal 关闭可选检测，仍保留灾难性操作拒绝、必检故障处理和受保护凭据检查。Terraform 和 Pulumi 开关目前可保存，尚不影响判定。
+- 设置页提供 Minimal、Standard 和 Extended 三种预设。Standard 保留原有默认防护。Minimal 关闭可选检测，仍保留灾难性操作拒绝、必检故障处理和受保护凭据检查。
+- Extended 默认启用 Terraform 和 Pulumi 的额外检查，对 `terraform state push`、`pulumi destroy` 和 `pulumi state delete` 请求确认。可单独切换，保存后从下次调用起生效。关闭额外检查仍保留原有防护。
 - 会话关闭常规审批时，插件默认通过可用的问答通道请求一次确认。可用 `alwaysAsk` 关闭这条补充通道。拒绝、审批不可用和委派会话分别给出原因。
 - 确认卡按界面语言显示操作摘要和影响范围。长列表只展示摘要，确认只对该次调用有效。
 - 补充对隧道和传输工具、归档内删除、分区工具、云服务和数据库删除、WSL 与远端脚本的识别。
