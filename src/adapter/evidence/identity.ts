@@ -16,17 +16,10 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { Stats } from 'node:fs'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
-import { createGitEnvironment } from './git-runner.js'
+import { createGitEnvironment, runGitProbe, type GitRun } from './git-runner.js'
 import { readChunksToEof } from '../mount-boundary.js'
 import { matchWindowsDevice, observeWindowsDevices, type WindowsInventory } from '../windows-devices.js'
 import { comparable } from './internal.js'
-
-const runFile = promisify(execFile)
-
-/** 注入的 git runner（测试用）。 */
-type GitRun = (argv: string[], options: { timeout: number }) => Promise<{ stdout?: unknown }>
 
 /** metadataProbe 的结果：known 并带 realpath+stat，或显式的 unknown code。 */
 type MetadataResult = { state: 'known'; path: string; stat: Stats } | { state: 'unknown'; code: string }
@@ -149,7 +142,8 @@ function gitEnvironment(): NodeJS.ProcessEnv {
 /**
  * 对 `cwd` 的真实 Git 公共目录（跨 worktree 共享的仓库主体）进行有界只读探测。
  * 返回绝对真实路径；当没有仓库、Git 不可用、探测超时或答案无法校验时返回 null。
- * `run` 注入受控的探测 runner（测试用）；它接收 argv。
+ * `run` 注入受控的探测 runner（测试用）；经共享 `runGitProbe` 执行，两条路径共享同一
+ * 有界/取消/输出上限语义，本探测以 5 秒为预算上限。
  */
 export async function gitCommonDir({
   cwd,
@@ -159,30 +153,21 @@ export async function gitCommonDir({
 }: { cwd?: string; signal?: AbortSignal; deadlineAt?: number; run?: GitRun } = {}): Promise<string | null> {
   if (!withinDeadline(deadlineAt)) return null
   const argv = ['-C', cwd as string, 'rev-parse', '--path-format=absolute', '--git-common-dir']
-  try {
-    let stdout
-    if (typeof run === 'function') {
-      stdout = (await run(argv, { timeout: 5_000 })).stdout
-    } else {
-      ;({ stdout } = await runFile('git', argv, {
-        shell: false,
-        windowsHide: true,
-        timeout: Math.max(
-          1,
-          Math.min(Number.isFinite(deadlineAt) ? (deadlineAt as number) - Date.now() : 5_000, 5_000),
-        ),
-        maxBuffer: 32768,
-        signal,
-        env: gitEnvironment(),
-      }))
-    }
-    const result = await metadataProbe(String(stdout).trim(), { signal })
-    return result.state === 'known' && result.stat.isDirectory() ? result.path : null
-  } catch (error) {
-    if (signal?.aborted) throw signal.reason ?? error
-    // 无仓库 / Git 不可用 / 预算耗尽：unknown，绝不成为身份。
-    return null
-  }
+  const probe = await runGitProbe(argv, {
+    deadlineAt,
+    signal,
+    run,
+    timeoutCapMs: 5_000,
+    maxBuffer: 32768,
+    env: gitEnvironment(),
+  })
+  // 失败/超时/无法解析的异常输出：无仓库、Git 不可用或预算耗尽，一律 null，绝不成为身份。
+  if (!probe.ok) return null
+  const directory = probe.stdout.trim()
+  if (!path.isAbsolute(directory)) return null
+  const result = await metadataProbe(directory, { signal })
+  signal?.throwIfAborted()
+  return withinDeadline(deadlineAt) && result.state === 'known' && result.stat.isDirectory() ? result.path : null
 }
 
 /** Windows 设备命名空间路径指向物理磁盘或卷，而非某个条目。 */

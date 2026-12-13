@@ -1,6 +1,6 @@
-// 原生规则包基础设施（Issue #6 阶段 1）：注册表校验、
+// 原生规则包基础设施：注册表校验、
 // 声明式匹配的正/负用例，以及三职责
-// 契约。纯增量——此处不触碰生产派发器。
+// 契约。此处不触碰生产派发器。
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -13,7 +13,7 @@ import {
   matchDeclarative,
   terraformPack,
   pulumiPack,
-  createPilotRegistry,
+  createNativeRegistry,
 } from '../dist/src/adapter/analysis/native/index.js'
 
 const DIALECTS = ['posix', 'powershell', 'cmd', 'unknown']
@@ -47,10 +47,10 @@ test('稳定 id 接受 <pack>.<rule> 并拒绝畸形 id', () => {
   assert.equal(isStableId(42), false)
 })
 
-// --- 注册表：pilot 干净注册 ------------------------------------
+// --- 注册表：原生干净注册 ------------------------------------
 
-test('pilot 注册表注册 Terraform 与 Pulumi 规则包', () => {
-  const registry = createPilotRegistry()
+test('原生注册表注册 Terraform 与 Pulumi 规则包', () => {
+  const registry = createNativeRegistry()
   assert.equal(registry.list().length, 2)
   const ids = registry.ids()
   assert.ok(ids.includes('native.terraform.destroy'))

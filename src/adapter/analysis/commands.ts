@@ -2,7 +2,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { resolveCmdText } from './cmd.js'
 import { resolveRemoteCommand } from './commands-remote.js'
-import { matchPilotCommand } from './native/dispatch.js'
+import { matchNativeCommand } from './native/dispatch.js'
 import type { Argv, CommandContext, CommandEnv, CommandOptions, Operand, ResolveUnit } from './command-types.js'
 
 const deleting = new Set(['rm', 'rmdir', 'unlink', 'mv'])
@@ -908,7 +908,7 @@ const RSYNC_DELETE_FLAGS = new Set([
   '--delete-missing-args',
 ])
 
-// DSR-031 第二轮 A：`host:path` / `user@host:path` / `[ipv6]:path` 是远程
+// `host:path` / `user@host:path` / `[ipv6]:path` 是远程
 // 目标；Windows 盘符路径（`C:\...`、`C:/...`）保持为本地。
 function rsyncRemoteTarget(value: unknown) {
   if (typeof value !== 'string') return false
@@ -993,7 +993,7 @@ function rsyncCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
     env.gap('command-options', options.origin)
     return
   }
-  // 上传方向：远程目标意味着读取字面量本地源（DSR-031 決定 6 / 第二轮 A）。
+  // 上传到远程时，提取能从字面量确定的本地源文件。
   // 与 --delete 相互独立，因此该读取事实可与下方的删除分支共存；该分支不变。
   if (positionals.length >= 2) {
     const target = positionals[positionals.length - 1]
@@ -1016,8 +1016,7 @@ function rsyncCommand(args: Argv, options: CommandOptions, env: CommandEnv) {
   // 删除范围是最后一个位置参数（目标副本）；动态源不影响它。
   const destination = positionals[positionals.length - 1]
   const sources = positionals.slice(0, -1)
-  // DSR-031 第二轮 F / D2：远程目标（`host:path`）不是主机路径。删除仍按命令
-  // 形状证明，但目标保持 unknown 并带非空已知范围，而不是臆造本地子树。
+  // 远程目标（`host:path`）不能按本机路径解析。保留已证实的删除操作和已知范围，目标记为 unknown。
   if (typeof destination.value === 'string' && rsyncRemoteTarget(destination.value)) {
     const sourceText = sources.some((source) => source.value === null)
       ? '(unresolved source)'
@@ -4141,12 +4140,10 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
   // 在这里解析；其他 docker 子命令（prune/rm/rmi/volume）留给 commands-remote.js。
   // `docker` 在每种方言中都是外部程序，包括 PowerShell。
   if (name === 'docker' && !unit.cmdDialect && dockerPayloadCommand(args, options, env)) return
-  // 原生规则注册表作为前置入口。主分派不硬编码任何程序名：注册表按自身覆盖范围
-  //（`handlesProgram`，由本次调用启用的领域包决定）判定是否处理该程序。识别出的简单
-  // 子命令直接从声明式事实发出；其余所有形式（动态/未建模/预览/`--`/无匹配）回退到
-  // commands-remote 处理器，那里保持权威，并使事实与决策保持一致。
-  {
-    const facts = matchPilotCommand({
+  // 同一轮分析的所有命令共享注册表。只有未接管的命令才回退，避免重复运行语义处理器。
+  if (env.registry) {
+    const outcome = matchNativeCommand({
+      registry: env.registry,
       program: name,
       args,
       dialect: unit.powershell ? 'powershell' : unit.cmdDialect === true ? 'cmd' : 'posix',
@@ -4154,19 +4151,29 @@ export function resolveCommand(executable: unknown, args: Argv, unit: ResolveUni
       context: unit.context,
       origin: origin as Record<string, unknown> | undefined,
       condition: unit.condition,
-      enabledPacks: env.domainPacks,
     })
-    if (facts) {
-      for (const fact of facts) {
+    if (outcome.kind === 'hit') {
+      for (const fact of outcome.facts) {
         env.operation(fact.action, fact.target, {
           recursive: fact.recursive,
           preview: fact.preview,
           condition: fact.condition,
+          context: { ...unit.context, ...fact.context, ...(fact.domain === undefined ? {} : { domain: fact.domain }) },
+          ...(fact.origin !== undefined ? { origin: fact.origin } : {}),
           ...(fact.details !== undefined ? { details: fact.details } : {}),
         })
       }
+      for (const finding of outcome.findings) {
+        env.candidate(finding.kind, finding.reason, finding.knownScope, origin)
+      }
       return
     }
+    // 规则未发出操作时沿用目录的覆盖缺口。保留注册表状态，区分预览与尚未建模的命令。
+    if (outcome.kind === 'no-risk' || outcome.kind === 'unmodeled') {
+      env.gap(unit.cmdDialect === true ? 'cmd-inline' : 'unmodeled-command', origin, outcome.status)
+      return
+    }
+    if (outcome.kind === 'fault') throw outcome.error
   }
   if (resolveRemoteCommand(name, args, options, env)) return
   env.gap(unit.cmdDialect === true ? 'cmd-inline' : 'unmodeled-command', origin)

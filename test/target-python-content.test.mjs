@@ -1,7 +1,7 @@
 // Python 内容访问事实（read-content / write-content）的作用域测试，
 // 这些事实由 python-ast-helper.py 产出。仅使用合成内联源码；分析器
-// 绝不执行源码，且这些测试不创建任何文件。本文件保持
-// 独立，以便 cherry-pick 时不与 target-program.test.mjs 重叠。
+// 绝不执行源码，且这些测试不创建任何文件。本文件与
+// target-program.test.mjs 相互独立，互不重叠。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createProgramAnalyzer } from '../dist/src/adapter/analysis/program.js'
@@ -43,7 +43,7 @@ const analyzer = createProgramAnalyzer({ pythonExecutable: explicitPython })
 test.after(() => analyzer.dispose())
 
 let pythonReady = false
-let pythonSkipReason = 'python runtime unavailable'
+let pythonSkipReason = 'python 运行时不可用'
 test.before(async () => {
   const { env, facts } = makeEnv()
   await analyzer.analyze(unit('python', 'x = 1\n'), env)
@@ -52,7 +52,7 @@ test.before(async () => {
 
 const pyTest = (name, fn) => test(name, async (t) => { if (!pythonReady) return t.skip(pythonSkipReason); await fn(t) })
 
-pyTest('builtins.open with default mode reports read-content with literal path', async () => {
+pyTest('builtins.open 用默认模式报告 read-content，带字面量路径', async () => {
   const { env, facts } = makeEnv()
   await analyzer.analyze(unit('python', "open('C:/synthetic/work/config.txt')\n"), env)
   const ops = operations(facts)
@@ -63,7 +63,7 @@ pyTest('builtins.open with default mode reports read-content with literal path',
   assert.equal(ops[0].condition, 'certain')
 })
 
-pyTest('explicit r/rb stay read-content', async () => {
+pyTest('显式 r/rb 保持 read-content', async () => {
   const { env, facts } = makeEnv()
   await analyzer.analyze(unit('python', "open('C:/synthetic/work/a.bin', 'rb')\nopen('C:/synthetic/work/b.txt', mode='rt')\n"), env)
   const ops = operations(facts)
@@ -73,7 +73,7 @@ pyTest('explicit r/rb stay read-content', async () => {
   assert.equal(ops[1].details, 'mode: rt')
 })
 
-pyTest('w/a/x/+ report write-content with the literal mode preserved', async () => {
+pyTest('w/a/x/+ 报告 write-content，并保留字面模式', async () => {
   const { env, facts } = makeEnv()
   await analyzer.analyze(unit('python', "open('C:/synthetic/work/a.txt', 'w')\nopen('C:/synthetic/work/b.log', 'ab')\nopen('C:/synthetic/work/c.tmp', 'x')\nopen('C:/synthetic/work/d.txt', 'r+')\n"), env)
   const ops = operations(facts)
@@ -82,7 +82,7 @@ pyTest('w/a/x/+ report write-content with the literal mode preserved', async () 
   assert.deepEqual(ops.map(op => op.details), ['mode: w', 'mode: ab', 'mode: x', 'mode: r+'])
 })
 
-pyTest('keyword mode and joined literal target are preserved', async () => {
+pyTest('关键字 mode 与拼接后的字面目标均被保留', async () => {
   const { env, facts } = makeEnv()
   await analyzer.analyze(unit('python', "base = 'C:/synthetic/work'\nopen(base + '/state.json', mode='w+b')\n"), env)
   const ops = operations(facts)
@@ -92,7 +92,7 @@ pyTest('keyword mode and joined literal target are preserved', async () => {
   assert.equal(ops[0].details, 'mode: w+b')
 })
 
-pyTest('io.open and imported aliases reach the content facts', async () => {
+pyTest('io.open 与被导入的别名都能产出内容事实', async () => {
   const { env, facts } = makeEnv()
   await analyzer.analyze(unit('python', "import io\nio.open('C:/synthetic/work/a.txt', 'a')\nfrom io import open as iopen\niopen('C:/synthetic/work/b.txt')\n"), env)
   const ops = operations(facts)
@@ -101,34 +101,34 @@ pyTest('io.open and imported aliases reach the content facts', async () => {
   assert.equal(ops[1].action, 'read-content')
 })
 
-pyTest('non-literal mode reports a bounded gap and no action claim', async () => {
+pyTest('非字面模式报告有界缺口，且不声明操作', async () => {
   const { env, facts } = makeEnv()
   await analyzer.analyze(unit('python', "open('C:/synthetic/work/a.txt', mode_flag)\n"), env)
   assert.equal(operations(facts).length, 0)
   assert.ok(gaps(facts).some(g => g.kind === 'content-mode-unknown'))
 })
 
-pyTest('invalid mode characters report a bounded gap and no action claim', async () => {
+pyTest('非法模式字符报告有界缺口，且不声明操作', async () => {
   const { env, facts } = makeEnv()
   await analyzer.analyze(unit('python', "open('C:/synthetic/work/a.txt', 'zz')\n"), env)
   assert.equal(operations(facts).length, 0)
   assert.ok(gaps(facts).some(g => g.kind === 'content-mode-unknown'))
 })
 
-pyTest('dynamic target reports a bounded gap and no action claim', async () => {
+pyTest('动态目标报告有界缺口，且不声明操作', async () => {
   const { env, facts } = makeEnv()
   await analyzer.analyze(unit('python', "open(user_supplied)\n"), env)
   assert.equal(operations(facts).length, 0)
   assert.ok(gaps(facts).some(g => g.kind === 'content-target-unknown'))
 })
 
-pyTest('nested open is possible, not certain', async () => {
+pyTest('嵌套 open 为 possible 而非 certain', async () => {
   const { env, facts } = makeEnv()
   await analyzer.analyze(unit('python', "if flag:\n    open('C:/synthetic/work/a.txt', 'w')\n"), env)
   assert.equal(operations(facts)[0].condition, 'possible')
 })
 
-pyTest('Path.read_text/read_bytes report read-content; write_text/write_bytes write-content', async () => {
+pyTest('Path.read_text/read_bytes 报告 read-content；write_text/write_bytes 报告 write-content', async () => {
   const { env, facts } = makeEnv()
   await analyzer.analyze(unit('python', "from pathlib import Path\nPath('C:/synthetic/work/a.txt').read_text()\nPath('C:/synthetic/work/a.bin').read_bytes()\nPath('C:/synthetic/work/b.txt').write_text('fixture')\nPath('C:/synthetic/work/b.bin').write_bytes(b'x')\n"), env)
   const ops = operations(facts)
@@ -138,7 +138,7 @@ pyTest('Path.read_text/read_bytes report read-content; write_text/write_bytes wr
   assert.match(ops[3].details, /write_bytes/)
 })
 
-pyTest('Path.open follows the mode default and literals', async () => {
+pyTest('Path.open 遵循模式默认值与字面量', async () => {
   const { env, facts } = makeEnv()
   await analyzer.analyze(unit('python', "from pathlib import Path\nPath('C:/synthetic/work/a.txt').open()\nPath('C:/synthetic/work/b.txt').open('w')\nPath('C:/synthetic/work/c.txt').open(mode='a')\n"), env)
   const ops = operations(facts)
@@ -148,7 +148,7 @@ pyTest('Path.open follows the mode default and literals', async () => {
   assert.equal(ops[2].details, 'mode: a (open)')
 })
 
-pyTest('Path value receiver from a verified constant is preserved', async () => {
+pyTest('由已核实常量得到的 Path 值接收者被保留', async () => {
   const { env, facts } = makeEnv()
   await analyzer.analyze(unit('python', "from pathlib import Path\ntarget = Path('C:/synthetic/work/state.json')\ntarget.write_text('fixture')\n"), env)
   const ops = operations(facts)
@@ -156,14 +156,14 @@ pyTest('Path value receiver from a verified constant is preserved', async () => 
   assert.deepEqual(ops[0].target, { kind: 'exact', paths: ['C:/synthetic/work/state.json'] })
 })
 
-pyTest('unverified Path receiver reports a bounded gap and no action claim', async () => {
+pyTest('未核实的 Path 接收者报告有界缺口，且不声明操作', async () => {
   const { env, facts } = makeEnv()
   await analyzer.analyze(unit('python', "from pathlib import Path\nPath(user_supplied).read_text()\n"), env)
   assert.equal(operations(facts).length, 0)
   assert.ok(gaps(facts).some(g => g.kind === 'content-target-unknown'))
 })
 
-pyTest('keyword file= and mode= named arguments are supported', async () => {
+pyTest('支持 file= 与 mode= 命名参数', async () => {
   const { env, facts } = makeEnv()
   await analyzer.analyze(unit('python', "open(file='C:/synthetic/work/a.txt', mode='w')\n"), env)
   const ops = operations(facts)
@@ -173,20 +173,20 @@ pyTest('keyword file= and mode= named arguments are supported', async () => {
   assert.equal(ops[0].details, 'mode: w')
 })
 
-pyTest('a shadowed open binding is opaque, not the builtin', async () => {
+pyTest('被遮蔽的 open 绑定是不透明的，不是内建', async () => {
   const { env, facts } = makeEnv()
   await analyzer.analyze(unit('python', "def open(path):\n    return path\nopen('C:/synthetic/work/a.txt')\n"), env)
   assert.equal(operations(facts).length, 0)
   assert.equal(candidates(facts).length, 0)
 })
 
-pyTest('a reassigned open name is opaque, not the builtin', async () => {
+pyTest('被重新赋值的 open 名称是不透明的，不是内建', async () => {
   const { env, facts } = makeEnv()
   await analyzer.analyze(unit('python', "import os\nopen = os.fdopen\nopen('C:/synthetic/work/a.txt')\n"), env)
   assert.equal(operations(facts).length, 0)
 })
 
-pyTest('content facts do not disturb delete-sink analysis in the same unit', async () => {
+pyTest('内容事实不干扰同一单元内的 delete-sink 分析', async () => {
   const { env, facts } = makeEnv()
   await analyzer.analyze(unit('python', "import os\nopen('C:/synthetic/work/a.txt')\nos.remove('C:/synthetic/work/b.txt')\n"), env)
   const ops = operations(facts)

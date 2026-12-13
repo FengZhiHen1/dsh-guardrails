@@ -1,4 +1,4 @@
-// #22：文档相对链接有效性回归。docs/ 下每份 Markdown 的相对链接都必须解析到真实文件，
+// 文档相对链接有效性回归。docs/ 下每份 Markdown 的相对链接都必须解析到真实文件，
 // 防止迁移（如 host.js→host.ts）后遗留失效链接。仅遍历 docs/，不做网络访问。
 
 import assert from 'node:assert/strict'
@@ -20,7 +20,7 @@ async function walk(dir) {
   return out
 }
 
-test('docs 相对链接均解析到真实文件（#22 链接有效性）', async () => {
+test('docs 相对链接均解析到真实文件（链接有效性）', async () => {
   const files = await walk(docsDir)
   const missing = []
   for (const file of files) {

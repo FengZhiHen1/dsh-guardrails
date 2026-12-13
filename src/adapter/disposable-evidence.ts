@@ -14,22 +14,18 @@
 
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
-import { createGitEnvironment, gitTimeoutRemaining as sharedGitTimeoutRemaining } from './evidence/git-runner.js'
+import { createGitEnvironment, runGitProbe } from './evidence/git-runner.js'
 import { EXCLUDED_DISPOSABLE_SEGMENTS } from '../core/disposable.js'
 import type { DisposableAdapter } from './evidence/types.js'
-
-const runFile = promisify(execFile)
 
 // 归档/依赖域路径段永不作为豁免域（大小写不敏感匹配）。名单以 core 的
 // EXCLUDED_DISPOSABLE_SEGMENTS 为唯一权威，此处复用同一冻结列表，避免两处定义漂移。
 
 const GIT_TIMEOUT_MS = 2_000
-const GIT_MAX_BUFFER = 1 << 20 // 1 MiB of NUL-separated tracked paths
-const MAX_GIT_ANCESTORS = 256 // depth cap for the ancestor `.git` search to filesystem root
+const GIT_MAX_BUFFER = 1 << 20 // 1 MiB，容纳以 NUL 分隔的受跟踪路径
+const MAX_GIT_ANCESTORS = 256 // 向上查找 `.git` 至文件系统根的最大深度
 const MAX_TS_CONFIG_ANCESTORS = 64
-const MAX_SOURCE_BYTES = 64 * 1024 // bounded config/source existence reads are just lstat; keep a cap for content reads
+const MAX_SOURCE_BYTES = 64 * 1024 // 配置/源码存在性检查只是 lstat；此处上限针对内容读取
 
 const isWindows = process.platform === 'win32'
 
@@ -211,15 +207,14 @@ export function createDisposableEvidence({
   }
 
   // --- Git 跟踪证据 ------------------------------------------------
-  // 净化后的环境，使 GIT_* 路径/worktree 覆盖不能改写我们要检查的仓库。
-  // 绝不打印环境或配置。
-  function gitEnv(): NodeJS.ProcessEnv {
-    return createGitEnvironment({ literalPathspec: true })
-  }
-
-  /** 根据剩余计划截止时间重新计算逐调用 git 超时。 */
-  function gitTimeoutRemaining(): number {
-    return sharedGitTimeoutRemaining(deadlineAt, GIT_TIMEOUT_MS)
+  function probeTracked(argv: string[], maxBuffer: number) {
+    return runGitProbe(argv, {
+      deadlineAt,
+      signal,
+      timeoutCapMs: GIT_TIMEOUT_MS,
+      maxBuffer,
+      env: createGitEnvironment({ literalPathspec: true }),
+    })
   }
 
   /**
@@ -269,22 +264,9 @@ export function createDisposableEvidence({
     if (meta.kind === 'absent') return { kind: 'non-git' }
     if (!reserve()) return { kind: 'unknown', reason: 'budget' }
 
-    const timeout = gitTimeoutRemaining()
-    let top: string
-    try {
-      const { stdout } = await runFile('git', ['-C', projectRoot, 'rev-parse', '--show-toplevel'], {
-        shell: false,
-        windowsHide: true,
-        timeout,
-        maxBuffer: 32768,
-        signal,
-        env: gitEnv(),
-      })
-      top = stdout.trim()
-    } catch {
-      // 不可用 / 不可读 / 不是真实仓库 => unknown，而非 "non-git"。
-      return { kind: 'unknown', reason: 'git-toplevel-unavailable' }
-    }
+    const rootProbe = await probeTracked(['-C', projectRoot, 'rev-parse', '--show-toplevel'], 32768)
+    if (!rootProbe.ok) return { kind: 'unknown', reason: 'git-toplevel-unavailable' }
+    const top = rootProbe.stdout.trim()
     const topRaw = top ? normalizeAbs(top) : null
     if (!topRaw) {
       return { kind: 'unknown', reason: 'git-toplevel-ambiguous' }
@@ -309,27 +291,15 @@ export function createDisposableEvidence({
     // 将跟踪列表限定到项目子树（有界，而非整个仓库）。
     const relProject = path.relative(topAbs, rootReal)
     const pathspec = relProject === '' ? '.' : relProject
-    let list: string
-    try {
-      const { stdout } = await runFile(
-        'git',
-        ['--literal-pathspecs', '-C', topAbs, 'ls-files', '-z', '--cached', '--recurse-submodules', '--', pathspec],
-        {
-          shell: false,
-          windowsHide: true,
-          timeout: gitTimeoutRemaining(),
-          maxBuffer: GIT_MAX_BUFFER,
-          signal,
-          env: gitEnv(),
-        },
-      )
-      list = stdout
-    } catch {
-      return { kind: 'unknown', reason: 'git-tracked-unavailable' }
-    }
+    const trackedProbe = await probeTracked(
+      ['--literal-pathspecs', '-C', topAbs, 'ls-files', '-z', '--cached', '--recurse-submodules', '--', pathspec],
+      GIT_MAX_BUFFER,
+    )
+    if (!trackedProbe.ok) return { kind: 'unknown', reason: 'git-tracked-unavailable' }
+    const list = trackedProbe.stdout
     const tracked = new Set<string>()
     let truncated = false
-    if (list.length >= GIT_MAX_BUFFER) truncated = true // output capped: cannot prove untracked
+    if (list.length >= GIT_MAX_BUFFER) truncated = true // 输出已达上限：无法证明为未跟踪
     for (const entry of list.split('\u0000')) {
       if (!entry) continue
       // ls-files 路径相对于仓库顶层。仅为了 VCS 资格比较存储折叠大小写的 Windows 绝对路径

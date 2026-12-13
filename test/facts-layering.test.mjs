@@ -1,24 +1,19 @@
-// 公共契约分层守卫：`src/core/facts.ts` 是唯一权威定义，`core/**` 严禁反向依赖
-// `adapter/**` 或 `@deepseek-ai/*`。用静态扫描锁定这条架构红线，避免契约迁移时回退。
-
+// 核心事实和判定不能反向依赖适配层。按语法树检查跨行导入和类型转出。
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 
-const read = (relative) => readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8')
-
-const IMPORT_ADAPTER = /^\s*(?:import|export)\b[^\n]*\bfrom\s+['"][^'"]*adapter[^'"]*['"]/mu
-const IMPORT_DSH = /^\s*(?:import|export)\b[^\n]*from\s+['"]@deepseek-ai\//mu
-
-test('core/facts.ts 不反向依赖 adapter 或宿主 SDK', () => {
-  const facts = read('../src/core/facts.ts')
-  assert.doesNotMatch(facts, IMPORT_ADAPTER, 'facts.ts 不得 import adapter/**')
-  assert.doesNotMatch(facts, IMPORT_DSH, 'facts.ts 不得 import @deepseek-ai/*')
-})
-
-test('core/decision.ts 保持只依赖 core 模块', () => {
-  const decision = read('../src/core/decision.ts')
-  assert.doesNotMatch(decision, IMPORT_ADAPTER, 'decision.ts 不得 import adapter/**')
-  assert.doesNotMatch(decision, IMPORT_DSH, 'decision.ts 不得 import @deepseek-ai/*')
-})
+for (const name of ['facts', 'decision']) {
+  test(`core/${name}.ts 不依赖适配层或宿主 SDK`, () => {
+    const text = readFileSync(new URL(`../src/core/${name}.ts`, import.meta.url), 'utf8')
+    const source = ts.createSourceFile(`${name}.ts`, text, ts.ScriptTarget.Latest)
+    for (const node of source.statements) {
+      if (!ts.isImportDeclaration(node) && !ts.isExportDeclaration(node)) continue
+      const specifier = node.moduleSpecifier
+      if (specifier && ts.isStringLiteral(specifier)) {
+        assert.doesNotMatch(specifier.text, /(?:^|\/)adapter\/|^@deepseek-ai\//u)
+      }
+    }
+  })
+}

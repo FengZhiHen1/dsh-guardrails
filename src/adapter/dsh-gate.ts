@@ -20,14 +20,18 @@
 // 审批后复查（需求 R-09）：授予只释放当前这一次调用。从目标的视角看等待是无界的——命令文本
 // 可能读取内容会变的脚本文件，而补丁 manifest 的目标位于用户决策期间可能变化的文件系统上。
 // 因此在 `allowed-once` 之后，门禁会针对实时状态重新运行完整流水线：重新规划（重读任何
-// manifest）、重新分析（重读脚本源码）、重新读取实时策略（易变值）、重新取证，并给出新的裁决。
+// manifest）、重新分析（重读脚本源码）、重新读取最新有效配置（策略 + 领域包）、重新取证，并给出新的裁决。
 // 操作/目标语义、证据版本（inventory.fingerprint，否则用决策 scope），以及决策本身必须仍然一致；
-// 一次拒绝、scope 变化或分析降级都会拒绝分发，而新的确认只在总配置等待的剩余预算内重新询问。
+// 一次拒绝、scope 变化或分析降级都会拒绝分发，而新的确认只在按复查时最新有效配置计算的剩余等待预算内重新询问。
+//
+// 调用级授权生命周期：普通审批与最小自保护（`plugin_manager` 削弱自身）共用 `runAuthorization`
+// 一条显式状态迁移（asking → recheck → … → released/refused），不保留独立审批分支；一次性授权
+// 只绑定当前宿主调用并在最终守卫处原子消费，取消/超时/卸载/异常一律收敛为拒绝。
 
 import { DEFAULT_ASK_TIMEOUT_MS, ASK_TIMEOUT_MAX } from '../core/rules.js'
 import { CHECK_FAILED_RULE } from '../core/decision.js'
 import { confirmSummary } from './confirm-text.js'
-import { classifyPluginManagerCall, type SelfProtectHit } from './selfprotect.js'
+import { classifyPluginManagerCall, selfProtectIdentity, type SelfProtectHit } from './selfprotect.js'
 import { randomUUID } from 'node:crypto'
 import { planExecution, requiresAnalysis, workspaceRootOf, type DshCtx, type Execution } from './dsh-input.js'
 
@@ -50,11 +54,62 @@ interface PolicyLike {
   alwaysAsk?: unknown
 }
 
-/** 一次有界询问得到的插件自有授予结果（显式判别联合：#15 显式状态）。 */
+/** 一次有界询问得到的插件自有授予结果（显式判别联合）。 */
 type Grant = { granted: true; channel: string; policy: string } | { granted: false; reason: string }
 
 /** 询问通道的原始结果（尚未附加渠道/策略名，由 askVia* 归一为 Grant）。 */
 type AskOutcome = { granted: true } | { granted: false; reason: string }
+
+/** 批准后重新验证可见的上一轮状态：分析、证据与裁决三者必须保持一致。 */
+type RecheckSnapshot = { analysis: unknown; evidence: unknown; verdict: Verdict }
+
+/**
+ * 批准后重新验证的显式结果（判别联合）。普通审批运行完整重新规划/分析/判定并回传
+ * 复查时生效的最新策略；最小自保护不分析，直接回传 `allow`。
+ */
+type RecheckOutcome =
+  | { kind: 'aborted' }
+  | { kind: 'budget' }
+  | { kind: 'changed' }
+  | { kind: 'faulted'; decision: Verdict }
+  | { kind: 'verdict'; analysis: unknown; evidence: unknown; verdict: Verdict; policy: PolicyLike }
+
+/** 分析取证 + 策略判定之后的首次落点（判别联合）。 */
+type InitialDecision =
+  | { kind: 'allow' }
+  | { kind: 'deny'; reason: string; decision: Verdict }
+  | {
+      kind: 'confirm'
+      verdict: Verdict
+      reason: string
+      confirm: ConfirmInfo
+      policy: PolicyLike
+      analysis: unknown
+      evidence: unknown
+    }
+
+/** 授权生命周期返回的终局（判别联合）。`record` 是本次调用的一次性确认，绝不跨调用。 */
+type AuthOutcome =
+  { kind: 'allow'; record: ConfirmedGrant | null } | { kind: 'deny'; reason: string; decision: Verdict }
+
+/**
+ * 授权生命周期内部状态（判别联合）。驱动循环在 `asking`/`recheck` 间显式迁移，收敛到
+ * `released` 或 `refused`。状态只活在单次调用内，不持久化、不复用、不引入状态机框架。
+ */
+type AuthStage =
+  | {
+      stage: 'asking'
+      verdict: Verdict
+      reason: string
+      confirm: ConfirmInfo
+      policy: PolicyLike
+      budget: number
+      previous: RecheckSnapshot
+      round: number
+    }
+  | { stage: 'recheck'; record: ConfirmedGrant; previous: RecheckSnapshot; round: number }
+  | { stage: 'released'; record: ConfirmedGrant | null }
+  | { stage: 'refused'; reason: string; decision: Verdict }
 
 /** 由 confirm 裁决派生的结构化确认信息。 */
 interface ConfirmInfo {
@@ -72,6 +127,15 @@ interface ApprovalLike {
 /** 独立的问题通道缝隙（结构化边界）。 */
 interface UserQuestionsLike {
   ask?: (options: Record<string, unknown>) => Promise<unknown>
+}
+
+/** 最终守卫消费的已完成决策；`binding` 可选绑定调用身份（如自保护的削弱调用快照），
+ * `notice` 表示该 allow 携带一份一次性确认通知，仅在最终守卫成功消费后才转给后执行通知。 */
+interface CompletedDecision {
+  kind: string
+  reason?: string
+  binding?: string
+  notice?: ConfirmedGrant
 }
 
 /** 为后执行通知记录的已确认授予。 */
@@ -94,13 +158,16 @@ interface GateDeps {
   collectEvidence(analysis: unknown, options: Record<string, unknown>): Promise<unknown>
   decide(evidence: unknown, policy: PolicyLike): unknown
   renderDecision(verdict: unknown): unknown
-  readPolicy(): PolicyLike
-  /** 读取本次调用生效的完整有效配置快照（策略 + 可选领域包）。提供时优先于
-   * `readPolicy`，使分析与判定消费同一份快照；审批后复查会再次调用它以取得最新值。 */
-  readEffectiveConfig?(): { policy: PolicyLike; domainPacks?: readonly string[] }
+  /** 读取本次调用生效的完整有效配置快照（策略 + 领域包集合）。门禁唯一的配置读取
+   * 缝隙：分析、策略判定与审批后复查都消费同一快照；审批后复查再次调用以取得最新值
+   *（热更新）。必填。快照须含非空策略对象与字符串数组 domainPacks，否则视为无效并
+   * 失败关闭（不静默过滤、不放行）。 */
+  readEffectiveConfig(): { policy: PolicyLike; domainPacks: readonly string[] }
   isProtectedPath(value: string, policy: unknown, platform: string): boolean
   parsePatch?: (patch: string) => unknown
   diagnose?: (gaps: unknown[]) => unknown
+  /** 单调、仅用于测量经过时间的时钟（毫秒）；默认 `performance.now`。注入可控时钟以减少测试脆弱。 */
+  now?(): number
 }
 
 /** 携带可分析阶段的计划形态。 */
@@ -126,7 +193,9 @@ interface GateCtx extends DshCtx {
  *   - collectEvidence(analysis, {policy, signal, workspaceRoot, fsProvider, isProtectedPath}) → evidence
  *   - decide(evidence, policy) → { kind:'allow'|'confirm'|'deny', ruleId?, ruleIds?, reason?, scope?, gaps? }
  *   - renderDecision(verdict) → string（净化后的固定区块文本）
- *   - readPolicy() → 实时归一化策略快照（同步读取，无修改）
+ *   - readEffectiveConfig() → { policy, domainPacks }：本次调用生效的完整有效配置快照
+ *     （非空策略对象 + 字符串数组领域包），同步读取、无修改；分析与判定消费同一快照，
+ *     审批后复查再次读取以取得最新值。必填，无效快照失败关闭。
  *   - isProtectedPath(path) → boolean
  *   - parsePatch? (patch: string) → operations[] | Promise<operations[]> —— 官方风格
  *     解析器注入；失败降级为显式故障分析
@@ -136,11 +205,17 @@ interface GateCtx extends DshCtx {
 export function installGate(
   ctx: GateCtx,
   deps: GateDeps,
-): { completed: WeakMap<Execution, { kind: string; reason?: string }>; lifetime: AbortController } {
+): { completed: WeakMap<Execution, CompletedDecision>; lifetime: AbortController } {
   if (!deps || typeof deps !== 'object') {
     throw new TypeError('guardrails: installGate requires a dependency object')
   }
-  for (const key of ['collectEvidence', 'decide', 'renderDecision', 'readPolicy', 'isProtectedPath'] as const) {
+  for (const key of [
+    'collectEvidence',
+    'decide',
+    'renderDecision',
+    'readEffectiveConfig',
+    'isProtectedPath',
+  ] as const) {
     if (typeof deps[key] !== 'function') {
       throw new TypeError(`guardrails: installGate dependency "${key}" must be a function`)
     }
@@ -155,30 +230,36 @@ export function installGate(
   if (typeof deps.analyzer.dispose !== 'function') {
     throw new TypeError('guardrails: installGate dependency "analyzer.dispose" must be a function')
   }
-  const { analyzer, collectEvidence, decide, renderDecision, readPolicy, isProtectedPath } = deps
-  const readEffectiveConfig = typeof deps.readEffectiveConfig === 'function' ? deps.readEffectiveConfig : undefined
+  const { analyzer, collectEvidence, decide, renderDecision, readEffectiveConfig, isProtectedPath } = deps
   const parsePatch = typeof deps.parsePatch === 'function' ? deps.parsePatch : undefined
   const diagnose = typeof deps.diagnose === 'function' ? deps.diagnose : undefined
+  const now = typeof deps.now === 'function' ? deps.now : () => performance.now()
 
   /**
-   * 本次调用的有效配置快照：策略与可选领域包集合。存在 `readEffectiveConfig` 时一次
-   * 读取两者，保证分析与判定消费同一快照；否则退回 `readPolicy`（领域包为空，与既有
-   * 行为一致）。审批后复查调用它取得最新值，使调用期的配置变化（热更新）真正生效。
+   * 本次调用的有效配置快照：策略与可选领域包集合一次读取，保证分析与判定消费同一
+   * 快照。审批后复查再次调用它取得最新值，使调用期的配置变化（热更新）真正生效。
+   * `readEffectiveConfig` 是必填依赖（安装期已校验），不存在回退路径。
    */
   function readEffective(): { policy: PolicyLike; domainPacks: readonly string[] } {
-    if (readEffectiveConfig) {
-      const effective = readEffectiveConfig()
-      const policy = effective && typeof effective === 'object' && effective.policy ? effective.policy : readPolicy()
-      const domainPacks = Array.isArray(effective?.domainPacks)
-        ? effective.domainPacks.filter((id): id is string => typeof id === 'string')
-        : []
-      return { policy, domainPacks }
+    const effective = readEffectiveConfig()
+    if (!effective || typeof effective !== 'object' || Array.isArray(effective)) {
+      throw new TypeError('guardrails: readEffectiveConfig must return an effective config object')
     }
-    return { policy: readPolicy(), domainPacks: [] }
+    const { policy, domainPacks } = effective
+    // 策略必须是非空普通对象；数组、null、布尔、数字、字符串、函数均不接受。
+    if (typeof policy !== 'object' || policy === null || Array.isArray(policy) || Object.keys(policy).length === 0) {
+      throw new TypeError('guardrails: readEffectiveConfig must return a non-empty policy object')
+    }
+    // 领域包必须是字符串数组；缺失、非数组或含非字符串条目均视为无效快照，不静默过滤。
+    if (!Array.isArray(domainPacks) || !domainPacks.every((id) => typeof id === 'string')) {
+      throw new TypeError('guardrails: readEffectiveConfig must return domainPacks as a string array')
+    }
+    return { policy, domainPacks }
   }
 
-  /** 恰好属于本次调用的已完成决策；最终守卫的唯一来源。 */
-  const completed = new WeakMap<Execution, { kind: string; reason?: string }>()
+  /** 恰好属于本次调用的已完成决策；最终守卫的唯一来源。`binding` 可选携带调用身份快照，
+   * 使自保护等一次性授权与最终分发消费共用同一记录，而非另立授权表。 */
+  const completed = new WeakMap<Execution, CompletedDecision>()
   /**
    * 供后执行通知使用的已确认授予记录，以同一个 execution 对象为键。`completed` 无法保存它，
    * 因为最终守卫会在分发前消费并移除其条目。
@@ -222,6 +303,18 @@ export function installGate(
       trigger: `check failure: ${code}${gapCodes.length > 0 ? `; codes: ${(gapCodes as string[]).join(',')}` : ''}`,
       fault: true,
     }
+  }
+
+  /** 授权生命周期拒绝路径的稳定故障裁决（同样归一到 `execution.check-failed`）。 */
+  function cancelledDecision(): Verdict {
+    return fault('ANALYSIS_CANCELLED', 'invocation cancelled before dispatch.')
+  }
+  /** 批准后范围/操作/证据发生变化的稳定故障裁决（需求 R-09 的绑定语义）。 */
+  function scopeChangedDecision(): Verdict {
+    return fault(
+      'GUARD_SCOPE_CHANGED',
+      'the confirmed scope, analyzed operations, or target set changed between approval and dispatch (script contents or manifest may have changed); invocation refused. Re-issue a fresh invocation with the current, verified scope.',
+    )
   }
 
   /** 对注入裁决做封闭联合归一化。 */
@@ -641,58 +734,330 @@ export function installGate(
   }
 
   /**
+   * 普通审批与自保护共用等待时限和复查流程。范围变化时拒绝，仅确认规则变化时可在剩余时间内再询问一次。
+   * 放行结果携带确认记录，只有最终守卫消费本次授权后，才允许在执行成功时发送通知。
+   */
+  async function runAuthorization(
+    execution: Execution,
+    decideFirst: () => Promise<InitialDecision>,
+    recheck: (signal: AbortSignal) => Promise<RecheckOutcome>,
+  ): Promise<AuthOutcome> {
+    let initial: InitialDecision
+    try {
+      initial = await decideFirst()
+    } catch {
+      return {
+        kind: 'deny',
+        reason: 'analysis failed; invocation refused.',
+        decision: fault(
+          'ANALYSIS_UNAVAILABLE',
+          'official syntax or target analysis failed; invocation refused. Check parser availability and valid syntax.',
+        ),
+      }
+    }
+    if (initial.kind === 'allow') return { kind: 'allow', record: null }
+    if (initial.kind === 'deny') return { kind: 'deny', reason: initial.reason, decision: initial.decision }
+
+    // 授权等待的 elapsed 起点：首次询问之前（不含分析取证）。
+    const startedAt = now()
+    // 总等待预算单调收紧：初始为首次配置的预算；每次观察到新的有效配置只允许取更小值
+    // （tightenedCeiling = min(已收紧值, 新配置预算)）。一旦某轮收紧，后续配置变大也绝不回宽，
+    // 避免中途扩大预算掩盖失败，也避免复查/再询问按放大后的预算等待过久。
+    let tightenedCeiling = askBudget(initial.policy)
+    const tighten = (latestPolicy: PolicyLike): number => {
+      tightenedCeiling = Math.min(tightenedCeiling, askBudget(latestPolicy))
+      return tightenedCeiling
+    }
+    // 剩余可用等待时长（以当前已收紧的上限计）；负值表示总预算已耗尽（到期不得放行）。
+    const remainingOf = (latestPolicy: PolicyLike): number => tighten(latestPolicy) - (now() - startedAt)
+    let stage: AuthStage = {
+      stage: 'asking',
+      verdict: initial.verdict,
+      reason: initial.reason,
+      confirm: initial.confirm,
+      policy: initial.policy,
+      budget: tightenedCeiling,
+      previous: { analysis: initial.analysis, evidence: initial.evidence, verdict: initial.verdict },
+      round: 1,
+    }
+    while (true) {
+      const current: AuthStage = stage
+      switch (current.stage) {
+        case 'released': {
+          // 通知凭据不在授权状态登记，而是随返回值交给预执行，绑到 completed；
+          // 只有最终守卫成功消费该 allow 时才转给后执行通知（见 guard/post-execute）。
+          return { kind: 'allow', record: current.record }
+        }
+        case 'refused': {
+          return { kind: 'deny', reason: current.reason, decision: current.decision }
+        }
+        case 'asking': {
+          const grant = await askOnce(
+            execution,
+            current.reason,
+            current.budget,
+            [lifetime.signal, execution.signal],
+            current.policy,
+            current.confirm,
+          )
+          if (!grant.granted) {
+            const decision = renderVerdict({ ...current.verdict, kind: 'deny', reason: grant.reason })
+            stage = { stage: 'refused', reason: grant.reason, decision }
+            break
+          }
+          // 授予只对本次调用有效；授予后立即取消/卸载不得重新激活。
+          if (lifetime.signal.aborted || execution.signal?.aborted) {
+            stage = { stage: 'refused', reason: APPROVAL_DENIALS.cancelled, decision: cancelledDecision() }
+            break
+          }
+          stage = {
+            stage: 'recheck',
+            record: {
+              ruleIds: current.confirm.ruleIds,
+              scope: current.confirm.scope,
+              channel: grant.channel,
+              policy: grant.policy,
+            },
+            previous: current.previous,
+            round: current.round,
+          }
+          break
+        }
+        case 'recheck': {
+          const record: ConfirmedGrant = current.record
+          // 异步复查必须可主动中止：用剩余总预算 + 调用/卸载信号约束，向复查传递信号，
+          // 使永不返回的复查能及时收敛，且不残留定时器。此处以"已收紧的总预算上限"
+          // （tightenedCeiling，含上一轮再询问可能造成的收紧）计算剩余，避免二次复查等待过久；
+          // 更精确的最新配置判定在复查内部与放行前进行。
+          const remainingForRecheck = tightenedCeiling - (now() - startedAt)
+          if (remainingForRecheck <= 0) {
+            stage = {
+              stage: 'refused',
+              reason: APPROVAL_DENIALS.budget,
+              decision: fault('GUARD_RECHECK_BUDGET', 'the confirmation wait expired before the re-check could run.'),
+            }
+            break
+          }
+          const recheckController = new AbortController()
+          const recheckSignal = AbortSignal.any(
+            [recheckController.signal, lifetime.signal, execution.signal].filter((value): value is AbortSignal =>
+              Boolean(value),
+            ),
+          )
+          let recheckTimer: ReturnType<typeof setTimeout> | undefined
+          let outcome: RecheckOutcome
+          try {
+            const interrupted = new Promise<RecheckOutcome>((resolve) => {
+              recheckSignal.addEventListener(
+                'abort',
+                () =>
+                  resolve({
+                    kind: lifetime.signal.aborted || execution.signal?.aborted ? 'aborted' : 'budget',
+                  }),
+                { once: true },
+              )
+            })
+            recheckTimer = setTimeout(
+              () => recheckController.abort(new Error('re-check budget expired')),
+              remainingForRecheck,
+            )
+            outcome = await Promise.race([recheck(recheckSignal), interrupted])
+          } catch {
+            outcome = {
+              kind: 'faulted',
+              decision: fault('GUARD_RECHECK_FAILED', 'the post-approval re-check failed; invocation refused.'),
+            }
+          } finally {
+            if (recheckTimer) clearTimeout(recheckTimer)
+            recheckController.abort()
+          }
+          if (outcome.kind === 'aborted') {
+            stage = { stage: 'refused', reason: APPROVAL_DENIALS.cancelled, decision: cancelledDecision() }
+            break
+          }
+          if (outcome.kind === 'budget') {
+            stage = {
+              stage: 'refused',
+              reason: APPROVAL_DENIALS.budget,
+              decision: fault('GUARD_RECHECK_BUDGET', 'the re-check exceeded the remaining confirmation wait.'),
+            }
+            break
+          }
+          // 复查可能在运行中被卸载/取消：放行判定前再校验一次生命周期与调用信号仍然有效。
+          if (lifetime.signal.aborted || execution.signal?.aborted) {
+            stage = { stage: 'refused', reason: APPROVAL_DENIALS.cancelled, decision: cancelledDecision() }
+            break
+          }
+          if (outcome.kind === 'changed') {
+            stage = {
+              stage: 'refused',
+              reason: 'confirmed scope changed after approval',
+              decision: scopeChangedDecision(),
+            }
+            break
+          }
+          if (outcome.kind === 'faulted') {
+            stage = { stage: 'refused', reason: 're-check could not plan the invocation', decision: outcome.decision }
+            break
+          }
+          const verdict = outcome.verdict
+          if (verdict.kind === 'deny') {
+            const rendered = renderVerdict(verdict)
+            stage = { stage: 'refused', reason: rendered.reason as string, decision: rendered }
+            break
+          }
+          if (analysisSemantics(current.previous.analysis) !== analysisSemantics(outcome.analysis)) {
+            stage = {
+              stage: 'refused',
+              reason: 'analyzed operations changed after approval',
+              decision: scopeChangedDecision(),
+            }
+            break
+          }
+          if (scopeChanged(current.previous.verdict, verdict, current.previous.evidence, outcome.evidence)) {
+            stage = {
+              stage: 'refused',
+              reason: 'confirmed scope changed after approval',
+              decision: scopeChangedDecision(),
+            }
+            break
+          }
+          if (verdict.kind === 'allow') {
+            // 到期不得放行：复查本身可能耗掉总预算，放行前必须校验总时限仍有余量。
+            if (remainingOf(outcome.policy) <= 0) {
+              stage = {
+                stage: 'refused',
+                reason: APPROVAL_DENIALS.budget,
+                decision: renderVerdict({ ...verdict, kind: 'deny', reason: APPROVAL_DENIALS.budget }),
+              }
+              break
+            }
+            stage = { stage: 'released', record }
+            break
+          }
+          // 仍是确认：规则签名不变即视为与已授予的一次性确认一致；否则在预算内再询问。
+          if (ruleSignature(current.previous.verdict) === ruleSignature(verdict)) {
+            if (remainingOf(outcome.policy) <= 0) {
+              stage = {
+                stage: 'refused',
+                reason: APPROVAL_DENIALS.budget,
+                decision: renderVerdict({ ...verdict, kind: 'deny', reason: APPROVAL_DENIALS.budget }),
+              }
+              break
+            }
+            stage = { stage: 'released', record }
+            break
+          }
+          if (current.round === 2) {
+            stage = {
+              stage: 'refused',
+              reason: 'a further changed confirmation appeared after the bounded re-approval',
+              decision: fault(
+                'GUARD_REAPPROVAL_UNRESOLVED',
+                'a further changed confirmation appeared after the bounded re-approval; invocation refused. Re-issue a fresh invocation to confirm the current scope.',
+              ),
+            }
+            break
+          }
+          // 再询问剩余预算：总等待以上限封顶，热更新配置只可收紧，扣除已耗时（单调时钟）。
+          const remaining = remainingOf(outcome.policy)
+          if (remaining <= 0) {
+            stage = {
+              stage: 'refused',
+              reason: APPROVAL_DENIALS.budget,
+              decision: renderVerdict({ ...verdict, kind: 'deny', reason: APPROVAL_DENIALS.budget }),
+            }
+            break
+          }
+          const reAsk = renderVerdict(verdict)
+          if (reAsk.kind === 'deny') {
+            stage = { stage: 'refused', reason: reAsk.reason as string, decision: reAsk }
+            break
+          }
+          stage = {
+            stage: 'asking',
+            verdict,
+            reason: reAsk.reason as string,
+            confirm: { ruleIds: ruleIdsOf(verdict), scope: verdict.scope },
+            policy: outcome.policy,
+            budget: remaining,
+            previous: { analysis: outcome.analysis, evidence: outcome.evidence, verdict },
+            round: 2,
+          }
+          break
+        }
+      }
+    }
+  }
+
+  /**
    * 最小自保护。会削弱、禁用、移除或替换 dsh-guardrails 自身的 `plugin_manager` 调用
    * 在此解析，位于分析流水线之前，且独立于所有配置开关：
    *   - 存在人类通道 → 一次有界的一次性确认；只有 `allowed-once` 才释放这一次调用；
    *   - 无人类通道（无头 / 委派 / approval 为 `never` 且 alwaysAsk 关闭）→ 以既有 APPROVAL_*
    *     归因失败关闭地拒绝。
-   * 它复用 DSR-016/034 的有界询问，绝不读取 `policy.rules` 或 `allowOnce`，因此任何 preset 或
-   * 覆盖都无法放松或绕过它。
+   * 它复用 DSR-016/034 的有界询问（经统一的调用级授权生命周期），绝不读取 `policy.rules`
+   * 或 `allowOnce`，因此任何 preset 或覆盖都无法放松或绕过它。
    */
   async function handleSelfProtect(
     execution: Execution,
     hit: SelfProtectHit,
-  ): Promise<{ kind: 'allow' } | { kind: 'deny'; reason: string }> {
-    const policy = readPolicy()
-    const confirmInfo: ConfirmInfo = { ruleIds: [hit.ruleId], scope: hit.scope }
-    const verdict: Verdict = {
-      kind: 'confirm',
-      ruleId: hit.ruleId,
-      ruleIds: [hit.ruleId],
-      reason: hit.reason,
-      trigger: hit.trigger,
-      scope: hit.scope,
-    }
-    const askVerdict = renderVerdict(verdict)
-    if (askVerdict.kind === 'deny') return { kind: 'deny', reason: askVerdict.reason as string }
-    const budget = askBudget(policy)
-    let grant: Grant
+  ): Promise<{ kind: 'allow'; record?: ConfirmedGrant; identity: string } | { kind: 'deny'; reason: string }> {
+    // 批准时即捕获真实语义身份（来自当前调用参数，与预执行分类同一来源）。该值随后穿过返回值
+    // 交给预执行绑定到 completed，绝不在 await 之后重新自 execution.arguments 取值（避免 TOCTOU）。
+    // hit 已在预执行由同一参数归类为削弱调用，故身份应非 null；防御性地在异常时不放行。
+    const approvedIdentity = selfProtectIdentity(execution.arguments)
+    if (approvedIdentity === null) return { kind: 'deny', reason: APPROVAL_DENIALS.failed }
+    let policy: PolicyLike
     try {
-      grant = await askOnce(
-        execution,
-        askVerdict.reason as string,
-        budget,
-        [lifetime.signal, execution.signal],
-        policy,
-        confirmInfo,
-      )
+      policy = readEffective().policy
     } catch {
+      // 有效配置不可读：失败关闭，绝不放行自保护的削弱调用。
       return { kind: 'deny', reason: APPROVAL_DENIALS.failed }
     }
-    if (!grant.granted) return { kind: 'deny', reason: grant.reason ?? APPROVAL_DENIALS.failed }
-    // 记录已授予的一次性确认，使后执行通知能到达模型。
-    if (grant.channel) {
-      confirmationRecords.set(execution, {
+    const decideFirst = async (): Promise<InitialDecision> => {
+      const verdict: Verdict = {
+        kind: 'confirm',
+        ruleId: hit.ruleId,
         ruleIds: [hit.ruleId],
+        reason: hit.reason,
+        trigger: hit.trigger,
         scope: hit.scope,
-        channel: grant.channel,
-        policy: grant.policy,
-      })
+      }
+      const askVerdict = renderVerdict(verdict)
+      if (askVerdict.kind === 'deny') {
+        return { kind: 'deny', reason: askVerdict.reason as string, decision: askVerdict }
+      }
+      return {
+        kind: 'confirm',
+        verdict,
+        reason: askVerdict.reason as string,
+        confirm: { ruleIds: [hit.ruleId], scope: hit.scope },
+        policy,
+        analysis: undefined,
+        evidence: undefined,
+      }
     }
-    if (lifetime.signal.aborted || execution.signal?.aborted) {
-      return { kind: 'deny', reason: APPROVAL_DENIALS.cancelled }
+    // 自保护没有可分析的目标，但复查必须：① 重读当前有效配置（不沿用初始 policy，也不编造 {} 兜底）；
+    // ② 重新归类当前调用，按真实语义身份（动作 + 包/版本）与批准时捕获的 approvedIdentity 比对，
+    //    批准后若已不是同一次削弱操作即拒绝。
+    const recheck = async (recheckSignal: AbortSignal): Promise<RecheckOutcome> => {
+      if (recheckSignal.aborted || lifetime.signal.aborted || execution.signal?.aborted) return { kind: 'aborted' }
+      const { policy: livePolicy } = readEffective()
+      const liveIdentity = selfProtectIdentity(execution.arguments)
+      if (liveIdentity === null || liveIdentity !== approvedIdentity) return { kind: 'changed' }
+      return {
+        kind: 'verdict',
+        analysis: undefined,
+        evidence: undefined,
+        verdict: { kind: 'allow' },
+        policy: livePolicy,
+      }
     }
-    return { kind: 'allow' }
+    const outcome = await runAuthorization(execution, decideFirst, recheck)
+    if (outcome.kind === 'allow')
+      return { kind: 'allow', record: outcome.record ?? undefined, identity: approvedIdentity }
+    return { kind: 'deny', reason: outcome.reason }
   }
 
   /**
@@ -737,188 +1102,87 @@ export function installGate(
   }
 
   /**
-   * 为一次必需执行运行完整流水线：分析 → 证据 → 决策，然后是有界审批与强制的完整复查。
-   * 绝不抛出；返回 { kind:'allow' } 或 { kind:'deny', decision }。
+   * 为一次必需执行准备首次「分析取证 + 策略判定」，随后交给统一的调用级授权生命周期：
+   * 需要确认时由 `runAuthorization` 完成审批、强制复查与一次性授予。绝不抛出。
    */
   async function analyzeRequired(
     execution: Execution,
     firstPlan: AnalyzedPlan,
-  ): Promise<{ kind: 'allow' } | { kind: 'deny'; decision: Verdict }> {
-    const { policy, domainPacks } = readEffective()
+  ): Promise<{ kind: 'allow'; record?: ConfirmedGrant } | { kind: 'deny'; decision: Verdict }> {
+    let policy: PolicyLike
+    let domainPacks: readonly string[]
+    try {
+      ;({ policy, domainPacks } = readEffective())
+    } catch {
+      // 有效配置不可读：失败关闭，绝不放行。
+      return {
+        kind: 'deny',
+        decision: fault('CONFIG_UNAVAILABLE', 'effective configuration is unavailable; invocation refused.'),
+      }
+    }
     const signal = AbortSignal.any(
       [lifetime.signal, execution.signal].filter((value): value is AbortSignal => Boolean(value)),
     )
-    let first: { analysis: unknown; evidence: unknown }
-    try {
-      first = await analyzePlan(execution, firstPlan, { signal, policy, domainPacks })
-    } catch {
+
+    const decideFirst = async (): Promise<InitialDecision> => {
+      const first = await analyzePlan(execution, firstPlan, { signal, policy, domainPacks })
+      const verdict = normalizeVerdict(decide(first.evidence, policy))
+      if (verdict.kind === 'allow') return { kind: 'allow' }
+      if (verdict.kind === 'deny') {
+        const rendered = renderVerdict(verdict)
+        return { kind: 'deny', reason: rendered.reason as string, decision: rendered }
+      }
+      const askReason = renderVerdict(verdict)
+      if (askReason.kind === 'deny') return { kind: 'deny', reason: askReason.reason as string, decision: askReason }
       return {
-        kind: 'deny',
-        decision: fault(
-          'ANALYSIS_UNAVAILABLE',
-          'official syntax or target analysis failed; invocation refused. Check parser availability and valid syntax.',
-        ),
+        kind: 'confirm',
+        verdict,
+        reason: askReason.reason as string,
+        confirm: { ruleIds: ruleIdsOf(verdict), scope: verdict.scope },
+        policy,
+        analysis: first.analysis,
+        evidence: first.evidence,
       }
     }
-    const verdict = normalizeVerdict(decide(first.evidence, policy))
-    if (verdict.kind === 'deny') return { kind: 'deny', decision: renderVerdict(verdict) }
-    if (verdict.kind === 'allow') return { kind: 'allow' }
 
-    // 确认：插件自有的有界询问，然后是强制的完整复查。
-    const askReason = renderVerdict(verdict)
-    if (askReason.kind === 'deny') return { kind: 'deny', decision: askReason }
-    const firstConfirm: ConfirmInfo = { ruleIds: ruleIdsOf(verdict), scope: verdict.scope }
-    const budget = askBudget(policy)
-    const startedAt = Date.now()
-    // 授予成功时设置；只有最终放行才把它变成后执行确认记录（后续的拒绝绝不能留下过期记录）。
-    let confirmedGrant: ConfirmedGrant | null = null
-    const finishAllow = (): { kind: 'allow' } => {
-      if (confirmedGrant) confirmationRecords.set(execution, confirmedGrant)
-      return { kind: 'allow' }
-    }
-    const grant = await askOnce(
-      execution,
-      askReason.reason as string,
-      budget,
-      [lifetime.signal, execution.signal],
-      policy,
-      firstConfirm,
-    )
-    if (!grant.granted)
-      return { kind: 'deny', decision: renderVerdict({ ...verdict, kind: 'deny', reason: grant.reason }) }
-    confirmedGrant = {
-      ruleIds: firstConfirm.ruleIds,
-      scope: firstConfirm.scope,
-      channel: grant.channel,
-      policy: grant.policy,
-    }
-    if (signal.aborted || lifetime.signal.aborted) {
-      return { kind: 'deny', decision: fault('ANALYSIS_CANCELLED', 'invocation cancelled before dispatch.') }
-    }
-
-    // 审批后完整复查：重新规划（重读 manifest）、重新分析（重读命令可能消费的脚本源码）、
-    // 重新读取实时策略、重新取证、重新裁决。每个阶段失败都是有界拒绝，绝不是静默继续。
-    async function revisitOnce(): Promise<{
-      aborted?: true
-      changed?: true
-      faulted?: true
-      analysis?: unknown
-      evidence?: unknown
-      verdict?: Verdict
-    }> {
+    // 批准后完整复查：重新规划（重读 manifest）、重新分析（重读脚本源码）、重新读取最新有效配置、
+    // 重新取证、重新裁决。任何一步失败都交由驱动收敛为有界拒绝，绝不静默继续。
+    // 复查接收驱动传入的 signal（含剩余总预算与调用/卸载约束），并把它并入分析信号，
+    // 使永不返回的分析/取证能被及时中止。
+    const recheck = async (recheckSignal: AbortSignal): Promise<RecheckOutcome> => {
       const { policy: revisitPolicy, domainPacks: revisitDomainPacks } = readEffective()
       const revisitSignal = AbortSignal.any(
-        [lifetime.signal, execution.signal].filter((value): value is AbortSignal => Boolean(value)),
+        [recheckSignal, lifetime.signal, execution.signal].filter((value): value is AbortSignal => Boolean(value)),
       )
-      if (revisitSignal.aborted) {
-        return { aborted: true }
-      }
+      if (revisitSignal.aborted) return { kind: 'aborted' }
       const revisitPlan = await planExecution(ctx, execution, { parsePatch })
-      if (revisitPlan.kind === 'skip') return { changed: true }
-      if (revisitPlan.kind === 'fault') return { faulted: true }
-      const stage = await analyzePlan(execution, revisitPlan, {
-        signal: revisitSignal,
-        policy: revisitPolicy,
-        domainPacks: revisitDomainPacks,
-      })
-      return { ...stage, verdict: normalizeVerdict(decide(stage.evidence, revisitPolicy)) }
-    }
-
-    function denyCancel(): { kind: 'deny'; decision: Verdict } {
-      return { kind: 'deny', decision: fault('ANALYSIS_CANCELLED', 'invocation cancelled before dispatch.') }
-    }
-    function denyScopeChanged(): { kind: 'deny'; decision: Verdict } {
-      return {
-        kind: 'deny',
-        decision: fault(
-          'GUARD_SCOPE_CHANGED',
-          'the confirmed scope, analyzed operations, or target set changed between approval and dispatch (script contents or manifest may have changed); invocation refused. Re-issue a fresh invocation with the current, verified scope.',
-        ),
-      }
-    }
-
-    let previous: { analysis: unknown; evidence: unknown; verdict: Verdict } = {
-      analysis: first.analysis,
-      evidence: first.evidence,
-      verdict,
-    }
-    for (let round = 1; round <= 2; round += 1) {
-      let revisit: {
-        aborted?: true
-        changed?: true
-        faulted?: true
-        analysis?: unknown
-        evidence?: unknown
-        verdict?: Verdict
-      }
-      try {
-        revisit = await revisitOnce()
-      } catch {
+      if (revisitPlan.kind === 'skip') return { kind: 'changed' }
+      if (revisitPlan.kind === 'fault') {
         return {
-          kind: 'deny',
-          decision: fault('GUARD_RECHECK_FAILED', 'the post-approval re-check failed; invocation refused.'),
-        }
-      }
-      if (revisit.aborted) return denyCancel()
-      if (revisit.changed) return denyScopeChanged()
-      if (revisit.faulted) {
-        return {
-          kind: 'deny',
+          kind: 'faulted',
           decision: fault(
             'GUARD_RECHECK_FAILED',
             'the re-check could not plan the invocation anymore; invocation refused.',
           ),
         }
       }
-      if (revisit.verdict!.kind === 'deny') return { kind: 'deny', decision: renderVerdict(revisit.verdict!) }
-      if (analysisSemantics(previous.analysis) !== analysisSemantics(revisit.analysis)) return denyScopeChanged()
-      if (scopeChanged(previous.verdict, revisit.verdict!, previous.evidence, revisit.evidence))
-        return denyScopeChanged()
-      if (revisit.verdict!.kind === 'allow') return finishAllow()
-      // 仍是确认：已授予且 scope 相同则继续；新的要求严格在剩余总等待时间内重新询问，
-      // 并且在第二次授予后，上面的检查会再运行一次（round 2）。
-      if (ruleSignature(previous.verdict) === ruleSignature(revisit.verdict)) {
-        return finishAllow()
+      const stage = await analyzePlan(execution, revisitPlan, {
+        signal: revisitSignal,
+        policy: revisitPolicy,
+        domainPacks: revisitDomainPacks,
+      })
+      return {
+        kind: 'verdict',
+        analysis: stage.analysis,
+        evidence: stage.evidence,
+        verdict: normalizeVerdict(decide(stage.evidence, revisitPolicy)),
+        policy: revisitPolicy,
       }
-      if (round === 2) {
-        return {
-          kind: 'deny',
-          decision: fault(
-            'GUARD_REAPPROVAL_UNRESOLVED',
-            'a further changed confirmation appeared after the bounded re-approval; invocation refused. Re-issue a fresh invocation to confirm the current scope.',
-          ),
-        }
-      }
-      const remaining = budget - (Date.now() - startedAt)
-      if (remaining <= 0) {
-        return {
-          kind: 'deny',
-          decision: renderVerdict({ ...revisit.verdict!, kind: 'deny', reason: APPROVAL_DENIALS.budget }),
-        }
-      }
-      const reAsk = renderVerdict(revisit.verdict!)
-      if (reAsk.kind === 'deny') return { kind: 'deny', decision: reAsk }
-      const reConfirm: ConfirmInfo = { ruleIds: ruleIdsOf(revisit.verdict), scope: revisit.verdict!.scope }
-      const reGrant = await askOnce(
-        execution,
-        reAsk.reason as string,
-        remaining,
-        [lifetime.signal, execution.signal],
-        policy,
-        reConfirm,
-      )
-      if (!reGrant.granted)
-        return { kind: 'deny', decision: renderVerdict({ ...revisit.verdict!, kind: 'deny', reason: reGrant.reason }) }
-      confirmedGrant = {
-        ruleIds: reConfirm.ruleIds,
-        scope: reConfirm.scope,
-        channel: reGrant.channel,
-        policy: reGrant.policy,
-      }
-      if (lifetime.signal.aborted || execution.signal?.aborted) return denyCancel()
-      previous = { analysis: revisit.analysis, evidence: revisit.evidence, verdict: revisit.verdict! }
     }
-    return finishAllow()
+
+    const outcome = await runAuthorization(execution, decideFirst, recheck)
+    if (outcome.kind === 'allow') return { kind: 'allow', record: outcome.record ?? undefined }
+    return { kind: 'deny', decision: outcome.decision }
   }
 
   ctx.effect(() =>
@@ -931,6 +1195,21 @@ export function installGate(
         if (weaken) {
           const outcome = await handleSelfProtect(execution, weaken)
           if (outcome.kind === 'deny') return { kind: 'deny', reason: outcome.reason }
+          // 批准后仍可能被取消/卸载：与普通路径一致，只在未中止时登记并放行。
+          if (lifetime.signal.aborted) {
+            const denial = renderFaultIfNeeded(fault('ANALYSIS_DISPOSED', 'guardrails was unloaded during approval.'))!
+            completed.set(execution, { kind: 'deny', reason: denial.reason })
+            return { kind: 'deny', reason: denial.reason }
+          }
+          if (execution.signal?.aborted) {
+            const denial = renderFaultIfNeeded(fault('ANALYSIS_CANCELLED', 'invocation cancelled before dispatch.'))!
+            completed.set(execution, { kind: 'deny', reason: denial.reason })
+            return { kind: 'deny', reason: denial.reason }
+          }
+          // 登记本次调用的一次性授权，并把批准时捕获的真实语义身份（随 outcome 穿回，绝不在此
+          // 重新从 execution.arguments 取值）作为绑定，交由最终守卫原子消费；
+          // 通知凭据随 completed 携带，只有最终守卫成功消费时才转给后执行通知。
+          completed.set(execution, { kind: 'allow', binding: outcome.identity, notice: outcome.record })
           return next()
         }
       }
@@ -941,7 +1220,7 @@ export function installGate(
         required = true
       }
       if (!required) return next()
-      let decision: { kind: string; decision?: Verdict }
+      let decision: { kind: string; decision?: Verdict; record?: ConfirmedGrant }
       try {
         const plan = await planExecution(ctx, execution, { parsePatch })
         decision =
@@ -977,7 +1256,9 @@ export function installGate(
         completed.set(execution, { kind: 'deny', reason: denial.reason })
         return { kind: 'deny', reason: denial.reason }
       }
-      completed.set(execution, { kind: 'allow' })
+      // 全部检查通过：登记一次性 allow，并把确认通知凭据随 completed 携带，
+      // 只有最终守卫成功消费该 allow 时才生成后执行通知。
+      completed.set(execution, { kind: 'allow', notice: decision.record })
       return next()
     }),
   )
@@ -1013,6 +1294,49 @@ export function installGate(
 
   ctx.effect(() =>
     ctx.tools.guard((execution: Execution): unknown => {
+      // 自保护：最终守卫独立于预执行分支自行重新归类并原子消费一次性授权，使前置分支无法短路。
+      if (execution && execution.name === 'plugin_manager') {
+        const liveIdentity = selfProtectIdentity(execution.arguments)
+        const prior = completed.get(execution)
+        if (liveIdentity !== null) {
+          // 削弱调用：必须有绑定当前语义身份的一次性授权，成功消费后才放行并转交通知。
+          if (lifetime.signal.aborted) {
+            return {
+              reason: renderFaultIfNeeded(fault('ANALYSIS_DISPOSED', 'guardrails was unloaded during approval.'))!
+                .reason,
+            }
+          }
+          if (execution.signal?.aborted) {
+            return { reason: renderFaultIfNeeded(fault('ANALYSIS_CANCELLED', 'invocation cancelled.'))!.reason }
+          }
+          completed.delete(execution)
+          if (!prior || prior.kind !== 'allow' || prior.binding !== liveIdentity) {
+            return {
+              reason: renderFaultIfNeeded(
+                fault(
+                  'SELFPROTECT_UNAUTHORIZED',
+                  'the self-protection call has no matching one-time authorization for this exact invocation; dispatch refused.',
+                ),
+              )!.reason,
+            }
+          }
+          if (prior.notice) confirmationRecords.set(execution, prior.notice)
+          return undefined
+        }
+        // 非削弱调用：若此前绑定过一次自保护授权（说明批准的是削弱调用，随后被改写为非削弱），
+        // 必须消费掉旧授权防止复用，并按语义变化拒绝。
+        if (prior && prior.binding !== undefined) {
+          completed.delete(execution)
+          return {
+            reason: renderFaultIfNeeded(
+              fault(
+                'GUARD_SCOPE_CHANGED',
+                'the confirmed self-protection call changed to a non-weakening operation after approval; invocation refused.',
+              ),
+            )!.reason,
+          }
+        }
+      }
       let required: boolean
       try {
         required = requiresAnalysis(ctx, execution)
@@ -1048,7 +1372,11 @@ export function installGate(
           )!.reason,
         }
       }
-      if (result.kind === 'allow') return undefined
+      if (result.kind === 'allow') {
+        // 成功消费一次性 allow：只有此刻才把确认通知凭据登记给后执行通知。
+        if (result.notice) confirmationRecords.set(execution, result.notice)
+        return undefined
+      }
       return {
         reason: result.reason ?? renderFaultIfNeeded(fault('APPROVAL_CANCELLED', 'no one-time authorization.'))!.reason,
       }

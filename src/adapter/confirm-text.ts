@@ -10,7 +10,8 @@
 // “至少 N”短语（经由共享的 `scopeCountText`），`notes` → 已翻译的说明。
 //
 // 安全：从 scope 取得的每个字符串在显示前都经由共享凭据 redactor 处理，正如旧路径从
-// `renderDecision` 的已遮罩 Scope 行继承的行为。长列表仅为显示而截断；计数仍来自真实的结构
+// `renderDecision` 的已遮罩 Scope 行继承的行为；遮罩或字符串化抛异常时该值被丢弃（失败关闭），
+// 绝不回退为未遮罩原文。长列表仅为显示而截断；计数仍来自真实的结构
 // 化计数，因此截断绝不改变机器授权的范围。纯展示性——绝不改变决策。
 
 import { redactText } from '../core/redaction.js'
@@ -115,23 +116,26 @@ const ZH_NOTE: Record<string, string> = {
   'merge state / uncommitted changes': '合并状态 / 未提交改动',
 }
 
-/** 显示前遮罩一个从 scope 派生的字符串（共享凭据 redactor）。 */
+/** 显示前遮罩一个从 scope 派生的字符串（共享凭据 redactor）。
+ *
+ * 失败关闭：字符串化或遮罩任一步抛出（异常的 toString/`Symbol.toPrimitive`、redactor 内部
+ * 非预期异常）时**丢弃**该值返回空串，绝不回退为未遮罩原文——否则一旦遮罩异常，凭据会以
+ * 明文出现在确认卡片/通知里。空串只会让该片段从展示中省略，不影响机器授权范围。 */
 function redactValue(value: unknown): string {
-  const text = typeof value === 'string' ? value : String(value ?? '')
-  if (text === '') return ''
   try {
+    const text = typeof value === 'string' ? value : String(value ?? '')
+    if (text === '') return ''
     const out = redactText(text)
-    if (typeof out === 'string') return out
-    return typeof out?.text === 'string' ? out.text : text
+    return typeof out === 'string' ? out : typeof out?.text === 'string' ? out.text : ''
   } catch {
-    return text
+    return ''
   }
 }
 
-/** 遮罩 scope 列表的每个元素；非字符串先转为字符串再遮罩。 */
+/** 遮罩 scope 列表的每个元素；非字符串经 `redactValue`（失败关闭）转换后再遮罩。 */
 function redactList(value: unknown): string[] {
   if (!Array.isArray(value)) return []
-  return value.map((entry) => redactValue(typeof entry === 'string' ? entry : String(entry ?? '')))
+  return value.map((entry) => redactValue(entry))
 }
 
 /**
@@ -621,37 +625,44 @@ const DELETE_PREFIXES = ['data.delete.', 'data.git.', 'data.move.']
  */
 export function confirmSummary(scope: unknown, ruleIds: unknown): { en: string; zh: string } {
   const ids = Array.isArray(ruleIds) ? ruleIds.map(String).filter(Boolean) : []
-  const segments = scopeSegmentsFromStructure(scope)
-  if (segments.length === 0) {
-    // 未知/空 scope：保留安全的单段回退，绝不为 undefined。
-    return {
-      zh: `需要你确认（仅本次）：该操作（规则 ${ids.join(',')}）。批准只对本次调用有效。`,
-      en: `Confirmation needed (this call only): this operation (rule ${ids.join(',')}). The approval applies to this call only.`,
-    }
+  // 未知/空 scope 的安全回退——绝不为 undefined，也绝不含内部字段名。
+  const fallback = {
+    zh: `需要你确认（仅本次）：该操作（规则 ${ids.join(',')}）。批准只对本次调用有效。`,
+    en: `Confirmation needed (this call only): this operation (rule ${ids.join(',')}). The approval applies to this call only.`,
   }
-  const isDelete = ids.some((id) => DELETE_PREFIXES.some((prefix) => id.startsWith(prefix)))
-  if (isDelete) {
-    if (ids.includes('data.git.worktree')) {
+  // “绝不抛出”契约：从 scope 派生到渲染的任一步抛出（异常 toString、getter、Symbol、
+  // 遮罩器内部异常等）时，用单一保护边界回退到安全整句，使确认卡片/后执行通知的呈现不会
+  // 因展示层异常而中断授权流程。分段渲染只需一个 try：派生与渲染同属一次纯展示计算，
+  // 任一缺口都应得到同一安全回退，无需两处。
+  try {
+    const segments = scopeSegmentsFromStructure(scope)
+    if (segments.length === 0) return fallback
+    const isDelete = ids.some((id) => DELETE_PREFIXES.some((prefix) => id.startsWith(prefix)))
+    if (isDelete) {
+      if (ids.includes('data.git.worktree')) {
+        return {
+          zh: renderLimited(renderWorktreeZh, segments, ids),
+          en: renderLimited(renderWorktreeEn, segments, ids),
+        }
+      }
+      if (ids.includes('data.move.source')) {
+        return {
+          zh: renderLimited(renderMoveZh, segments, ids),
+          en: renderLimited(renderMoveEn, segments, ids),
+        }
+      }
       return {
-        zh: renderLimited(renderWorktreeZh, segments, ids),
-        en: renderLimited(renderWorktreeEn, segments, ids),
+        zh: renderLimited(renderDeleteZh, segments, ids),
+        en: renderLimited(renderDeleteEn, segments, ids),
       }
     }
-    if (ids.includes('data.move.source')) {
-      return {
-        zh: renderLimited(renderMoveZh, segments, ids),
-        en: renderLimited(renderMoveEn, segments, ids),
-      }
-    }
+    const zhScope = humanScopeZh(segments)
+    const enScope = humanScopeEn(segments)
     return {
-      zh: renderLimited(renderDeleteZh, segments, ids),
-      en: renderLimited(renderDeleteEn, segments, ids),
+      zh: `需要你确认（仅本次）：${zhScope || '该操作'}（规则 ${ids.join(',')}）。批准只对本次调用有效。`,
+      en: `Confirmation needed (this call only): ${enScope || 'this operation'} (rule ${ids.join(',')}). The approval applies to this call only.`,
     }
-  }
-  const zhScope = humanScopeZh(segments)
-  const enScope = humanScopeEn(segments)
-  return {
-    zh: `需要你确认（仅本次）：${zhScope || '该操作'}（规则 ${ids.join(',')}）。批准只对本次调用有效。`,
-    en: `Confirmation needed (this call only): ${enScope || 'this operation'} (rule ${ids.join(',')}). The approval applies to this call only.`,
+  } catch {
+    return fallback
   }
 }

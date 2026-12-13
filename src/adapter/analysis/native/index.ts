@@ -15,8 +15,9 @@ import { terraformPack, createTerraformAnalyzer } from './packs/terraform.js'
 import { pulumiPack, createPulumiAnalyzer } from './packs/pulumi.js'
 import type { Pack } from './types.js'
 
-/** 随附的领域规则包（含其受信任代码处理器），按稳定包 id 索引。 */
-function pilotPacks(): Pack[] {
+/** 随附的领域规则包（含其受信任代码处理器），按稳定包 id 索引。单一事实源：
+ * 生产注册表、等价性测试与“随附集合”断言都从这里取。 */
+function bundledPacks(): Pack[] {
   return [
     { ...terraformPack, analyzers: [createTerraformAnalyzer()] },
     { ...pulumiPack, analyzers: [createPulumiAnalyzer()] },
@@ -27,8 +28,8 @@ function pilotPacks(): Pack[] {
  *
  * `enabledPacks` 省略时注册全部规则包（供直接调用与等价性测试使用）；给定一组包 id
  * 时只注册该集合，使“领域包停用”真正移除对应规则的增量分析能力。 */
-export function createPilotRegistry(enabledPacks?: readonly string[]): NativeRegistry {
+export function createNativeRegistry(enabledPacks?: readonly string[]): NativeRegistry {
   const packs =
-    enabledPacks === undefined ? pilotPacks() : pilotPacks().filter((pack) => enabledPacks.includes(pack.id))
+    enabledPacks === undefined ? bundledPacks() : bundledPacks().filter((pack) => enabledPacks.includes(pack.id))
   return new NativeRegistry({ packs })
 }

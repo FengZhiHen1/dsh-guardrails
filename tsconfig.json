@@ -1,9 +1,10 @@
 {
   "//": [
     "仓库级 TypeScript 检查（noEmit），供 `pnpm typecheck` 使用。",
-    "只对 TypeScript 源做类型检查。allowJs 让 .ts 模块能解析保留下来的 .mjs 解析器",
-    "及其兄弟 JS；checkJs 保持关闭，因此这些 JS 会被解析但不做类型报错。",
-    "保留的 .mjs 解析器与 src/client 浏览器包不纳入 include。"
+    "只对 TypeScript 源做类型检查。allowJs 用于让 src/adapter/analysis/shell.ts 解析其依赖的",
+    "解析器模块 src/adapter/parsers/index.mjs（及它 import 的 shfmt-ir.mjs）；这些模块无声明文件，",
+    "去掉 allowJs 会报 TS7016。checkJs 关闭，故它们只被解析、不做类型报错。",
+    "src/client 下的浏览器入口不在本配置的 include 内。"
   ],
   "compilerOptions": {
     "target": "ES2023",

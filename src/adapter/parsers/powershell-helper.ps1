@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
-# A literal value that does not consult any variable (used to build the constant map).
+# 一个不引用任何变量的字面值（用于构建常量映射）。
 function Get-StaticLiteral($Node) {
     if ($null -eq $Node) { return $null }
     if ($Node -is [System.Management.Automation.Language.StringConstantExpressionAst]) { return $Node.Value }
@@ -11,8 +11,8 @@ function Get-StaticLiteral($Node) {
     return $null
 }
 
-# An assignment's Right is a statement (usually a PipelineAst wrapping a CommandExpression);
-# unwrap that to inspect the actual value expression.
+# 赋值的 Right 是一个语句（通常是包裹 CommandExpression 的 PipelineAst）；
+# 拆开它以便检查真正的值表达式。
 function Get-AssignmentStaticValue($Right) {
     $expression = $Right
     if ($null -eq $expression) { return $null }
@@ -27,10 +27,9 @@ function Get-AssignmentStaticValue($Right) {
     return Get-StaticLiteral $expression
 }
 
-# Bounded single-assignment literal variables for the current request. Only a top-level
-# variable assigned exactly once to a static literal, before the use site, is resolved; a
-# re-assigned or non-literal variable stays dynamic (fail-closed). This recovers the common
-# `$p = 'literal-path'; ... -LiteralPath $p` shape without guessing.
+# 当前请求内有界的单次赋值字面变量。只有在使用点之前被恰好赋值一次静态字面量的
+# 顶层变量才被解析；被重新赋值或非字面量的变量保持动态（失败关闭）。这样无需猜测
+# 即可覆盖常见的 `$p = 'literal-path'; ... -LiteralPath $p` 形态。
 $script:literalVars = @{}
 
 function Get-Literal($Node) {
@@ -49,7 +48,7 @@ function Get-Literal($Node) {
     return $null
 }
 
-# Render the offending source span for a diagnostic (single line, bounded to 120 chars).
+# 为诊断渲染有问题的源码片段（单行，限制在 120 个字符以内）。
 function Format-Extent($Node) {
     if ($null -eq $Node -or $null -eq $Node.Extent) { return '' }
     $text = [string]$Node.Extent.Text
@@ -58,7 +57,7 @@ function Format-Extent($Node) {
     return $text
 }
 
-# Add a diagnostic with the offending expression appended (keeps the category prefix).
+# 追加一条诊断，并附上有问题的表达式（保留类别前缀）。
 function Add-Unknown($List, $Message, $Node) {
     $text = Format-Extent $Node
     if ([string]::IsNullOrEmpty($text)) { $List.Add($Message) } else { $List.Add($Message + ': ' + $text) }
@@ -76,13 +75,12 @@ function Add-LiteralArguments($Node, $Arguments) {
     } else { $Arguments.Add((Get-Literal $Node)) }
 }
 
-# Bounded display text for ONE upstream PipelineElements entry (DSR-031 decision 9).
-# Only provable pieces are rendered: the literal command name plus literal arguments
-# (parameter names are literal by the AST; a parameter value is rendered only when it
-# resolves to a literal, and a `$true`/`$false` value keeps the `-Name:value` token
-# shape used for arguments). A non-command element, a dynamic command name, or an
-# argument that cannot be proven are omitted rather than guessed. The result is a
-# human scope label, never a path or a predicate; it is bounded like Format-Extent.
+# 为单个上游 PipelineElements 条目渲染有界展示文本（DSR-031 决定 9）。
+# 只渲染可证明的部分：字面命令名加上字面参数
+#（参数名按 AST 是字面的；只有解析为字面量时才渲染参数值，且 `$true`/`$false` 值
+# 保留参数使用的 `-Name:value` 记号形态）。非命令元素、动态命令名、或
+# 无法证明的参数一律省略而非猜测。结果是人可读的范围标签，绝不是路径或谓词；
+# 它像 Format-Extent 一样有界。
 function Format-PipelineSource($Element) {
     if ($null -eq $Element -or -not ($Element -is [System.Management.Automation.Language.CommandAst])) { return $null }
     $elements = @($Element.CommandElements)
@@ -126,18 +124,18 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         if ($errors.Count -gt 0) { throw 'PowerShell syntax error' }
         $commands = [Collections.Generic.List[object]]::new()
         $unknown = [Collections.Generic.List[string]]::new()
-        # Build the bounded literal-variable map for THIS request (see Get-Literal).
+        # 为本请求构建有界的字面变量映射（见 Get-Literal）。
         $script:literalVars = @{}
         $assignCounts = @{}
         $literalCandidates = @{}
         $allAssignments = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true)
         foreach ($assignment in $allAssignments) {
             $left = $assignment.Left
-            if ($left -is [System.Management.Automation.Language.ConvertExpressionAst]) { continue } # typed assignment: skip mapping
+            if ($left -is [System.Management.Automation.Language.ConvertExpressionAst]) { continue } # 类型化赋值：跳过映射
             if (-not ($left -is [System.Management.Automation.Language.VariableExpressionAst])) { continue }
             $varPath = $left.VariablePath.UserPath
-            if ($varPath -imatch '^env:') { continue } # environment variables are not constant
-            # Only straight-line top-level assignments are trusted.
+            if ($varPath -imatch '^env:') { continue } # 环境变量不是常量
+            # 只信任直线式的顶层赋值。
             $blocked = $false
             $ancestor = $assignment.Parent
             while ($null -ne $ancestor) {
@@ -160,8 +158,8 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         $definitions = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)
         $functionNames = @($definitions | ForEach-Object { $_.Name })
         $nodes = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -or ($n -is [System.Management.Automation.Language.CommandExpressionAst] -and $n.Redirections.Count -gt 0) }, $true)
-        # pipeline -> (element -> index) map, built once per PipelineAst. This keeps
-        # pipelineIndex lookup linear overall instead of rescanning each pipeline.
+        # pipeline -> (元素 -> 索引) 映射，每个 PipelineAst 只构建一次。这样
+        # pipelineIndex 查找整体保持线性，而无需重复扫描每条管道。
         $pipelinePositions = @{}
         foreach ($node in $nodes) {
             $parent = $node.Parent
@@ -200,9 +198,9 @@ while ($null -ne ($line = [Console]::ReadLine())) {
                     }
                 } else { Add-LiteralArguments $element $arguments }
             }
-            # A null command NAME is an execution channel (unknown). A null ARGUMENT is not
-            # flagged here: each grammar (delete/move/read) decides it; a delete with a
-            # dynamic operand is denied by deletion-intent, not by this parser diagnostic.
+            # 空的命令 NAME 是执行通道（未知）。空的 ARGUMENT 不在此标记：
+            # 各语法（delete/move/read）自行决定；带动态操作数的 delete 由删除意图拒绝，
+            # 而非由本解析器诊断拒绝。
             if ($null -eq $name) { Add-Unknown $unknown 'Dynamic command or argument' $node }
             $redirects = [Collections.Generic.List[object]]::new()
             foreach ($redirect in $node.Redirections) {
@@ -210,11 +208,10 @@ while ($null -ne ($line = [Console]::ReadLine())) {
                     $redirects.Add(@{ operator = $(if ($redirect.Append) { '>>' } else { '>' }); target = (Get-Literal $redirect.Location) })
                 } else { $redirects.Add(@{ operator = 'merge'; target = [string]$redirect.ToStream }) }
             }
-            # Pipeline position (DSR-031 decision 9): the 0-based slot of this node in
-            # its nearest PipelineAst plus the bounded text of the immediately
-            # preceding element. `pipelineIndex` is always present (a single-element
-            # pipeline is 0); `pipelineSource` exists only for index > 0 and is $null
-            # when that upstream element is an expression or otherwise not provable.
+            # 管道位置（DSR-031 决定 9）：本节点在其最近 PipelineAst 中的 0 基槽位，
+            # 加上紧邻前一个元素的有界文本。`pipelineIndex` 始终存在（单元素管道为 0）；
+            # `pipelineSource` 仅在索引 > 0 时存在，且当上游元素是表达式或其他
+            # 无法证明形态时为 $null。
             $pipelineIndex = 0
             $pipelineSource = $null
             $pipeline = $node.Parent
@@ -235,10 +232,9 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             if ($pipelineIndex -gt 0) { $command['pipelineSource'] = $pipelineSource }
             $commands.Add($command)
         }
-        # Non-command expression evaluation can invoke methods and constructors. Grade by
-        # capability: property/index access is not in this scan at all; pure string/format
-        # instance methods on a variable/property/string target are allowed; every static
-        # type member call and every other method stays an explicit unknown. Nothing is run.
+        # 非命令表达式求值可调用方法与构造函数。按能力分级：
+        # 属性/索引访问完全不在本扫描中；变量/属性/字符串目标上的纯字符串/格式化
+        # 实例方法允许；每个静态类型成员调用和所有其他方法保持显式未知。不执行任何东西。
         $stringMethodWhitelist = @('replace', 'substring', 'trim', 'trimstart', 'trimend', 'toupper', 'tolower', 'tostring', 'padleft', 'padright', 'split', 'indexof', 'lastindexof', 'startswith', 'endswith', 'contains', 'normalize')
         $expressions = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -or $n -is [System.Management.Automation.Language.TypeExpressionAst] }, $true)
         foreach ($expression in $expressions) {
@@ -250,9 +246,9 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             }
             if ($defined) { continue }
             if ($expression -is [System.Management.Automation.Language.TypeExpressionAst]) {
-                # A type expression that is the target of a static member call is handled by
-                # the InvokeMember branch below (so it carries the member detail); a bare type
-                # expression (cast) cannot be proven free of conversion side effects.
+                # 作为静态成员调用目标的类型表达式由下方 InvokeMember 分支处理
+                #（因此携带成员细节）；裸类型表达式（类型转换）无法证明没有
+                # 转换副作用。
                 if ($expression.Parent -is [System.Management.Automation.Language.InvokeMemberExpressionAst]) { continue }
                 Add-Unknown $unknown 'PowerShell member/type expression' $expression
                 continue
@@ -266,15 +262,14 @@ while ($null -ne ($line = [Console]::ReadLine())) {
                 ($target -is [System.Management.Automation.Language.StringConstantExpressionAst]) -or
                 ($target -is [System.Management.Automation.Language.InvokeMemberExpressionAst]) -or
                 (($target -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) -and ($target.NestedExpressions.Count -eq 0))
-            # Whitelist applies ONLY to instance methods on a variable/property/string target.
-            # A static type call ([IO.File]::Delete) or an uncertain target is always refused.
+            # 白名单仅适用于变量/属性/字符串目标上的实例方法。
+            # 静态类型调用（[IO.File]::Delete）或不确定的目标一律拒绝。
             if ((-not $isStatic) -and $allowedTarget -and $null -ne $memberName -and ($stringMethodWhitelist -contains $memberName.ToLower())) { continue }
             Add-Unknown $unknown 'PowerShell member/type expression' $expression
         }
-        # State-invalidating statement semantics. These constructs can change variables, the
-        # environment or the working directory, or gate/repeat execution, so any fixed target
-        # set derived from the literal command list is not trustworthy. Flag explicitly even
-        # when no command node was produced (e.g. a bare `$env:X = 'v'` assignment).
+        # 使状态失效的语句语义。这些构造可能改变变量、环境或工作目录，或对执行
+        # 加以门控/重复，因此任何由字面命令列表推导出的固定目标集都不可信。即便没有
+        # 产生命令节点也显式标记（例如裸 `$env:X = 'v'` 赋值）。
         $assignNodes = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true)
         foreach ($a in $assignNodes) {
             $isEnv = $false
@@ -294,24 +289,24 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         foreach ($switchNode in $switchNodes) { Add-Unknown $unknown 'PowerShell switch statement gates execution' $switchNode }
         $trapNodes = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.TrapStatementAst] }, $true)
         foreach ($trapNode in $trapNodes) { Add-Unknown $unknown 'PowerShell trap statement installs a handler' $trapNode }
-        # Implicit startup code: `#requires` can auto-import modules/assemblies/snapins at run
-        # time (before any command runs). Non-empty requirements are executable and NOT proven
-        # by the command list alone. A bare `#requires -Version` gate is benign.
+        # 隐式启动代码：`#requires` 可在运行时（任何命令执行之前）自动导入模块/程序集/
+        # 管理单元。非空的 requirements 可执行，且不能仅凭命令列表证明。裸的
+        # `#requires -Version` 门控是良性的。
         $req = $ast.ScriptRequirements
         if ($null -ne $req) {
             if ($null -ne $req.RequiredModules -and $req.RequiredModules.Count -gt 0) { $unknown.Add('#requires -Modules auto-imports modules at runtime') }
             if ($null -ne $req.RequiredAssemblies -and $req.RequiredAssemblies.Count -gt 0) { $unknown.Add('#requires -Assembly loads assemblies at runtime') }
             if ($null -ne $req.RequiredPSSnapins -and $req.RequiredPSSnapins.Count -gt 0) { $unknown.Add('#requires -PSSnapin loads snapins at runtime') }
         }
-        # `using` statements run module/assembly/namespace resolution before commands execute.
-        # Flag EVERY using statement (including `using namespace`) so unnamed startup-time
-        # resolution is never silently trusted; nothing is executed here.
+        # `using` 语句在命令执行之前运行模块/程序集/命名空间解析。
+        # 标记每一个 using 语句（包括 `using namespace`），使未命名的启动时解析
+        # 永不静默地被信任；此处不执行任何东西。
         if ($null -ne $ast.UsingStatements -and $ast.UsingStatements.Count -gt 0) {
             $unknown.Add('PowerShell using statement runs module/assembly/namespace resolution at startup')
         }
-        # Executable/declarative constructs that can run code or load types but produce no
-        # CommandAst (attribute arguments, type/class definitions, data blocks, dynamic
-        # parameters). Flag conservatively. TypeConstraintAst is handled separately below.
+        # 可执行/声明式构造，能运行代码或加载类型但不产生 CommandAst
+        #（属性参数、类型/类定义、data 块、动态参数）。保守地标记。
+        # TypeConstraintAst 在下方单独处理。
         $executableTypes = @(
             'System.Management.Automation.Language.TypeDefinitionAst',
             'System.Management.Automation.Language.FunctionMemberAst',
@@ -324,10 +319,9 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             $typeName = $execNode.GetType().Name
             Add-Unknown $unknown "PowerShell $typeName construct can execute or load code" $execNode
         }
-        # TypeConstraintAst is a pure conversion/declaration for the BUILT-IN primitive types
-        # (e.g. [int]$x = 3); those are allowed. A custom/unknown type constraint may run a
-        # type converter/initializer and stays unknown. Static `::` member calls are refused
-        # by the InvokeMember/TypeExpression branch above, independent of this.
+        # TypeConstraintAst 对内置基元类型是纯转换/声明（例如 [int]$x = 3）；那些允许。
+        # 自定义/未知类型约束可能运行类型转换器/初始化器，保持未知。`::` 静态成员调用
+        # 已由上方 InvokeMember/TypeExpression 分支拒绝，与此无关。
         $primitiveTypes = @(
             'int', 'int16', 'int32', 'int64', 'uint16', 'uint32', 'uint64', 'byte', 'sbyte', 'short', 'ushort', 'long', 'ulong',
             'single', 'float', 'double', 'decimal', 'bool', 'boolean', 'string', 'char', 'object', 'void', 'guid', 'datetime', 'timespan', 'intptr', 'uintptr',
@@ -345,7 +339,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             if ($primitiveTypes -contains $typeFullName.ToLower()) { continue }
             Add-Unknown $unknown 'PowerShell TypeConstraintAst construct can execute or load code' $constraintNode
         }
-        # Deduplicate unknown reasons while preserving order.
+        # 去重未知原因并保持顺序。
         $unknownUnique = [Collections.Generic.List[string]]::new()
         $seenUnknown = @{}
         foreach ($reason in $unknown) { if (-not $seenUnknown.ContainsKey($reason)) { $seenUnknown[$reason] = $true; $unknownUnique.Add($reason) } }

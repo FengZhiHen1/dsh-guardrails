@@ -46,7 +46,7 @@ export const PRESET_NAMES: readonly PresetName[] = ['minimal', 'standard', 'exte
 
 /** 预设可选择的可选领域识别包。它们对应原生规则注册表中的稳定包 id。
  * 该值在此重复，是因为 src/core/ 不得导入 src/adapter/（分层约束）；有测试断言
- * 两个列表保持同步，跨模块收敛是后续跟踪项。 */
+ * 两个列表保持同步。 */
 export const KNOWN_DOMAIN_PACKS: readonly string[] = ['native.terraform', 'native.pulumi']
 
 /** 一个预设：具名的规则启用组合。`disabledRules` 列出该预设关闭的可配置检测规则

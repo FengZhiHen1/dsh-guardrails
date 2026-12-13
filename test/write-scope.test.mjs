@@ -1,4 +1,4 @@
-// #11：写入失效判定纯模块（write-scope）的确定性单元测试。无 I/O，跨平台稳定。
+// 写入失效判定纯模块（write-scope）的确定性单元测试。无 I/O，跨平台稳定。
 
 import assert from 'node:assert/strict'
 import path from 'node:path'

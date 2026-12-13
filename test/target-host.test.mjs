@@ -136,9 +136,9 @@ function postExecuteOf(state) {
   return entry.listener
 }
 
-/** Default fake pipeline members; each test overrides what it observes.
- * All members are `this`-free closures: the gate destructures and calls them
- * unbound, exactly like the lead's entry wires the real injected functions. */
+/** 默认的伪管线成员；各测试覆盖其观察的那部分。
+ * 所有成员都是无 `this` 的闭包：门禁解构后以未绑定方式调用它们，
+ * 与入口装配真实注入函数的方式一致。 */
 function fakeDeps(overrides = {}) {
   const analyzer = {
     analyzeCalls: 0,
@@ -161,7 +161,7 @@ function fakeDeps(overrides = {}) {
   }
   const collectEvidenceCalls = []
   const decideCalls = []
-  const state = { fingerprint: undefined, verdict: undefined, policy: undefined, readPolicyCalls: 0 }
+  const state = { fingerprint: undefined, verdict: undefined, policy: undefined, readEffectiveCalls: 0 }
   const defaultPolicy = { askTimeoutMs: 120000 }
   const deps = {
     analyzer,
@@ -178,11 +178,11 @@ function fakeDeps(overrides = {}) {
     renderDecision(verdict) {
       return `[GUARDRAILS] ${String(verdict.kind).toUpperCase()} ${verdict.ruleId ?? ''}\n${verdict.reason ?? ''}`.trim()
     },
-    readPolicyCalls: 0,
-    readPolicy() {
-      state.readPolicyCalls += 1
-      deps.readPolicyCalls = state.readPolicyCalls
-      return state.policy ?? defaultPolicy
+    readEffectiveCalls: 0,
+    readEffectiveConfig() {
+      state.readEffectiveCalls += 1
+      deps.readEffectiveCalls = state.readEffectiveCalls
+      return { policy: state.policy ?? defaultPolicy, domainPacks: [] }
     },
     isProtectedPath() {
       return false
@@ -614,7 +614,7 @@ test('allow 判定运行完整管道；evidence 成员获得实际 FsProvider', 
   const decision = await listener(exec, async () => { nexted = true; return { kind: 'allow' } })
   assert.equal(nexted, true)
   const options = deps.collectEvidenceCalls[0].options
-  assert.equal(options.policy, deps.readPolicy())
+  assert.equal(options.policy, deps.readEffectiveConfig().policy)
   assert.ok(options.signal instanceof AbortSignal)
   assert.equal(options.signal.aborted, false)
   assert.equal(options.workspaceRoot, undefined)
@@ -985,9 +985,12 @@ function scenarioDeps({ analyses, verdicts, fingerprints = ['fp-1', 'fp-1', 'fp-
     return { analysis, options, inventory: { fingerprint } }
   }
   let policyRead = 0
-  deps.readPolicy = () => {
-    deps.readPolicyCalls = policyRead += 1
-    return policies ? policies[Math.min(policyRead - 1, policies.length - 1)] : { askTimeoutMs: 120000 }
+  deps.readEffectiveConfig = () => {
+    deps.readEffectiveCalls = policyRead += 1
+    return {
+      policy: policies ? policies[Math.min(policyRead - 1, policies.length - 1)] : { askTimeoutMs: 120000 },
+      domainPacks: [],
+    }
   }
   deps.approvalLog = []
   return deps
@@ -1012,9 +1015,69 @@ test('审批后复查重跑 planning、分析、实时策略与证据', async ()
   assert.equal(decision.kind, 'allow')
   // 分析运行两次（含 planning 重跑），策略读取两次（实时），证据两次。
   assert.equal(deps.analyzer.analyzeCalls, 2)
-  assert.equal(deps.readPolicyCalls, 2)
+  assert.equal(deps.readEffectiveCalls, 2)
   assert.equal(deps.collectEvidenceCalls.length, 2)
   assert.deepEqual(deps.decideCalls[1].policy, { askTimeoutMs: 120000 })
+})
+
+// ---------------------------------------------------------------------------
+// 无效有效配置快照：不静默过滤、绝不放行（普通 / 审批复查 / 自保护路径）
+// ---------------------------------------------------------------------------
+
+// 各种非法快照：policy 非非空对象，或 domainPacks 非纯字符串数组。
+const INVALID_SNAPSHOTS = [
+  { label: 'policy 为 null', snapshot: { policy: null, domainPacks: [] } },
+  { label: 'policy 为数组', snapshot: { policy: [], domainPacks: [] } },
+  { label: 'policy 为布尔', snapshot: { policy: true, domainPacks: [] } },
+  { label: 'policy 为数字', snapshot: { policy: 42, domainPacks: [] } },
+  { label: 'policy 为空对象', snapshot: { policy: {}, domainPacks: [] } },
+  { label: 'domainPacks 缺失', snapshot: { policy: { askTimeoutMs: 120000 } } },
+  { label: 'domainPacks 非数组', snapshot: { policy: { askTimeoutMs: 120000 }, domainPacks: 'native.pulumi' } },
+  { label: 'domainPacks 含非字符串', snapshot: { policy: { askTimeoutMs: 120000 }, domainPacks: [1, null] } },
+]
+
+for (const { label, snapshot } of INVALID_SNAPSHOTS) {
+  test(`普通分析：无效快照（${label}）拒绝且不放行`, async () => {
+    const { ctx, state } = fakeCtx({ definitions: ALL_OFFICIAL })
+    const deps = fakeDeps({ readEffectiveConfig: () => snapshot })
+    installGate(ctx, deps)
+    const exec = execution({ name: 'bash', args: { command: 'rm -rf ./a' } })
+    let nexted = false
+    const decision = await preExecuteOf(state)(exec, async () => {
+      nexted = true
+      return { kind: 'allow' }
+    })
+    assert.equal(decision.kind, 'deny', '无效快照必须拒绝')
+    assert.equal(nexted, false, '无效快照绝不放行执行')
+    assert.deepEqual(deps.decideCalls, [], '无效快照在判定前即失败关闭')
+  })
+}
+
+test('审批后复查：复查时出现无效快照则拒绝（首轮有效、复查无效）', async () => {
+  const { ctx, state } = approvalCtx(['allowed-once'])
+  let read = 0
+  const deps = scenarioDeps({
+    analyses: [{ status: 'complete', operations: [] }],
+    verdicts: [CONFIRM, { kind: 'allow' }],
+  })
+  // 首轮有效，复查（第二次读取）返回无效快照（domainPacks 非数组）。
+  deps.readEffectiveConfig = () => {
+    read += 1
+    deps.readEffectiveCalls = read
+    return read === 1
+      ? { policy: { askTimeoutMs: 120000 }, domainPacks: [] }
+      : { policy: { askTimeoutMs: 120000 }, domainPacks: 'not-an-array' }
+  }
+  installGate(ctx, deps)
+  const exec = execution({ name: 'bash', args: { command: 'rm -rf ./a' } })
+  let nexted = false
+  const decision = await preExecuteOf(state)(exec, async () => {
+    nexted = true
+    return { kind: 'allow' }
+  })
+  assert.equal(read, 2, '复查读到第二次（无效）快照')
+  assert.equal(decision.kind, 'deny', '复查无法取得有效配置时拒绝')
+  assert.equal(nexted, false, '复查失败绝不放行')
 })
 
 test('等待期间脚本内容改变了已分析操作时复查拒绝', async () => {
@@ -1237,6 +1300,8 @@ test('已确认的问答通道 allow 注入一条结构化 post-execute 通知�
   const exec = execution({ name: 'bash', args: { command: 'rm -rf ./build' } })
   const decision = await preExecuteOf(state)(exec, async () => ({ kind: 'allow' }))
   assert.equal(decision.kind, 'allow')
+  // 通知凭据只在最终守卫成功消费一次性 allow 时才登记。
+  assert.equal(guardOf(state)(exec), undefined)
   const post = postExecuteOf(state)
   let nextCalls = 0
   const merged = await post(exec, { isError: false, content: [] }, async () => { nextCalls += 1; return { kind: 'accept' } })
@@ -1275,6 +1340,8 @@ test('已确认的审批通道 allow 在通知中记录 channel=approval-card', 
   const exec = execution({ name: 'bash', args: { command: 'rm -rf ./build' } })
   const decision = await preExecuteOf(state)(exec, async () => ({ kind: 'allow' }))
   assert.equal(decision.kind, 'allow')
+  // 通知凭据只在最终守卫成功消费一次性 allow 时才登记。
+  assert.equal(guardOf(state)(exec), undefined)
   const merged = await postExecuteOf(state)(exec, { isError: false, content: [] }, async () => ({ kind: 'accept' }))
   const text = merged.additionalContexts?.[0]?.content?.[0]?.text ?? ''
   assert.match(text, /^\[Guardrails\] Approved once for this call; this approval is not reusable\./)
@@ -1543,6 +1610,8 @@ test('下游 block 判定不接收确认通知', async () => {
   installGate(ctx, deps)
   const exec = execution({ name: 'bash', args: { command: 'rm -rf ./build' } })
   assert.equal((await preExecuteOf(state)(exec, async () => ({ kind: 'allow' }))).kind, 'allow')
+  // 先由最终守卫成功消费一次性 allow（登记通知），再令下游 block：block 不得接收通知。
+  assert.equal(guardOf(state)(exec), undefined)
   const blocked = { kind: 'block', feedback: [{ type: 'text', text: 'blocked downstream' }] }
   const merged = await postExecuteOf(state)(exec, { isError: false, content: [] }, async () => blocked)
   assert.equal(merged, blocked, 'block 判定原样透传')
@@ -1714,7 +1783,7 @@ test('永不回答的问答通道等待超时为 APPROVAL_TIMEOUT', async () => 
 })
 
 // ---------------------------------------------------------------------------
-// Issue #5：审批后复检比较结构化 scope，绝不
+// 审批后复检比较结构化 scope，绝不
 // 比较渲染的（仅展示）Scope 行。若门禁一旦回退到
 // 解析展示文本来做授权绑定，这两个用例会失败。
 // ---------------------------------------------------------------------------

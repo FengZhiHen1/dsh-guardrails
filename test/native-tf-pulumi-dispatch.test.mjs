@@ -1,28 +1,10 @@
-// Terraform/Pulumi 注册表集成等价性（Issue #6 阶段 2）。
-//
-// 原生规则注册表现已是 terraform 与 pulumi 在 resolveCommand 内的
-// 生产前门：声明式（或委托）命中会
-// 直接产出，其余一切形态回退到旧的 commands-remote
-// 处理器。本测试锁定严格的等价门禁：
-//
-//   1. 前门事实：只要 `matchPilotCommand` 返回事实，它们必须
-//      与同一 argv 下旧版 `resolveRemoteCommand` 的事实深度相等。
-//      非命中（null）在构造上总是等价的，因为它回退到
-//      旧处理器，逐字一致。
-//   2. 派发层：对同一 argv 运行真实分析器，必须产出
-//      旧版操作、相同的覆盖缺口行为（非命中形态
-//      恰好加上调用方的 `unmodeled-command` 缺口），以及相同的 `decide`
-//      结果。
-//
-// 语料覆盖切片点名的每个类别：destroy、apply -destroy、
-// state rm <literal>、state rm <dynamic>、workspace delete、stack rm、只读 /
-// preview / help、包装器、dialect，以及两种保持等价的
-// 边界形态（`--`、大写短标志），它们延迟到旧路径。
+// 对照远程处理器与原生分派，检查操作、覆盖缺口和最终判定。
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { resolveRemoteCommand } from '../dist/src/adapter/analysis/commands-remote.js'
-import { matchPilotCommand } from '../dist/src/adapter/analysis/native/dispatch.js'
+import { createNativeRegistry } from '../dist/src/adapter/analysis/native/index.js'
+import { matchNativeCommand } from '../dist/src/adapter/analysis/native/dispatch.js'
 import { createExecutionAnalyzer } from '../dist/src/adapter/analysis/index.js'
 import { decide } from '../dist/src/core/decision.js'
 
@@ -62,10 +44,10 @@ function legacyFacts(program, args) {
 }
 
 function frontDoorFacts(program, args) {
-  const facts = matchPilotCommand({
-    program, args, dialect: 'posix', domain: 'host', context: CONTEXT, origin: ORIGIN, condition: 'certain',
+  const outcome = matchNativeCommand({
+    registry: createNativeRegistry(), program, args, dialect: 'posix', domain: 'host', context: CONTEXT, origin: ORIGIN, condition: 'certain',
   })
-  return facts === null ? null : facts.map(project)
+  return outcome.kind === 'hit' ? outcome.facts.map(project) : null
 }
 
 // 切片枚举的每一种形态，外加边界形态。

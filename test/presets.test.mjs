@@ -1,5 +1,5 @@
-// src/core/presets.ts 的单元测试——Issue #7 的纯配置模型
-// 阶段 1（保护预设 + 遗留迁移）。此处不演练运行时接线；
+// src/core/presets.ts 的单元测试——纯配置模型
+// （保护预设 + 遗留迁移）。此处不演练运行时接线；
 // 每个断言都关于可观察的生效配置（哪些规则
 // 被启用/强制、哪些领域包生效）或同一生效策略产生的
 // 纯判定结果。
@@ -23,7 +23,7 @@ import {
   decide,
   normalizePolicy,
 } from '../dist/src/core/decision.js'
-import { createPilotRegistry } from '../dist/src/adapter/analysis/native/index.js'
+import { createNativeRegistry } from '../dist/src/adapter/analysis/native/index.js'
 
 // 最小完整证据（一次完整分析、无删除且无风险的调用）。
 const CLEAN = {
@@ -76,8 +76,8 @@ test('预设定义绝不禁用强制或受保护规则', () => {
   assert.deepEqual(PRESETS.extended.disabledRules, [])
 })
 
-test('已知领域包镜像原生 pilot 注册表（#6）——漂移保护', () => {
-  const registry = createPilotRegistry()
+test('已知领域包镜像原生注册表（#6）——漂移保护', () => {
+  const registry = createNativeRegistry()
   const packIds = sorted(registry.list().map((pack) => pack.id))
   assert.deepEqual(packIds, sorted(KNOWN_DOMAIN_PACKS))
 })

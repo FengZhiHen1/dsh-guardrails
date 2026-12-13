@@ -1,4 +1,4 @@
-// 写入失效判定（#11）：从 evidence/index 抽离的纯逻辑——判断调用内靠前的写入是否可能改变
+// 写入失效判定：纯逻辑——判断调用内靠前的写入是否可能改变
 // 稍后删除的目标集合。纯函数、无 I/O，便于单元测试；由 collect 编排复用，降低 index 耦合。
 
 import { absoluteCwd, resolveLocal, withinExact } from './internal.js'

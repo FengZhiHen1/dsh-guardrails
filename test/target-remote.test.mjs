@@ -913,9 +913,8 @@ const DECISION_GROUPS = [
 const MIN_THREE = new Set(['aws', 'gcloud', 'gsutil', 'az', 'kubectl', 'helm', 'docker', 'terraform', 'database'])
 
 for (const [provider, commands] of DECISION_GROUPS) {
-  test(`判定矩阵：${provider} 破坏性子命令确认（>=3）`, async () => {
-    // 第一轮 provider 各覆盖 >=3 种形态；doppler/infisical 只暴露一个
-    // 破坏性子命令（`secrets delete`），因此其形态共用该条目。
+  test(`判定矩阵：${provider} 的破坏性子命令需要确认`, async () => {
+    // doppler 和 infisical 仅覆盖 `secrets delete`，不要求三种不同的命令。
     assert.ok(commands.length >= (MIN_THREE.has(provider) ? 3 : 1), `${provider}: 矩阵条目数`)
     for (const command of commands) await assertDecisionConfirm(command)
   })

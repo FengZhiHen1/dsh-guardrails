@@ -57,10 +57,10 @@ function gateOrThrow() {
 }
 
 /**
- * Mount the real runtime composition with the real ApprovalService configured
- * `ask` (the harness `real-never` option can only configure `never`). A test can
- * then append an `approval/policy` session event to create a session-level
- * override, which is the production path this fixture exists to exercise.
+ * 以配置为 `ask` 的真实 ApprovalService 挂载真实运行时组合
+ * （harness 的 `real-never` 选项只能配置为 `never`）。测试随后可追加
+ * `approval/policy` 会话事件以建立会话级覆盖，这正是本 fixture 要演练的
+ * 生产路径。
  */
 async function mountRealApproval(t, { root, gateModule, config }) {
   const rt = harness.runtime
