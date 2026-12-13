@@ -527,6 +527,53 @@ test('复查：永不返回的复查在剩余总预算内被中止，不挂死',
 })
 
 // ---------------------------------------------------------------------------
+// 预算单调收紧：一轮收紧后，后续配置变大不得放宽（含复查等待按已收紧值）
+// ---------------------------------------------------------------------------
+
+test('预算单调收紧：复查配置先降后升，后续不得回宽，复查等待按已收紧值收口', async () => {
+  // 初次预算 200ms；第一轮复查读到 50ms（收紧）；第二轮复查读到 500ms（试图放宽→必须无效）。
+  // 时钟在第二轮复查读取时推进到 100ms：按已收紧值 50ms 已到期→拒绝；若回宽到 200ms 会误放行。
+  let clock = 0
+  const policies = [{ askTimeoutMs: 200 }, { askTimeoutMs: 50 }, { askTimeoutMs: 500 }]
+  const approval = approvalService(['allowed-once', 'allowed-once'])
+  const deps = makeDeps({
+    verdicts: [CONFIRM, { kind: 'confirm', ruleId: 'credential.file.read', scope: { files: ['s'] } }, { kind: 'allow' }],
+    now: () => clock,
+  })
+  let reads = 0
+  deps.readEffectiveConfig = () => {
+    reads += 1
+    if (reads === 3) clock = 100 // 第二轮复查时已达 100ms
+    return { policy: policies[Math.min(reads - 1, policies.length - 1)], domainPacks: [] }
+  }
+  const { pre } = mount({ services: { approval }, deps })
+  const decision = await pre(execution(), async () => ({ kind: 'allow' }))
+  assert.equal(decision.kind, 'deny', '一轮收紧后配置变大不得放宽，超已收紧预算应拒绝')
+  assert.match(decision.reason, /GUARD_RECHECK_BUDGET|APPROVAL_TIMEOUT/)
+})
+
+// ---------------------------------------------------------------------------
+// 自保护身份绑定：批准时捕获的身份随返回值绑定，不在 await 后重取
+// ---------------------------------------------------------------------------
+
+test('自保护：批准期间改写为另一削弱目标，绑定保持批准时身份并拒绝（不复用）', async () => {
+  const deps = makeDeps()
+  const exec = execution({ name: 'plugin_manager', args: { action: 'set_plugin', target: 'guardrails', enabled: false } })
+  // 审批应答返回时把 target 改写为另一削弱目标（entry→bundle，语义身份不同）。
+  const approval = {
+    request() {
+      exec.arguments.target = 'dsh-guardrails'
+      return Promise.resolve('allowed-once')
+    },
+  }
+  const { pre, guard } = mount({ services: { approval }, deps })
+  const decision = await pre(exec, async () => ({ kind: 'allow' }))
+  assert.equal(decision.kind, 'deny', '改写后的削弱调用不得沿用原授权')
+  // 即便预执行曾被跳过，最终守卫也不会以改写后的身份通过（无匹配批准时身份的授权）。
+  assert.match(guard(exec).reason, /SELFPROTECT_UNAUTHORIZED|GUARD_SCOPE_CHANGED/)
+})
+
+// ---------------------------------------------------------------------------
 // 配置接口：readEffectiveConfig 为必填唯一来源
 // ---------------------------------------------------------------------------
 

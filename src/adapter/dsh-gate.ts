@@ -755,18 +755,23 @@ export function installGate(
 
     // 授权等待的 elapsed 起点：首次询问之前（不含分析取证）。
     const startedAt = now()
-    // 总等待预算以上限封顶：热更新配置只可收紧（取更小值），绝不允许中途扩大预算掩盖失败。
-    const initialBudget = askBudget(initial.policy)
-    const totalCeiling = (latestPolicy: PolicyLike): number => Math.min(initialBudget, askBudget(latestPolicy))
-    // 剩余可用等待时长；负值表示总预算已耗尽（到期不得放行）。
-    const remainingOf = (latestPolicy: PolicyLike): number => totalCeiling(latestPolicy) - (now() - startedAt)
+    // 总等待预算单调收紧：初始为首次配置的预算；每次观察到新的有效配置只允许取更小值
+    // （tightenedCeiling = min(已收紧值, 新配置预算)）。一旦某轮收紧，后续配置变大也绝不回宽，
+    // 避免中途扩大预算掩盖失败，也避免复查/再询问按放大后的预算等待过久。
+    let tightenedCeiling = askBudget(initial.policy)
+    const tighten = (latestPolicy: PolicyLike): number => {
+      tightenedCeiling = Math.min(tightenedCeiling, askBudget(latestPolicy))
+      return tightenedCeiling
+    }
+    // 剩余可用等待时长（以当前已收紧的上限计）；负值表示总预算已耗尽（到期不得放行）。
+    const remainingOf = (latestPolicy: PolicyLike): number => tighten(latestPolicy) - (now() - startedAt)
     let stage: AuthStage = {
       stage: 'asking',
       verdict: initial.verdict,
       reason: initial.reason,
       confirm: initial.confirm,
       policy: initial.policy,
-      budget: initialBudget,
+      budget: tightenedCeiling,
       previous: { analysis: initial.analysis, evidence: initial.evidence, verdict: initial.verdict },
       round: 1,
     }
@@ -816,9 +821,10 @@ export function installGate(
         case 'recheck': {
           const record: ConfirmedGrant = current.record
           // 异步复查必须可主动中止：用剩余总预算 + 调用/卸载信号约束，向复查传递信号，
-          // 使永不返回的复查能及时收敛，且不残留定时器。此处以初次总预算为上界计算剩余
-          // （热更新只可收紧，故用它作上限安全）；更精确的最新配置判定在复查内部与放行前进行。
-          const remainingForRecheck = initialBudget - (now() - startedAt)
+          // 使永不返回的复查能及时收敛，且不残留定时器。此处以"已收紧的总预算上限"
+          // （tightenedCeiling，含上一轮再询问可能造成的收紧）计算剩余，避免二次复查等待过久；
+          // 更精确的最新配置判定在复查内部与放行前进行。
+          const remainingForRecheck = tightenedCeiling - (now() - startedAt)
           if (remainingForRecheck <= 0) {
             stage = {
               stage: 'refused',
@@ -991,7 +997,12 @@ export function installGate(
   async function handleSelfProtect(
     execution: Execution,
     hit: SelfProtectHit,
-  ): Promise<{ kind: 'allow'; record?: ConfirmedGrant } | { kind: 'deny'; reason: string }> {
+  ): Promise<{ kind: 'allow'; record?: ConfirmedGrant; identity: string } | { kind: 'deny'; reason: string }> {
+    // 批准时即捕获真实语义身份（来自当前调用参数，与预执行分类同一来源）。该值随后穿过返回值
+    // 交给预执行绑定到 completed，绝不在 await 之后重新自 execution.arguments 取值（避免 TOCTOU）。
+    // hit 已在预执行由同一参数归类为削弱调用，故身份应非 null；防御性地在异常时不放行。
+    const approvedIdentity = selfProtectIdentity(execution.arguments)
+    if (approvedIdentity === null) return { kind: 'deny', reason: APPROVAL_DENIALS.failed }
     let policy: PolicyLike
     try {
       policy = readEffective().policy
@@ -1022,10 +1033,9 @@ export function installGate(
         evidence: undefined,
       }
     }
-    // 批准时的真实语义身份：来自当前调用参数（与预执行分类同一来源），只含动作与语义目标。
-    const approvedIdentity = selfProtectIdentity(execution.arguments)
     // 自保护没有可分析的目标，但复查必须：① 重读当前有效配置（不沿用初始 policy，也不编造 {} 兜底）；
-    // ② 重新归类当前调用，按真实语义身份（动作 + 包/版本）比对，批准后若已不是同一次削弱操作即拒绝。
+    // ② 重新归类当前调用，按真实语义身份（动作 + 包/版本）与批准时捕获的 approvedIdentity 比对，
+    //    批准后若已不是同一次削弱操作即拒绝。
     const recheck = async (recheckSignal: AbortSignal): Promise<RecheckOutcome> => {
       if (recheckSignal.aborted || lifetime.signal.aborted || execution.signal?.aborted) return { kind: 'aborted' }
       const { policy: livePolicy } = readEffective()
@@ -1040,7 +1050,8 @@ export function installGate(
       }
     }
     const outcome = await runAuthorization(execution, decideFirst, recheck)
-    if (outcome.kind === 'allow') return { kind: 'allow', record: outcome.record ?? undefined }
+    if (outcome.kind === 'allow')
+      return { kind: 'allow', record: outcome.record ?? undefined, identity: approvedIdentity }
     return { kind: 'deny', reason: outcome.reason }
   }
 
@@ -1190,10 +1201,10 @@ export function installGate(
             completed.set(execution, { kind: 'deny', reason: denial.reason })
             return { kind: 'deny', reason: denial.reason }
           }
-          // 登记本次调用的一次性授权，并把削弱调用的真实语义身份作为绑定，交由最终守卫原子消费；
+          // 登记本次调用的一次性授权，并把批准时捕获的真实语义身份（随 outcome 穿回，绝不在此
+          // 重新从 execution.arguments 取值）作为绑定，交由最终守卫原子消费；
           // 通知凭据随 completed 携带，只有最终守卫成功消费时才转给后执行通知。
-          const identity = selfProtectIdentity(execution.arguments)
-          completed.set(execution, { kind: 'allow', binding: identity ?? undefined, notice: outcome.record })
+          completed.set(execution, { kind: 'allow', binding: outcome.identity, notice: outcome.record })
           return next()
         }
       }
