@@ -9,7 +9,7 @@
 // 审批、审批后完整复查（重跑 planning/analysis + diff
 // 语义 + 证据版本 + 实时策略，有界再审批），以及
 // 最终带一次性消耗的单调 WeakMap 守卫。此处镜像的官方 DSH
-// 契约来自 0.2.2-rc.2 运行时，并记录在
+// 契约来自 0.3.0-rc.2 运行时，并记录在
 // src/adapter/dsh-input.js。
 
 import test from 'node:test'
@@ -22,13 +22,17 @@ import {
   hasInlineHttpCredential,
   sessionCwd,
   effectiveCwd,
+  resolveDefinition,
 } from '../dist/src/adapter/dsh-input.js'
 
 // ---------------------------------------------------------------------------
 // 最小伪造 Cordis 上下文
 
+let activeDefinitions = {}
+
 function fakeCtx({ services = {}, definitions = {} } = {}) {
-  const state = { effects: [], guards: [], listeners: [], calls: { executable: [], fsResolve: [], fsStat: [] } }
+  activeDefinitions = definitions
+  const state = { effects: [], guards: [], listeners: [], calls: { fsResolve: [], fsStat: [] } }
   // 在真实运行时 ctx.fs 与 ctx.get('fs') 是同一个挂载的
   // FsProvider；在伪造中镜像该同一性。
   services.fs = services.fs ?? {
@@ -64,11 +68,6 @@ function fakeCtx({ services = {}, definitions = {} } = {}) {
           if (index >= 0) state.guards.splice(index, 1)
         }
       },
-      executable(name, agent, toolSet) {
-        state.calls.executable.push({ name, agent, toolSet })
-        if (toolSet?.view) return toolSet.view(agent).get(name)
-        return definitions[name]
-      },
     },
     get(key) {
       return services[key]
@@ -82,6 +81,7 @@ function sessionAgent(cwd = 'E:/ws') {
 }
 
 function execution({ name, args, agent = sessionAgent(), signal } = {}) {
+  const definition = activeDefinitions[name]
   return {
     callId: 'call-1',
     rootCallId: 'call-1',
@@ -89,6 +89,7 @@ function execution({ name, args, agent = sessionAgent(), signal } = {}) {
     arguments: args,
     agent,
     signal: signal ?? new AbortController().signal,
+    ...(definition === undefined ? {} : { definition }),
   }
 }
 
@@ -252,12 +253,21 @@ test('缺少预期参数的绑定期 schema 不分类', () => {
   assert.equal(requiresAnalysis(ctx, exec), false)
 })
 
-test('resolveDefinition 优先步骤准入集（PTC toolSet）', () => {
+test('resolveDefinition 直接采用 execution.definition（0.3 的调用级定义，含步骤准入）', () => {
+  const declared = officialDefinition('pwsh', 'command')
+  assert.equal(resolveDefinition({ name: 'pwsh', definition: declared }), declared)
+  assert.equal(resolveDefinition({ name: 'pwsh' }), undefined)
+  const { ctx } = fakeCtx({ definitions: ALL_OFFICIAL })
+  assert.equal(Object.hasOwn(ctx.tools, 'executable'), false, '0.3 的 ctx.tools 不再有 executable 方法')
+  assert.equal(requiresAnalysis(ctx, execution({ name: 'pwsh' })), true)
+})
+
+test('无 execution.definition 时不再查注册表：requiresAnalysis 为 false，planExecution 跳过', async () => {
   const { ctx } = fakeCtx({ definitions: { pwsh: officialDefinition('pwsh', 'command') } })
-  const toolSet = { view: () => new Map([['pwsh', officialDefinition('pwsh', 'command')]]) }
-  const resolved = ctx.tools.executable('pwsh', sessionAgent(), toolSet)
-  assert.ok(resolved)
-  assert.equal(ctx.tools.executable('pwsh', sessionAgent(), undefined)?.name, 'pwsh')
+  const missing = execution({ name: 'pwsh' })
+  delete missing.definition
+  assert.equal(requiresAnalysis(ctx, missing), false)
+  assert.equal((await planExecution(ctx, missing)).kind, 'skip')
 })
 
 test('pwsh 单元携带内联源、有效 cwd 与 dialect；相对 workdir 会解析', async () => {

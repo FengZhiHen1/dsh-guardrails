@@ -50,10 +50,19 @@ test('内联字面量传输被检测；echo 文档与动态 token 保持不变',
 
 function harness() {
   const events = new Map()
+  let definition = { output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] } }
   const ctx = {
     effect: factory => factory(),
-    tools: { executable: () => ({ output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] } }) },
-    on: (name, callback) => { events.set(name, callback); return () => events.delete(name) },
+    // 0.3 的 post-execute 执行对象自带调用级 definition；测试替身从 harness 取。
+    on: (name, callback) => {
+      const listener = (exec, ...rest) => callback(
+        exec !== null && typeof exec === 'object' && exec.definition === undefined ? { ...exec, definition } : exec,
+        ...rest,
+      )
+      events.set(name, listener)
+      return () => events.delete(name)
+    },
+    setDefinition: next => { definition = next },
   }
   return { ctx, events }
 }
@@ -142,7 +151,7 @@ test('无法证明干净的 meta 会扣留结果', async () => {
 
 test('候选 meta 不安全的替换会被扣留', async () => {
   const { ctx, events } = harness()
-  ctx.tools.executable = () => ({
+  ctx.setDefinition({
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }], presentationMeta: () => ({ token }) },
   })
   installRedaction(ctx)
@@ -154,7 +163,7 @@ test('候选 meta 不安全的替换会被扣留', async () => {
 
 test('未改变的替换值仍会扣留不安全的候选 meta', async () => {
   const { ctx, events } = harness()
-  ctx.tools.executable = () => ({
+  ctx.setDefinition({
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }], presentationMeta: () => ({ token }) },
   })
   installRedaction(ctx)
@@ -238,7 +247,7 @@ test('推理与工具调用内容被遮罩；未知块仅在不可证明时被�
 test('安全的字符串替换会投影一次 presentationMeta，干净结果则完全不投影', async () => {
   const { ctx, events } = harness()
   let calls = 0
-  ctx.tools.executable = () => ({
+  ctx.setDefinition({
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }], presentationMeta: () => { calls++; return { label: 'public' } } },
   })
   installRedaction(ctx)
@@ -293,7 +302,7 @@ test('受限或非纯 schema 上的替换字符串被扣留', async () => {
   ]
   for (const projector of projectors) {
     const { ctx, events } = harness()
-    ctx.tools.executable = projector
+    ctx.setDefinition(projector())
     installRedaction(ctx)
     const post = events.get('tools/post-execute')
     const decision = await post({ name: 'constrained_tool', arguments: {} }, { isError: false, value: token }, async () => ({ kind: 'accept', value: token }))

@@ -13,10 +13,9 @@ const runtimeRequire = anchor ? createRequire(realpathSync(extname(anchor) ? res
 let runtime
 try {
   const load = async name => import(pathToFileURL(runtimeRequire.resolve(name)).href)
-  // 0.2.2：tools 服务不再接受 `mode`；原生与 PTC 执行是
-  // 分别挂载进组合的独立 executor 插件。
-  const [cordis, tools, prompt, ptc, native] = await Promise.all(['@deepseek-ai/cordis', '@deepseek-ai/dsh-tools', '@deepseek-ai/dsh-system-prompt', '@deepseek-ai/dsh-ptc-runtime', '@deepseek-ai/dsh-tool-executor-native'].map(load))
-  runtime = { cordis, tools, prompt, ptc, native }
+  // 0.3.0-rc.2：tools 服务不再接受 `mode`；原生与 PTC 是分别挂载的根注册表插件。
+  const [cordis, tools, prompt, ptc, native, sessionData, projections] = await Promise.all(['@deepseek-ai/cordis', '@deepseek-ai/dsh-tools', '@deepseek-ai/dsh-system-prompt', '@deepseek-ai/dsh-ptc-runtime', '@deepseek-ai/dsh-tool-registry-native', '@deepseek-ai/dsh-session-data-persisted', '@deepseek-ai/dsh-session-projection'].map(load))
+  runtime = { cordis, tools, prompt, ptc, native, sessionData, projections }
 } catch (error) {
   if (anchor || error.code !== 'MODULE_NOT_FOUND') throw error
 }
@@ -27,13 +26,13 @@ const signal = new AbortController().signal
 async function setup(t, { ptc = false } = {}) {
   const ctx = new runtime.cordis.Context()
   t.after(() => ctx.fiber.dispose())
+  await ctx.plugin(runtime.sessionData.default)
+  await ctx.plugin(runtime.projections.default)
   await ctx.plugin(runtime.prompt.default)
   await ctx.plugin(runtime.tools.default)
-  // 0.2.2 通过挂载的 executor 选择执行，而非 tools-service 的 `mode`。
-  // executor 包的模块命名空间本身就是 Cordis 插件（导出 apply）。
-  // 每个 scope 只能注册一个 executor，因此只挂载被测的那一个。
+  // 0.3.0 的根注册表模型：native / ptc 注册表插件用 ctx.tools.setRoot() 安装根。
   if (ptc) {
-    const ptcExecutor = await import(pathToFileURL(runtimeRequire.resolve('@deepseek-ai/dsh-tool-executor-ptc')).href)
+    const ptcExecutor = await import(pathToFileURL(runtimeRequire.resolve('@deepseek-ai/dsh-tool-registry-ptc')).href)
     await ctx.plugin(ptcExecutor)
   } else {
     await ctx.plugin(runtime.native)
@@ -374,7 +373,7 @@ test('真实 ToolRuntime 在实测基线上投影 presentationMeta', { skip: !ru
 
 test('真实 ToolRuntime PTC 桥将程序值与持久内容分离；日志钩子独立运行', { skip: !runtime && '请安装运行时依赖或设置 DSH_RUNTIME_PATH' }, async t => {
   const ctx = await setup(t, { ptc: true })
-  // 0.2.2：PTC 执行是独立的 executor 插件（在上方挂载）。运行时
+  // 0.3.0-rc.2：PTC 执行由独立的根注册表插件提供（在上方挂载）。运行时
   // 类在构造时将自己注册为 `ptcRuntime`，并解析该服务。
   class FixturePtcRuntime extends runtime.ptc.PtcRuntime {
     language = 'typescript'
@@ -388,7 +387,7 @@ test('真实 ToolRuntime PTC 桥将程序值与持久内容分离；日志钩子
       await assert.rejects(functions.failure({}), error => /withheld/.test(error.message) && !error.message.includes(secret))
       await assert.rejects(functions.custom_log({}), error => /withheld/.test(error.message) && !error.message.includes(secret))
       assert.equal(await functions.finalized({}), 'safe canonical value')
-      return { logs: [], value: 'completed' }
+      return { output: [], value: 'completed' }
     }
   }
   await ctx.plugin(FixturePtcRuntime)
@@ -400,7 +399,7 @@ test('真实 ToolRuntime PTC 桥将程序值与持久内容分离；日志钩子
   // 定义定稿发生在 post 之后；独立日志钩子对其遮罩。
   register(ctx, 'finalized', 'safe canonical value', { type: 'string' }, { finalizeContent: () => [{ type: 'text', text: secret }] })
   const events = []
-  // 0.2.2 为释放效果需要 Agent 上下文，以及一个工作目录服务。
+  // 0.3.0-rc.2 为释放效果需要 Agent 上下文，以及一个工作目录服务。
   const agent = { ctx, session: { header: { cwd: process.cwd() }, append: (type, data) => events.push({ type, data }) } }
   const result = await execute(ctx, 'run_code', { arguments: { code: 'fixture', description: 'Redaction bridge fixture' }, agent })
   assert.equal(result.isError, false)

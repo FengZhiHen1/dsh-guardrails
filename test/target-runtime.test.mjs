@@ -1,9 +1,9 @@
 // dsh-guardrails 目标设计的真实运行时隔离验收测试
 // （docs/ technical-details + DSR-025…027），经由
-// test/fixtures/target-runtime/runtime-harness.mjs 对真实 DSH 0.2.2-rc.2 运行时运行。
+// test/fixtures/target-runtime/runtime-harness.mjs 对真实 DSH 0.3.0-rc.2 运行时运行。
 //
 // 环境契约：
-// - 运行时仅通过 DSH_RUNTIME_PATH 定位（launcher 的 versions/0.2.2-rc.2、
+// - 运行时仅通过 DSH_RUNTIME_PATH 定位（launcher 的 versions/0.3.0-rc.2、
 //   其包目录，或 package.json 路径）。没有它则每个测试跳过。
 // - 不启动 DSH 实例、不写 profile、不运行破坏性命令。
 //   每个目标都是 os.tmpdir() 下受管的 mkdtemp 目录；工具主体是
@@ -66,6 +66,8 @@ async function mountRealApproval(t, { root, gateModule, config }) {
   const rt = harness.runtime
   const ctx = new rt.cordis.Context()
   t.after(() => ctx.fiber.dispose())
+  await ctx.plugin(rt.sessionData.default)
+  await ctx.plugin(rt.projections.default)
   await ctx.plugin(rt.prompt.default)
   await ctx.plugin(rt.tools.default)
   await ctx.plugin(rt.native)
@@ -73,7 +75,6 @@ async function mountRealApproval(t, { root, gateModule, config }) {
   ctx.provide('sandboxPolicy', { resolve: () => ({ mode: 'workspace-write', workspaceRoot: root }) })
   const fsLocal = await harness.loadRuntimePackage('@deepseek-ai/dsh-fs-local')
   await ctx.plugin(fsLocal.default, { cwd: root })
-  await ctx.plugin(rt.projections.default)
   await ctx.plugin(rt.userApproval.default, { policy: 'ask' })
   await ctx.plugin({ name: 'guardrails-test-mount', inject: ['tools'], apply: gateModule.apply }, config ?? {})
   return ctx
@@ -185,7 +186,7 @@ test('GT-13: 无问答 UI 时真实 ApprovalService never 策略以 APPROVAL_UNA
   })
   const counter = { calls: 0 }
   harness.registerCounting(ctx, 'read', counter)
-  const session = harness.realSession('target-runtime-never')
+  const session = await harness.realSession(ctx, 'target-runtime-never')
   const agent = { session, ctx }
   const ordinaryResult = await harness.runTool(ctx, agent, 'read', { file_path: ordinary })
   assert.equal(ordinaryResult.isError, false, ordinaryResult.error?.message)
@@ -219,7 +220,7 @@ test('alwaysAsk: 真实 never 策略且有交互应答者时，受保护读取�
   })
   const counter = { calls: 0 }
   harness.registerCounting(ctx, 'read', counter)
-  const session = harness.realSession('target-runtime-always-ask')
+  const session = await harness.realSession(ctx, 'target-runtime-always-ask')
   const agent = { session, ctx }
   const result = await harness.runTool(ctx, agent, 'read', { file_path: marked })
   assert.equal(result.isError, false, result.error?.message)
@@ -252,7 +253,7 @@ test('alwaysAsk: 会话审批策略覆盖为 never 时仍经问答通道询问�
   })
   const counter = { calls: 0 }
   harness.registerCounting(ctx, 'read', counter)
-  const session = harness.realSession('target-runtime-override-never')
+  const session = await harness.realSession(ctx, 'target-runtime-override-never')
   session.append('approval/policy', { policy: 'never' })
   const agent = { session, ctx }
 
@@ -330,7 +331,7 @@ test('直接读取已标记文件的程序在 PTC 执行前需要审批', { skip
   const marked = join(root, 'vault.txt')
   await writeFile(marked, 'synthetic fixture')
   let runs = 0
-  const ptcRuntime = harness.fixturePtcRuntime(async () => { runs++; return { logs: [], value: 'executed' } })
+  const ptcRuntime = harness.fixturePtcRuntime(async () => { runs++; return { output: [], value: 'executed' } })
   const { ctx, approvalRequests } = await harness.mount(t, {
     workingDirectory: root, gate: gateOrThrow(), executor: 'ptc', ptcRuntime, config: { sensitiveFiles: [marked] },
   })
@@ -350,9 +351,12 @@ test('GT-09: 外层 run_code 通过，其 SDK 内层 apply_patch 恰好派发一
   const target = join(root, 'obsolete.txt')
   await writeFile(target, 'x')
   const counter = { calls: 0 }
+  const innerValues = []
   const ptcRuntime = harness.fixturePtcRuntime(async spec => {
     const { functions } = spec.bindings[0]
-    return { logs: [], value: await functions.apply_patch({ input: harness.patchText([{ kind: 'delete', path: target }]) }) }
+    const value = await functions.apply_patch({ input: harness.patchText([{ kind: 'delete', path: target }]) })
+    innerValues.push(value)
+    return { output: [{ type: 'text', text: JSON.stringify(value) }], value }
   })
   const { ctx, approvalRequests } = await harness.mount(t, {
     label: 'gate', workingDirectory: root, gate: gateOrThrow(), executor: 'ptc', ptcRuntime, approval: 'rejected',
@@ -363,7 +367,8 @@ test('GT-09: 外层 run_code 通过，其 SDK 内层 apply_patch 恰好派发一
   const result = await harness.runTool(ctx, harness.makeAgent(root, ctx).agent, 'run_code',
     { code: program, description: 'SDK inner dispatch fixture' })
   assert.equal(result.isError, false, result.error?.message)
-  assert.equal(result.value?.result, 'synthetic-noop', '内层工具值经程序返回')
+  assert.deepEqual(innerValues, ['synthetic-noop'], '内层工具值经程序返回')
+  assert.equal(result.value?.logs?.[0], JSON.stringify('synthetic-noop'), '程序输出经 run_code 的 logs 返回')
   assert.equal(counter.calls, 1, 'SDK 内层 apply_patch 恰好派发一次其主体')
   assert.equal(approvalRequests.length, 0, '普通内层目标无需确认')
   const names = observed.map(entry => entry.name)
@@ -383,15 +388,15 @@ test('GT-09/DSR-027: SDK 内层 apply_patch 目标按每次派发判定，不由
   for (const file of files) await writeFile(file, 'x')
   const bulkPatch = harness.patchText(files.map(path => ({ kind: 'delete', path })))
   const counter = { calls: 0 }
+  let inner
   const ptcRuntime = harness.fixturePtcRuntime(async spec => {
     const { functions } = spec.bindings[0]
-    let inner
     try {
       inner = { ok: true, value: await functions.apply_patch({ input: bulkPatch }) }
     } catch (error) {
       inner = { ok: false, message: String(error?.message ?? error) }
     }
-    return { logs: [], value: inner }
+    return { output: [], value: inner }
   })
   const { ctx, approvalRequests } = await harness.mount(t, {
     label: 'gate', workingDirectory: root, gate: gateOrThrow(), executor: 'ptc', ptcRuntime, approval: 'rejected',
@@ -407,13 +412,13 @@ test('GT-09/DSR-027: SDK 内层 apply_patch 目标按每次派发判定，不由
   const result = await harness.runTool(ctx, harness.makeAgent(root, ctx).agent, 'run_code',
     { code: program, description: 'SDK inner bulk fixture' })
   assert.equal(result.isError, false, `外层程序本身完成：${result.error?.message}`)
-  assert.equal(result.value?.result?.ok, false, '内层批量 patch 在程序内被拒绝')
+  assert.equal(inner?.ok, false, '内层批量 patch 在程序内被拒绝')
   assert.equal(counter.calls, 0, '被拒绝的内层 apply_patch 绝不派发其主体')
   assert.equal(approvalRequests.length, 1,
     '仅内层派发确认了批量 patch——外层程序未重新清点它')
   assert.equal(approvalRequests[0].toolName, 'apply_patch', 'SDK 派发为其自身工具请求了审批')
   assert.equal(observed.filter(entry => entry.name === 'run_code').length, 1, '外层 run_code 到达门禁一次')
-  assert.match(result.value?.result?.message ?? '', /data\.delete\.bulk|DEL-01|at least 21|limit 20|bulk/i,
+  assert.match(inner?.message ?? '', /data\.delete\.bulk|DEL-01|at least 21|limit 20|bulk/i,
     '内层拒绝携带批量删除信号')
   assert.equal(files.every(file => existsSync(file)), true, '受管目标未被触碰')
 })
@@ -490,7 +495,7 @@ test('GT-14 (real): 官方可选 apply_patch 定义注册、通过门禁并真�
     readLimit: 2000, readMaxLineLength: 2000, readMaxBytes: 51200, readStreamMinSize: 10485760,
   })
   const agent = harness.makeAgent(root, ctx).agent
-  assert.equal(ctx.tools.executable('apply_patch', agent)?.name, 'apply_patch',
+  assert.equal(ctx.tools.get('apply_patch', agent)?.name, 'apply_patch',
     '官方 apply_patch 定义由 applyPatch: true 注册')
   const observed = harness.observePreExecute(ctx).log
   // 会话相对 patch 路径（官方 apply_patch 契约）：一次删除加一次

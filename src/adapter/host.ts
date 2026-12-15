@@ -6,7 +6,6 @@ import { createExecutionAnalyzer } from './analysis/index.js'
 import { installGate } from './dsh-gate.js'
 import { collectEvidence } from './evidence/index.js'
 import { installRedaction } from './redaction.js'
-import type { ToolDefinition } from './dsh-input.js'
 
 export const name = 'dsh-guardrails'
 export const inject = ['tools']
@@ -135,7 +134,6 @@ export function createConfigIssueWarner(logger: Logger | undefined) {
 interface HostCtx {
   logger?: LoggerFactory
   tools: {
-    executable: (...args: unknown[]) => ToolDefinition | undefined
     guard: (fn: (execution: never) => unknown) => unknown
   }
   effect: (fn: () => unknown) => unknown

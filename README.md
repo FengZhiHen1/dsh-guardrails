@@ -8,7 +8,7 @@ dsh-guardrails 拦截灾难性操作、对敏感文件与高风险执行请求�
 
 ## 安装与配置
 
-目标宿主为 DSH `0.2.2-rc.2`，Node.js 基线为 `24.9.0`。在 DSH 的插件页添加已通过验收的 Bundle，确认 `guardrails` 行处于启用状态。包来源、运行条件和发布门禁见 [部署](https://github.com/FengZhiHen1/dsh-guardrails/blob/main/docs/technical-details/部署.md)。
+目标宿主为 DSH `0.3.0-rc.2`，Node.js 基线为 `24.22.3`。在 DSH 的插件页添加已通过验收的 Bundle，确认 `guardrails` 行处于启用状态。包来源、运行条件和发布门禁见 [部署](https://github.com/FengZhiHen1/dsh-guardrails/blob/main/docs/technical-details/部署.md)。
 
 在插件行的配置页填写需要保护的绝对文件路径、选择内置敏感文件名单，并设置确认等待时间。设置页的「宿主审批关闭时仍弹确认」开关对应 `alwaysAsk`。规则级配置及默认值见 [规则模型](https://github.com/FengZhiHen1/dsh-guardrails/blob/main/docs/technical-details/规则模型.md)。
 

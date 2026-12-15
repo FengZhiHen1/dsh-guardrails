@@ -35,7 +35,7 @@ interface ToolLike {
 interface ExecLike {
   name: unknown
   agent: unknown
-  toolSet: unknown
+  definition: unknown
   arguments: unknown[]
 }
 /** 值扫描的三态结果。 */
@@ -50,7 +50,6 @@ interface LogNodeResult {
 interface RedactionCtx {
   effect(fn: () => () => void): unknown
   on(event: string, listener: (...args: never[]) => unknown, options?: { prepend?: boolean }): () => void
-  tools: { executable(name: unknown, agent: unknown, toolSet: unknown): unknown }
 }
 
 function plainStringSchema(schema: unknown): boolean {
@@ -289,8 +288,7 @@ export function installRedaction(ctx: RedactionCtx): unknown {
       'tools/post-execute',
       async (exec: ExecLike, result: Projection, next: () => Promise<Projection>): Promise<Projection> => {
         const decision = await next()
-        const executable = (): ToolLike | undefined =>
-          ctx.tools.executable(exec.name, exec.agent, exec.toolSet) as ToolLike | undefined
+        const executable = (): ToolLike | undefined => exec.definition as ToolLike | undefined
 
         // 另一个钩子的 block 决策会成为错误结果：只有它自身的
         // feedback、info 与 contexts 可能泄漏。

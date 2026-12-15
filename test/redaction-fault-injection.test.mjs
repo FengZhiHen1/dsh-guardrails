@@ -36,16 +36,6 @@ function fakeCtx(services = {}) {
       return { target }
     },
   }
-  const definitions = Object.fromEntries(
-    ['bash'].map((name) => [
-      name,
-      {
-        name,
-        execute: async () => ({}),
-        parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] },
-      },
-    ]),
-  )
   const ctx = {
     logger: { warn() {} },
     fs,
@@ -59,15 +49,18 @@ function fakeCtx(services = {}) {
       guard(fn) {
         state.guards.push(fn)
       },
-      executable(name) {
-        return definitions[name]
-      },
     },
     get(key) {
       return key === 'fs' ? fs : services[key]
     },
   }
   return { ctx, state }
+}
+
+const BASH_DEFINITION = {
+  name: 'bash',
+  execute: async () => ({}),
+  parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] },
 }
 
 const exec = () => ({
@@ -77,6 +70,7 @@ const exec = () => ({
   arguments: { command: 'rm -rf ./build' },
   agent: { session: { header: { cwd: 'E:/ws' } } },
   signal: new AbortController().signal,
+  definition: BASH_DEFINITION,
 })
 
 function deps() {

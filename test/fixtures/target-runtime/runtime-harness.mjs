@@ -1,7 +1,7 @@
 // dsh-guardrails 真实运行时验收测试的可复用 harness。
 //
-// 这里的一切都针对经 DSH_RUNTIME_PATH 锚点定位的 REAL DSH 0.2.2-rc.2 运行时
-// （启动器安装，如 <launcher>/versions/0.2.2-rc.2、含 package.json 的包目录，
+// 这里的一切都针对经 DSH_RUNTIME_PATH 锚点定位的 REAL DSH 0.3.0-rc.2 运行时
+// （启动器安装，如 <launcher>/versions/0.3.0-rc.2、含 package.json 的包目录，
 // 或 package.json 路径）。harness 从不启动 DSH 实例、从不写 profile、从不执行
 // 破坏性命令：每个 fixture 都位于 os.tmpdir() 下自己的 mkdtemp 目录，每个工具体
 // 都是计数 no-op，除非测试显式声明否则。
@@ -10,11 +10,10 @@
 // - 运行时依赖被 pnpm 隐藏：锚点必须经其 realpath 解析
 //   （versions 目录内符号链接的 `node_modules/@deepseek-ai/dsh`），否则同级的
 //   `@deepseek-ai/*` 包无法解析。
-// - `tools.execute` 经挂载的 executor 派发：每个 scope 恰好其一为
-//   `@deepseek-ai/dsh-tool-executor-native` 或 `@deepseek-ai/dsh-tool-executor-ptc`。
-//   PTC executor 额外注入 `systemPrompt` 与 `ptcRuntime`，且只接纳 `run_code` 作为
-//   直接调用；其他工具只能作为程序内的 SDK 子派发触达，每个都经完整的
-//   pre-execute/guard 管线并带各自的 ToolExecution 对象。
+// - `tools.execute` 经已选根注册表派发：每个作用域恰好其一为
+//   `@deepseek-ai/dsh-tool-registry-native` 或 `@deepseek-ai/dsh-tool-registry-ptc`。
+//   PTC 根注册表只接纳 `run_code` 作为直接调用；其他工具只能作为程序内的 SDK 子派发
+//   触达，每个都经完整的 pre-execute/guard 管线并带各自的 ToolExecution 对象。
 // - `tools/pre-execute` 是有序 waterfall；后注册的监听器在先前之后运行，
 //   因此追加在 gate 之后的观察者只看到 gate 用 `next()` 放行的调用。
 import { createRequire } from 'node:module'
@@ -28,11 +27,11 @@ const anchor = process.env.DSH_RUNTIME_PATH
 
 export let runtimeSkipReason = anchor
   ? undefined
-  : '请将 DSH_RUNTIME_PATH 指向已安装的 DSH 运行时（启动器 versions/0.2.2-rc.2、其包目录，或一个 package.json）'
+  : '请将 DSH_RUNTIME_PATH 指向已安装的 DSH 运行时（启动器 versions/0.3.0-rc.2、其包目录，或一个 package.json）'
 
 /** 解析一个锚定在运行时真实包树内部的 require。 */
 function anchorRequire(anchor) {
-  // versions 目录名如 `0.2.2-rc.2` 末尾带 `.2`，故文件/目录之分只看 stat，
+  // versions 目录名如 `0.3.0-rc.2` 末尾带 `.2`，故文件/目录之分只看 stat，
   // 绝不看扩展名。
   const candidates = []
   try {
@@ -58,17 +57,19 @@ if (!runtimeSkipReason) {
   try {
     requireFromRuntime = anchorRequire(anchor)
     const load = async name => import(pathToFileURL(requireFromRuntime.resolve(name)).href)
-    const [cordis, tools, prompt, native, ptcExecutor, userApproval, projections, session] = await Promise.all([
+    const [cordis, tools, prompt, native, ptcExecutor, userApproval, projections, sessionData, sessionStore, session] = await Promise.all([
       '@deepseek-ai/cordis',
       '@deepseek-ai/dsh-tools',
       '@deepseek-ai/dsh-system-prompt',
-      '@deepseek-ai/dsh-tool-executor-native',
-      '@deepseek-ai/dsh-tool-executor-ptc',
+      '@deepseek-ai/dsh-tool-registry-native',
+      '@deepseek-ai/dsh-tool-registry-ptc',
       '@deepseek-ai/dsh-user-approval',
       '@deepseek-ai/dsh-session-projection',
+      '@deepseek-ai/dsh-session-data-persisted',
+      '@deepseek-ai/dsh-session-store',
       '@deepseek-ai/dsh-session',
     ].map(load))
-    runtime = { cordis, tools, prompt, native, ptcExecutor, userApproval, projections, session }
+    runtime = { cordis, tools, prompt, native, ptcExecutor, userApproval, projections, sessionData, sessionStore, session }
   } catch (error) {
     runtime = undefined
     runtimeSkipReason = `无法加载 DSH_RUNTIME_PATH 下的运行时包：${error?.message ?? error}`
@@ -102,6 +103,8 @@ export async function mount(t, options = {}) {
   const approvalRequests = []
   const ctx = new runtime.cordis.Context()
   t.after(() => ctx.fiber.dispose())
+  await ctx.plugin(runtime.sessionData.default)
+  await ctx.plugin(runtime.projections.default)
   await ctx.plugin(runtime.prompt.default)
   await ctx.plugin(runtime.tools.default)
   if (options.executor === 'ptc') {
@@ -118,7 +121,6 @@ export async function mount(t, options = {}) {
   const fsLocal = await loadRuntimePackage('@deepseek-ai/dsh-fs-local')
   await ctx.plugin(fsLocal.default, { cwd: root })
   if (options.approval === 'real-never') {
-    await ctx.plugin(runtime.projections.default)
     await ctx.plugin(runtime.userApproval.default, { policy: 'never' })
   } else {
     const outcome = options.approval ?? 'rejected'
@@ -149,9 +151,10 @@ export function makeAgent(root, ctx) {
 }
 
 /** 带一个打开 turn 的真实 session，供真实 ApprovalService 组合使用。 */
-export function realSession(id = 'target-runtime') {
+export async function realSession(ctx, id = 'target-runtime') {
   if (!runtime) throw new Error(runtimeSkipReason)
-  const session = runtime.session.Session.create(id)
+  const data = await ctx.sessionData.create(id)
+  const session = runtime.sessionStore.Session.fromData(data, { mode: 'create' })
   session.append('turn/start', { turn: 1 })
   return session
 }

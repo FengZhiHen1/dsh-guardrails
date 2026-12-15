@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 变更
+
+- 适配 DSH `0.3.0-rc.2`：`engines.dsh` 与 `@deepseek-ai/*` 依赖范围跟进到 0.3.0-rc.2（Cordis 4.2.0、Schemastery 3.20.0），工具定义改由 `ToolExecution.definition` 读取。只支持 0.3.0-rc.2，不再承诺 0.2.x。
+
 ## [0.3.1] - 2026-12-13
 
 ### 新增

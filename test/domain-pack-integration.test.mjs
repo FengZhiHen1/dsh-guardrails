@@ -267,9 +267,6 @@ function fakeCtx({ services = {}, definitions = {} } = {}) {
         state.guards.push(fn)
         return () => {}
       },
-      executable(name) {
-        return definitions[name]
-      },
     },
     get(key) {
       return services[key]
@@ -339,6 +336,11 @@ test('审批后复查重读最新有效配置并用最新领域包重新分析',
     arguments: { command: 'pulumi destroy' },
     agent: { session: {} },
     signal: new AbortController().signal,
+    definition: {
+      name: 'bash',
+      execute: async () => 'ok',
+      parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] },
+    },
   }
   const decision = await preExecuteOf(state)(execution, async () => ({ kind: 'allow' }))
 

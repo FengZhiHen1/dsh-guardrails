@@ -1,6 +1,6 @@
 # target-runtime fixtures — 可复用的真实运行时 harness
 
-`runtime-harness.mjs` 为 guardrails 验收测试挂载一个隔离的**真实 DSH 0.2.2-rc.2
+`runtime-harness.mjs` 为 guardrails 验收测试挂载一个隔离的**真实 DSH 0.3.0-rc.2
 运行时**组合。它是 `test/target-runtime.test.mjs` 唯一的支撑文件，也可在本包的其他
 测试文件中安全复用。
 
@@ -8,7 +8,7 @@
 
 运行时只通过 `DSH_RUNTIME_PATH` 定位。接受的形态：
 
-- 启动器安装目录，例如 `<launcher>/versions/0.2.2-rc.2`（harness 锚定在其
+- 启动器安装目录，例如 `<launcher>/versions/0.3.0-rc.2`（harness 锚定在其
   `node_modules/@deepseek-ai/dsh`）；
 - 含 `package.json` 的运行时包目录；
 - 直接的 `package.json` 路径。
@@ -19,9 +19,9 @@
 
 - 运行时依赖被 pnpm 隐藏：锚点必须经其 **realpath**（`realpathSync`）解析，
   否则同级的 `@deepseek-ai/*` 包无法解析。
-- `tools.execute` 要求每个 scope 恰好挂载一个 executor：
-  直接调用用 `@deepseek-ai/dsh-tool-executor-native`，执行程序（`run_code`）时用
-  `@deepseek-ai/dsh-tool-executor-ptc`。PTC executor 注入 `systemPrompt` 与
+- `tools.execute` 要求每个 scope 恰好选一个根注册表：
+  直接调用用 `@deepseek-ai/dsh-tool-registry-native`，执行程序（`run_code`）时用
+  `@deepseek-ai/dsh-tool-registry-ptc`。PTC 根注册表注入 `systemPrompt` 与
   `ptcRuntime` 服务，且只接纳 `run_code` 作为直接调用；其他每个工具都只能作为
   程序内的 SDK 子派发触达，各自经完整的 pre-execute / approval / guard 管线并带
   自己的 `ToolExecution` 对象。

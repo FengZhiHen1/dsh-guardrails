@@ -1,6 +1,6 @@
 // dsh-gate — 执行本地门禁：异步预执行分析流水线、有界的插件自有审批，以及最终的单调 WeakMap 守卫。
 //
-// 接线契约（官方，已对照 DSH 0.2.2-rc.2 验证）：
+// 接线契约（官方，已对照 DSH 0.3.0-rc.2 验证）：
 //   - `tools/pre-execute` 瀑布流为一个 ToolExecution 计算完整证据链与决策并把结果绑定到它；
 //     `ctx.tools.guard`（同步、单调）只消费已完成的结果，绝不运行分析。
 //   - PreToolDecision: allow | deny{reason} | cancel | ask{reason?, displayReason?}。
@@ -188,7 +188,7 @@ interface GateCtx extends DshCtx {
   effect(fn: () => unknown): unknown
   on(event: string, listener: (...args: never[]) => unknown, options?: { prepend?: boolean }): () => void
   logger?: { warn?: (message: string) => void }
-  tools: DshCtx['tools'] & { guard(fn: (execution: Execution) => unknown): unknown }
+  tools: { guard(fn: (execution: Execution) => unknown): unknown }
 }
 
 /**

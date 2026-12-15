@@ -1,11 +1,11 @@
 // dsh-input — 前门分类：按架构契约（架构重构设计「前门分类」, DSR-022, DSR-026），把一个官方
 // ToolExecution 映射为分析单元（内联源码）或结构化目标分析。
 //
-// 本文件依赖的已验证官方事实（DSH 0.2.2-rc.2，Inspect + 源码）：
-//   ToolExecution { callId, rootCallId, name, schema?, arguments, agent?, toolSet?, parent?, signal }
+// 本文件依赖的已验证官方事实（DSH 0.3.0-rc.2，Inspect + 源码）：
+//   ToolExecution { callId, rootCallId, token, name, schema?, arguments, agent?, toolStep?, parent?, signal, definition?, host? }
 //     — `agent` 是作用域；`parent` 标记 PTC 子分发；arguments 被深度冻结。
-//   Definition 选择：ctx.tools.executable(name, execution.agent, execution.toolSet) ——
-//     带作用域的注册会遮蔽全局注册，并应用步骤准入，因此由可执行定义决定是否存在，绝不单凭名称。
+//   Definition 选择：execution.definition —— 策略运行前由注册表为本次调用捕获的定义；
+//     无可见定义或步骤声明了不同定义时缺失（该调用以 UNKNOWN_TOOL 失败），绝不单凭名称。
 //   pwsh / bash args：{ command, description, workdir?, ... }（新进程；官方默认目录是会话工作区）。
 //   terminal_send args：{ sessionId, text, ... }；terminals.list(owner) 快照携带目标会话的权威
 //     后端 `type`。没有契约声明终端的 shell 方言或目录：该单元不携带任何 cwd/platform
@@ -52,11 +52,11 @@ export interface Execution {
   arguments?: Record<string, unknown>
   signal?: AbortSignal
   agent?: { session?: { header?: { cwd?: unknown } } } & Record<string, unknown>
+  definition?: ToolDefinition
 }
 
 /** 前门使用的 Cordis 插件上下文子集（结构化边界）。 */
 export interface DshCtx {
-  tools: { executable(name: unknown, agent?: unknown, toolSet?: unknown): ToolDefinition | undefined }
   get(key: string): unknown
 }
 
@@ -112,14 +112,14 @@ const EXPECTED_PARAM = new Map<string, string>([
 const RUN_CODE = 'run_code'
 
 /**
- * 解析分发器实际会用于本次执行的可执行工具定义，包括带作用域的遮蔽与步骤的准入集。
- * 注意：`run_code` 是保留传输，绝不是注册——ctx.tools.executable 对它返回 undefined，
+ * 解析分发器实际会用于本次执行的可执行工具定义（策略运行前已由注册表捕获）。
+ * 注意：`run_code` 是保留传输，不是注册定义——`execution.definition` 对它缺失，
  * 因此调用方对它特判。
  * @returns 该定义；当名称在此处不可执行时返回 undefined
  *   （分发器随后以 UNKNOWN_TOOL 失败）。
  */
-export function resolveDefinition(ctx: DshCtx, execution: Execution): ToolDefinition | undefined {
-  return ctx.tools.executable(execution.name, execution.agent, execution.toolSet)
+export function resolveDefinition(execution: Execution): ToolDefinition | undefined {
+  return execution.definition as ToolDefinition | undefined
 }
 
 /** 该 context 是否实际挂载了 PTC 运行时（run_code 的载体）。 */
@@ -162,7 +162,7 @@ function definitionFor(ctx: DshCtx, execution: Execution): ToolDefinition | unde
     // 保留传输：不存在注册；要求活跃运行时。
     return ptcRuntimeActive(ctx) ? { name: RUN_CODE, reserved: true } : undefined
   }
-  const definition = resolveDefinition(ctx, execution)
+  const definition = resolveDefinition(execution)
   if (definition === undefined) return undefined
   if (typeof definition.execute !== 'function') return undefined
   const expected = EXPECTED_PARAM.get(name)

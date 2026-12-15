@@ -15,20 +15,21 @@ const resolver = anchor ? createRequire(realpathSync(extname(anchor) ? resolve(a
 let runtime
 try {
   const load = async name => import(pathToFileURL(resolver.resolve(name)).href)
-  const [cordis, tools, prompt, approval, native, session, projections] = await Promise.all(['@deepseek-ai/cordis', '@deepseek-ai/dsh-tools', '@deepseek-ai/dsh-system-prompt', '@deepseek-ai/dsh-user-approval', '@deepseek-ai/dsh-tool-executor-native', '@deepseek-ai/dsh-session', '@deepseek-ai/dsh-session-projection'].map(load))
-  runtime = { cordis, tools, prompt, approval, native, session, projections }
+  const [cordis, tools, prompt, approval, native, session, sessionStore, sessionData, projections] = await Promise.all(['@deepseek-ai/cordis', '@deepseek-ai/dsh-tools', '@deepseek-ai/dsh-system-prompt', '@deepseek-ai/dsh-user-approval', '@deepseek-ai/dsh-tool-registry-native', '@deepseek-ai/dsh-session', '@deepseek-ai/dsh-session-store', '@deepseek-ai/dsh-session-data-persisted', '@deepseek-ai/dsh-session-projection'].map(load))
+  runtime = { cordis, tools, prompt, approval, native, session, sessionStore, sessionData, projections }
 } catch (error) { if (anchor || error.code !== 'MODULE_NOT_FOUND') throw error }
 
 async function setup(t, policy = 'never', { withApproval = true } = {}) {
   const ctx = new runtime.cordis.Context()
   t.after(() => ctx.fiber.dispose())
+  // 0.3.0：SystemPrompt 的 sessionProjections 依赖与 sessionData 服务须先于它挂载。
+  await ctx.plugin(runtime.sessionData.default)
+  await ctx.plugin(runtime.projections.default)
   await ctx.plugin(runtime.prompt.default)
   await ctx.plugin(runtime.tools.default)
-  // 0.2.2 通过挂载的 executor 执行（而非 tools-service 的 `mode`）。
+  // 0.3.0 的根注册表模型：native 插件以 ctx.tools.setRoot() 安装 NativeToolRegistry。
   await ctx.plugin(runtime.native)
   if (withApproval) {
-    // 0.2.2 ApprovalService 为其持久审计投影注入 `sessionProjections`。
-    await ctx.plugin(runtime.projections.default)
     await ctx.plugin(runtime.approval.default, { policy })
   }
   return ctx
@@ -40,8 +41,9 @@ const call = (ctx, name, id, args, signal) => ctx.tools.execute({
 })
 
 /** Real session with one open turn, for the never-policy audit assertion. */
-function realSession(id) {
-  const session = runtime.session.Session.create(id)
+async function realSession(ctx, id) {
+  const data = await ctx.sessionData.create(id)
+  const session = runtime.sessionStore.Session.fromData(data, { mode: 'create' })
   session.append('turn/start', { turn: 1 })
   return session
 }
@@ -91,7 +93,7 @@ test('无问答 provider 时 never 策略返回 UNAVAILABLE，且不写审批审
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
     execute: async () => 'noop',
   })
-  const session = realSession('guardrails-never-audit')
+  const session = await realSession(ctx, 'guardrails-never-audit')
   const response = await ctx.tools.execute({
     signal: new AbortController().signal,
     agent: { session, ctx },

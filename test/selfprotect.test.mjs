@@ -38,7 +38,10 @@ import { resolveEffectiveConfig, SELFPROTECT_FORCED_RULES } from '../dist/src/co
 // 最小伪造 Cordis 上下文 + 注入的伪造管道（镜像 target-host）。
 // ---------------------------------------------------------------------------
 
+let activeDefinitions = {}
+
 function fakeCtx({ services = {}, definitions = {} } = {}) {
+  activeDefinitions = definitions
   const state = { listeners: [], guards: [], effects: [] }
   const ctx = {
     logger: { warn() {} },
@@ -58,9 +61,6 @@ function fakeCtx({ services = {}, definitions = {} } = {}) {
       guard(fn) {
         state.guards.push(fn)
         return () => {}
-      },
-      executable(name) {
-        return definitions[name]
       },
     },
     get(key) {
@@ -118,6 +118,7 @@ function exec({ name = 'plugin_manager', args, signal } = {}) {
     arguments: args,
     agent: { session: { id: 'sess-1', header: { cwd: 'E:/ws' } } },
     signal: signal ?? controller.signal,
+    ...(activeDefinitions[name] === undefined ? {} : { definition: activeDefinitions[name] }),
   }
 }
 

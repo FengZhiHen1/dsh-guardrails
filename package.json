@@ -19,16 +19,16 @@
     "./locale/*.json": "./locale/*.json"
   },
   "dependencies": {
-    "@deepseek-ai/dsh-fs-patch": "0.2.2-rc.2",
+    "@deepseek-ai/dsh-fs-patch": "0.3.0-rc.2",
     "typescript": "5.9.3"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.1.0",
-    "@deepseek-ai/dsh-settings": "0.2.2-rc.2",
-    "@deepseek-ai/schemastery": "~3.19.0"
+    "@deepseek-ai/cordis": "~4.2.0",
+    "@deepseek-ai/dsh-settings": "0.3.0-rc.2",
+    "@deepseek-ai/schemastery": "~3.20.0"
   },
   "devDependencies": {
-    "@deepseek-ai/schemastery": "~3.19.0",
+    "@deepseek-ai/schemastery": "~3.20.0",
     "@eslint/js": "9.39.5",
     "@types/node": "24.19.4",
     "eslint": "9.39.5",
@@ -48,8 +48,8 @@
     "check:package": "node scripts/check-package.mjs"
   },
   "engines": {
-    "node": ">=24.9.0",
-    "dsh": "0.2.2-rc.2"
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": "0.3.0-rc.2"
   },
   "files": [
     "dist/",

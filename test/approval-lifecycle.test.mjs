@@ -11,7 +11,10 @@ import { installGate } from '../dist/src/adapter/dsh-gate.js'
 // 最小伪造 Cordis 上下文与管道
 // ---------------------------------------------------------------------------
 
+let activeDefinitions = {}
+
 function fakeCtx({ services = {}, definitions = {} } = {}) {
+  activeDefinitions = definitions
   const state = { effects: [], guards: [], listeners: [], warnings: [] }
   services.fs = services.fs ?? {
     async resolve(target, options) {
@@ -44,9 +47,6 @@ function fakeCtx({ services = {}, definitions = {} } = {}) {
           if (index >= 0) state.guards.splice(index, 1)
         }
       },
-      executable(name) {
-        return definitions[name]
-      },
     },
     get(key) {
       return services[key]
@@ -71,6 +71,7 @@ function execution({ name = 'bash', args = { command: 'x' }, signal, agent } = {
     arguments: args,
     agent: agent ?? { session: { header: { cwd: 'E:/ws' } } },
     signal: signal ?? new AbortController().signal,
+    ...(activeDefinitions[name] === undefined ? {} : { definition: activeDefinitions[name] }),
   }
 }
 
