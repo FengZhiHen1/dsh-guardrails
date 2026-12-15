@@ -2,7 +2,7 @@
 
 这里汇总影响用户的行为、配置和兼容性变更。版本日期取自对应 [Git 标签](https://github.com/FengZhiHen1/dsh-guardrails/tags)指向的提交。各渠道的发布状态请分别查看 [GitHub Releases](https://github.com/FengZhiHen1/dsh-guardrails/releases) 和 [npm](https://www.npmjs.com/package/dsh-guardrails?activeTab=versions)。
 
-## [Unreleased]
+## [0.3.2] - 2026-12-15
 
 ### 变更
 
@@ -80,7 +80,7 @@
 - 配置键 `credentialsReadAsk` 改名为 `builtinSensitiveAsk`。升级时需手动替换，旧键会导致配置检查失败。
 - 设置页宽度跟随插件页，长说明可以展开，插件卡片和设置页使用同一图标。
 
-[Unreleased]: https://github.com/FengZhiHen1/dsh-guardrails/compare/v0.3.1...HEAD
+[0.3.2]: https://github.com/FengZhiHen1/dsh-guardrails/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/FengZhiHen1/dsh-guardrails/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/FengZhiHen1/dsh-guardrails/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/FengZhiHen1/dsh-guardrails/compare/v0.2.0...v0.2.1
